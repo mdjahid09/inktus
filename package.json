@@ -1,0 +1,20 @@
+{
+  "name": "ink-launchpad",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Token launchpad with bonding curves on Ink L2 (OP Stack)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "overrides": {
+    "use-sync-external-store": "^1.4.0"
+  },
+  "scripts": {
+    "contracts:build": "npm run build --workspace @ink-launchpad/contracts",
+    "contracts:test": "npm run test --workspace @ink-launchpad/contracts",
+    "contracts:export-abi": "npm run export-abi --workspace @ink-launchpad/contracts",
+    "web:dev": "npm run dev --workspace @ink-launchpad/web",
+    "web:build": "npm run build --workspace @ink-launchpad/web"
+  }
+}

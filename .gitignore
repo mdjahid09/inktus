@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Environment & secrets (keep *.env.example templates tracked)
+.env
+.env.*
+!.env.example
+!apps/web/.env.example
+!packages/contracts/.env.example
+!contracts-v4/.env.example
+
+# Vercel
+.vercel
+
+# Logs
+*.log
+
+# Foundry
+packages/contracts/out/
+packages/contracts/cache/
+packages/contracts/broadcast/*/31337/
+packages/contracts/broadcast/**/dry-run/
+contracts-v4/out/
+contracts-v4/cache/
+contracts-v4/broadcast/*/31337/
+contracts-v4/broadcast/**/dry-run/
+
+# Next.js
+.next/
+apps/web/.next/
+apps/web/out/
+apps/web/next-env.d.ts
+*.tsbuildinfo

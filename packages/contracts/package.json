@@ -1,0 +1,13 @@
+{
+  "name": "@ink-launchpad/contracts",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "forge build",
+    "test": "forge test -vvv",
+    "export-abi": "node script/export-abi.mjs"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^5.1.0"
+  }
+}

@@ -1,0 +1,199 @@
+/* eslint-disable @next/next/no-img-element */
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { V4TokenInfo } from "@/hooks/useTokens";
+import { decodeMetadata } from "@/lib/metadata";
+import { formatQuoteHeadline } from "@/lib/format";
+
+export interface TrendingItem {
+  info: V4TokenInfo;
+  rank: number;
+  change24h: number;
+  verified?: boolean;
+}
+
+interface Props {
+  items: TrendingItem[];
+  ethUsd: number;
+  loading?: boolean;
+}
+
+const FALLBACK_HUES = [
+  "from-ink-500 to-ink-700",
+  "from-ink-400 to-ink-600",
+  "from-violet-500 to-indigo-700",
+  "from-fuchsia-500 to-ink-700",
+  "from-indigo-500 to-ink-700",
+];
+
+export function TrendingCarousel({ items, ethUsd, loading }: Props) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+
+  const syncScroll = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanLeft(el.scrollLeft > 4);
+    setCanRight(maxScroll - el.scrollLeft > 4);
+  }, []);
+
+  useEffect(() => {
+    syncScroll();
+    const el = scrollerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(syncScroll);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [items.length, syncScroll]);
+
+  const scrollByCards = (dir: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const step = Math.max(200, Math.floor(el.clientWidth * 0.72));
+    el.scrollBy({ left: dir * step, behavior: "smooth" });
+  };
+
+  if (!loading && items.length === 0) return null;
+
+  return (
+    <section aria-label="Trending tokens" className="space-y-3">
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-fg">Trending</h2>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => scrollByCards(-1)}
+            disabled={!canLeft}
+            aria-label="Scroll trending left"
+            className="grid h-9 w-9 place-items-center rounded-full border border-line bg-panel text-fg-muted transition hover:border-ink-500/60 hover:text-fg disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m15 18-6-6 6-6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollByCards(1)}
+            disabled={!canRight}
+            aria-label="Scroll trending right"
+            className="grid h-9 w-9 place-items-center rounded-full border border-line bg-panel text-fg-muted transition hover:border-ink-500/60 hover:text-fg disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m9 18 6-6-6-6" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div className="relative">
+        {canLeft && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-10 bg-gradient-to-r from-surface to-transparent"
+          />
+        )}
+        {canRight && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 bg-gradient-to-l from-surface to-transparent"
+          />
+        )}
+
+        <div
+          ref={scrollerRef}
+          onScroll={syncScroll}
+          className="no-scrollbar flex gap-4 overflow-x-auto scroll-smooth pb-1"
+        >
+          {loading
+            ? Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="w-[150px] sm:w-[184px] shrink-0 space-y-2.5">
+                  <div className="aspect-square w-full animate-pulse rounded-2xl border border-line bg-panel-2" />
+                  <div className="h-4 w-3/4 animate-pulse rounded bg-panel-2" />
+                  <div className="h-3.5 w-1/2 animate-pulse rounded bg-panel-2" />
+                </div>
+              ))
+            : items.map((item) => <TrendingCard key={item.info.token} item={item} ethUsd={ethUsd} />)}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function TrendingCard({ item, ethUsd }: { item: TrendingItem; ethUsd: number }) {
+  const { info, rank, change24h, verified } = item;
+  const meta = useMemo(() => decodeMetadata(info.metadataURI) ?? {}, [info.metadataURI]);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const hue = FALLBACK_HUES[(info.symbol.charCodeAt(0) || 0) % FALLBACK_HUES.length];
+  const roundedChange = Math.round(change24h * 10) / 10;
+  const changeTone =
+    roundedChange > 0
+      ? "text-emerald-600 dark:text-emerald-400"
+      : roundedChange < 0
+        ? "text-rose-600 dark:text-rose-400"
+        : "text-fg-subtle";
+  const changeText = `${roundedChange > 0 ? "+" : ""}${roundedChange.toFixed(1)}%`;
+
+  return (
+    <Link
+      href={`/token/${info.token}`}
+      className="group block w-[160px] sm:w-[196px] shrink-0 focus:outline-none"
+    >
+      {/* Minimal 1:1 square artwork container — zero overlays */}
+      <div className="aspect-square w-full overflow-hidden rounded-2xl border border-black/5 bg-panel-2 transition-colors duration-200 group-hover:border-ink-500/50 dark:border-white/10">
+        {meta.image && !imgFailed ? (
+          <img
+            src={meta.image}
+            alt={info.name}
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div
+            className={`grid h-full w-full place-items-center bg-gradient-to-br ${hue} text-3xl font-black tracking-tight text-white transition-transform duration-300 group-hover:scale-[1.03]`}
+          >
+            {info.symbol.slice(0, 3).toUpperCase()}
+          </div>
+        )}
+      </div>
+
+      {/* Line 1: Rank + Token Name */}
+      <div className="mt-2.5 flex items-center gap-1.5 text-[15px] sm:text-base">
+        <span className="shrink-0 font-medium tabular-nums text-fg-subtle">{rank}</span>
+        <span className="truncate font-semibold text-fg transition group-hover:text-ink-600 dark:group-hover:text-ink-300">
+          {info.name}
+        </span>
+        {verified && <VerifiedCheck />}
+      </div>
+
+      {/* Line 2: Bold Market Cap + compact 24h % change */}
+      <div className="mt-0.5 flex items-baseline gap-2 text-sm sm:text-[15px]">
+        <span className="truncate font-bold tabular-nums text-fg">
+          {formatQuoteHeadline(info.marketCap, info.quoteIsNative, info.quoteSymbol, ethUsd)}
+        </span>
+        <span className={`shrink-0 font-semibold tabular-nums ${changeTone}`}>{changeText}</span>
+      </div>
+    </Link>
+  );
+}
+
+function VerifiedCheck() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      className="shrink-0 text-ink-500 dark:text-ink-400"
+      aria-label="Verified"
+    >
+      <circle cx="12" cy="12" r="10" fill="currentColor" />
+      <path d="m8.5 12.3 2.3 2.3 4.7-5.1" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}

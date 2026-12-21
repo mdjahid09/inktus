@@ -1,0 +1,213 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo } from "react";
+import type { V4TokenInfo } from "@/hooks/useTokens";
+import { getPairLogoMeta } from "@/contracts/v4Config";
+import { decodeMetadata } from "@/lib/metadata";
+import {
+  formatEthAmount,
+  formatPrice,
+  formatQuoteHeadline,
+  formatTaxBps,
+  shortAddress,
+  timeAgo,
+} from "@/lib/format";
+import { PairLogo } from "./PairLogo";
+import { Sparkline } from "./Sparkline";
+import { TokenAvatar } from "./TokenAvatar";
+import { WatchlistStarButton } from "./WatchlistStar";
+
+export interface TokenBadge {
+  label: string;
+  tone: "top" | "trending" | "new" | "pair" | "tax";
+}
+
+interface CardProps {
+  info: V4TokenInfo;
+  volume24h: bigint;
+  sparklinePoints: number[];
+  badges: TokenBadge[];
+  ethUsd: number;
+  watched: boolean;
+  onToggleWatch: () => void;
+  onQuickBuy: () => void;
+}
+
+const BADGE_CLASS: Record<TokenBadge["tone"], string> = {
+  top: "bg-gradient-to-r from-ink-500 to-ink-700 text-white",
+  trending: "bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25",
+  new: "bg-panel-2 text-fg-muted border border-line",
+  pair: "bg-panel-2 text-fg font-mono border border-line",
+  tax: "bg-ink-500/12 text-ink-700 dark:bg-ink-400/18 dark:text-ink-200 border border-ink-500/25",
+};
+
+export function TokenCard({
+  info,
+  volume24h,
+  sparklinePoints,
+  badges,
+  ethUsd,
+  watched,
+  onToggleWatch,
+  onQuickBuy,
+}: CardProps) {
+  const meta = useMemo(() => decodeMetadata(info.metadataURI) ?? {}, [info.metadataURI]);
+  const pairLogo = getPairLogoMeta(info.quoteSymbol);
+
+  return (
+    <div className="card group flex flex-col justify-between gap-4 p-5 transition duration-200 hover:-translate-y-0.5 hover:border-ink-500/60">
+      {/* Top row: Pair + Optional Tax badge + Discovery badges + Watchlist star */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className={`inline-flex items-center gap-1.5 rounded-full py-0.5 pl-1 pr-2.5 text-xs sm:text-[13px] font-semibold ${BADGE_CLASS.pair}`}>
+            <PairLogo logo={pairLogo.logo} symbol={info.quoteSymbol} padded={pairLogo.padded} size={18} />
+            {info.quoteSymbol}
+          </span>
+          {info.taxBps > 0 && (
+            <span className={`rounded-full px-2.5 py-0.5 text-xs sm:text-[13px] font-semibold ${BADGE_CLASS.tax}`}>
+              Tax {formatTaxBps(info.taxBps)}
+            </span>
+          )}
+          {badges.slice(0, 1).map((b) => (
+            <span key={b.label} className={`rounded-full px-2.5 py-0.5 text-xs sm:text-[13px] font-semibold ${BADGE_CLASS[b.tone]}`}>
+              {b.label}
+            </span>
+          ))}
+        </div>
+        <WatchlistStarButton size="sm" watched={watched} onToggle={onToggleWatch} />
+      </div>
+
+      {/* Identity */}
+      <Link href={`/token/${info.token}`} className="flex items-start gap-3.5">
+        <TokenAvatar image={meta.image} symbol={info.symbol} size={58} />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-lg sm:text-[1.15rem] font-bold text-fg transition group-hover:text-ink-600 dark:group-hover:text-ink-300">
+            {info.name}
+          </h3>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2">
+            <span className="text-[15px] font-bold text-ink-600 dark:text-ink-300">${info.symbol}</span>
+            <span className="font-mono text-xs sm:text-[13px] text-fg-subtle">by {shortAddress(info.creator)}</span>
+          </div>
+          {meta.description && (
+            <p className="mt-1.5 line-clamp-1 text-sm text-fg-muted">{meta.description}</p>
+          )}
+        </div>
+      </Link>
+
+      {/* Price / Market Cap + real-trade Sparkline */}
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-line/70 bg-panel-2/65 px-4 py-3">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">Price</div>
+          <div className="truncate font-mono text-base font-bold text-fg">
+            {formatPrice(info.price)} {info.quoteSymbol}
+          </div>
+          <div className="mt-0.5 truncate text-sm text-fg-muted">
+            MCap{" "}
+            <span className="font-mono font-semibold text-fg">
+              {formatQuoteHeadline(info.marketCap, info.quoteIsNative, info.quoteSymbol, ethUsd)}
+            </span>
+            {info.quoteIsNative && (
+              <span className="text-fg-subtle"> ({formatEthAmount(info.marketCap, 2)} ETH)</span>
+            )}
+          </div>
+        </div>
+        <Sparkline points={sparklinePoints} width={96} height={36} />
+      </div>
+
+      {/* Direct Uniswap v4 Liquidity Pill */}
+      <div className="flex items-center justify-between rounded-xl border border-line/60 bg-panel-2/40 px-3.5 py-2.5 text-[13px] sm:text-sm">
+        <span className="inline-flex items-center gap-1.5 font-medium text-fg-muted">
+          <span className="h-1.5 w-1.5 rounded-full bg-ink-500 dark:bg-ink-400" />
+          Uniswap v4 · LP Locked
+        </span>
+        <span className="font-mono text-fg-subtle">
+          {info.taxBps > 0 ? `${formatTaxBps(info.taxBps)} hook tax` : "0% tax"}
+        </span>
+      </div>
+
+      {/* Footer: timestamp · Vol + Quick Buy */}
+      <div className="flex items-center justify-between gap-2 pt-0.5">
+        <div className="min-w-0 truncate text-sm text-fg-subtle">
+          {timeAgo(info.launchedAt)} ·{" "}
+          <span className="font-mono text-fg-muted">
+            Vol {formatEthAmount(volume24h, 3)} {info.quoteSymbol}
+          </span>
+        </div>
+        <button type="button" onClick={onQuickBuy} className="btn-primary px-5 py-2 text-sm">
+          Buy
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function TokenListRow({
+  info,
+  volume24h,
+  sparklinePoints,
+  ethUsd,
+  watched,
+  onToggleWatch,
+  onQuickBuy,
+}: CardProps) {
+  const meta = useMemo(() => decodeMetadata(info.metadataURI) ?? {}, [info.metadataURI]);
+  const pairLogo = getPairLogoMeta(info.quoteSymbol);
+
+  return (
+    <tr className="border-t border-line/70 transition hover:bg-panel-2/60">
+      <td className="px-4 py-3.5">
+        <div className="flex items-center gap-3">
+          <WatchlistStarButton size="sm" watched={watched} onToggle={onToggleWatch} />
+          <Link href={`/token/${info.token}`} className="flex items-center gap-3">
+            <TokenAvatar image={meta.image} symbol={info.symbol} size={40} />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm sm:text-base font-bold text-fg">{info.name}</span>
+                <span className="text-xs sm:text-sm font-bold text-ink-600 dark:text-ink-300">${info.symbol}</span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-line bg-panel-2 py-0.5 pl-1 pr-2 font-mono text-[11px] font-semibold text-fg-muted">
+                  <PairLogo logo={pairLogo.logo} symbol={info.quoteSymbol} padded={pairLogo.padded} size={14} />
+                  {info.quoteSymbol}
+                </span>
+                {info.taxBps > 0 && (
+                  <span className="rounded-full border border-ink-500/25 bg-ink-500/12 px-2 py-0.5 text-[11px] font-semibold text-ink-600 dark:text-ink-300">
+                    Tax {formatTaxBps(info.taxBps)}
+                  </span>
+                )}
+              </div>
+              <div className="font-mono text-xs text-fg-subtle">
+                by {shortAddress(info.creator)} · {timeAgo(info.launchedAt)}
+              </div>
+            </div>
+          </Link>
+        </div>
+      </td>
+      <td className="px-4 py-3.5 font-mono text-xs sm:text-sm font-semibold text-fg">
+        {formatPrice(info.price)} {info.quoteSymbol}
+      </td>
+      <td className="hidden px-4 py-3.5 font-mono text-xs sm:text-sm sm:table-cell">
+        <div className="font-semibold text-fg">
+          {formatQuoteHeadline(info.marketCap, info.quoteIsNative, info.quoteSymbol, ethUsd)}
+        </div>
+        {info.quoteIsNative && <div className="text-xs text-fg-subtle">{formatEthAmount(info.marketCap, 2)} ETH</div>}
+      </td>
+      <td className="hidden px-4 py-3.5 font-mono text-xs sm:text-sm text-fg-muted md:table-cell">
+        {formatEthAmount(volume24h, 3)} {info.quoteSymbol}
+      </td>
+      <td className="hidden px-4 py-3.5 lg:table-cell">
+        <Sparkline points={sparklinePoints} width={88} height={28} />
+      </td>
+      <td className="px-4 py-3.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel-2 px-2.5 py-0.5 text-xs font-semibold text-fg-muted">
+          <span className="h-1.5 w-1.5 rounded-full bg-ink-500 dark:bg-ink-400" />
+          v4 Locked
+        </span>
+      </td>
+      <td className="px-4 py-3.5 text-right">
+        <button type="button" onClick={onQuickBuy} className="btn-primary px-4 py-1.5 text-xs sm:text-sm">
+          Buy
+        </button>
+      </td>
+    </tr>
+  );
+}

@@ -1,0 +1,1112 @@
+"use client";
+
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useAccount,
+  useBalance,
+  useReadContract,
+  useReadContracts,
+  useSwitchChain,
+  useWriteContract,
+} from "wagmi";
+import { useConnectModal } from "@rainbow-me/rainbowkit";
+import {
+  formatEther,
+  formatUnits,
+  parseEther,
+  parseEventLogs,
+  parseUnits,
+  zeroAddress,
+} from "viem";
+import { inktusSwapRouterAbi } from "@/contracts/v4/InktusSwapRouterAbi";
+import { inktusTaxHookAbi } from "@/contracts/v4/InktusTaxHookAbi";
+import { inktusTokenAbi } from "@/contracts/v4/InktusTokenAbi";
+import { mockXStockAbi } from "@/contracts/v4/MockXStockAbi";
+import { poolManagerAbi } from "@/contracts/v4/UniswapV4Abis";
+import { useActiveChain } from "@/hooks/useActiveChain";
+import { useDebounce } from "@/hooks/useDebounce";
+import { useLiveEthPrice } from "@/hooks/useEthPrice";
+import { useTokens, type V4TokenInfo } from "@/hooks/useTokens";
+import { useTxToast } from "@/hooks/useTxToast";
+import { useV4Quote } from "@/hooks/useV4Quote";
+import { PairLogo } from "@/components/PairLogo";
+import { TokenAvatar } from "@/components/TokenAvatar";
+import {
+  TokenSelectModal,
+  type SwapAsset,
+  type TokenSelectOption,
+} from "@/components/TokenSelectModal";
+import {
+  compact,
+  formatEthAmount,
+  formatSmall,
+  formatTaxBps,
+  formatTokenAmount,
+  formatUsd,
+} from "@/lib/format";
+import { decodeMetadata } from "@/lib/metadata";
+import { previewHookTax } from "@/lib/v4";
+
+const SLIPPAGE_PRESETS = [50, 100, 300] as const; // bps: 0.5%, 1%, 3%
+const BPS = 10_000n;
+const ETH_GAS_BUFFER = parseEther("0.0002");
+
+type SwapRoute =
+  | { kind: "direct-buy"; token: V4TokenInfo; quote: SwapAsset }
+  | { kind: "direct-sell"; token: V4TokenInfo; quote: SwapAsset }
+  | { kind: "two-hop"; sellToken: V4TokenInfo; buyToken: V4TokenInfo; viaQuote: SwapAsset };
+
+function resolveRoute(
+  pay: SwapAsset | undefined,
+  receive: SwapAsset | undefined,
+  assetById: Map<string, SwapAsset>,
+): SwapRoute | null {
+  if (!pay || !receive || pay.id === receive.id) return null;
+
+  if (pay.kind === "quote" && receive.kind === "token" && receive.tokenInfo) {
+    if (receive.tokenInfo.quoteCurrency.toLowerCase() === pay.id) {
+      return { kind: "direct-buy", token: receive.tokenInfo, quote: pay };
+    }
+    return null;
+  }
+
+  if (pay.kind === "token" && pay.tokenInfo && receive.kind === "quote") {
+    if (pay.tokenInfo.quoteCurrency.toLowerCase() === receive.id) {
+      return { kind: "direct-sell", token: pay.tokenInfo, quote: receive };
+    }
+    return null;
+  }
+
+  if (pay.kind === "token" && pay.tokenInfo && receive.kind === "token" && receive.tokenInfo) {
+    const qA = pay.tokenInfo.quoteCurrency.toLowerCase();
+    const qB = receive.tokenInfo.quoteCurrency.toLowerCase();
+    if (qA === qB) {
+      const viaQuote = assetById.get(qA);
+      if (viaQuote) {
+        return { kind: "two-hop", sellToken: pay.tokenInfo, buyToken: receive.tokenInfo, viaQuote };
+      }
+    }
+  }
+
+  return null;
+}
+
+function safeParseUnits(value: string, decimals: number): bigint | undefined {
+  if (!value.trim()) return 0n;
+  try {
+    return parseUnits(value.trim(), decimals);
+  } catch {
+    return undefined;
+  }
+}
+
+function SwapContent() {
+  const searchParams = useSearchParams();
+  const { address, isConnected, chainId: walletChainId } = useAccount();
+  const { chainId, v4, wrongNetwork } = useActiveChain();
+  const { tokens, isLoading: tokensLoading, refetch: refetchTokens } = useTokens();
+  const liveEthUsd = useLiveEthPrice();
+  const { openConnectModal } = useConnectModal();
+  const { switchChainAsync } = useSwitchChain();
+  const { writeContractAsync } = useWriteContract();
+  const runTx = useTxToast(chainId);
+
+  // Build unified SwapAsset catalog: native ETH + allowlisted quotes + all launched Inktus tokens
+  const allAssets = useMemo<SwapAsset[]>(() => {
+    const quotes: SwapAsset[] = (v4?.quoteCurrencies ?? []).map((q) => ({
+      id: q.address.toLowerCase(),
+      address: q.address,
+      symbol: q.symbol,
+      name: q.name,
+      decimals: q.decimals,
+      kind: "quote",
+      isNative: q.isNative,
+      logo: q.logo,
+      logoPadded: q.logoPadded,
+    }));
+
+    const launched: SwapAsset[] = tokens.map((t) => {
+      const meta = decodeMetadata(t.metadataURI);
+      return {
+        id: t.token.toLowerCase(),
+        address: t.token,
+        symbol: t.symbol,
+        name: t.name,
+        decimals: 18,
+        kind: "token",
+        isNative: false,
+        image: meta?.image,
+        tokenInfo: t,
+      };
+    });
+
+    return [...quotes, ...launched];
+  }, [v4, tokens]);
+
+  const assetById = useMemo(() => {
+    const m = new Map<string, SwapAsset>();
+    for (const a of allAssets) m.set(a.id, a);
+    return m;
+  }, [allAssets]);
+
+  const [payId, setPayId] = useState<string>(zeroAddress);
+  const [receiveId, setReceiveId] = useState<string>("");
+  const [amountInText, setAmountInText] = useState<string>("");
+  const [slippageBps, setSlippageBps] = useState<number>(100); // 1%
+  const [customSlippage, setCustomSlippage] = useState<string>("");
+  const [slippageOpen, setSlippageOpen] = useState(false);
+  const [invertRate, setInvertRate] = useState(false);
+  const [selectorSide, setSelectorSide] = useState<"pay" | "receive" | null>(null);
+  const [stepLabel, setStepLabel] = useState<string | null>(null);
+
+  const slippageRef = useRef<HTMLDivElement>(null);
+  const initializedRef = useRef(false);
+
+  // Close slippage popover on outside click / Escape
+  useEffect(() => {
+    if (!slippageOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (slippageRef.current && !slippageRef.current.contains(e.target as Node)) setSlippageOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSlippageOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [slippageOpen]);
+
+  // Initialize default pair (or respect ?from=...&to=... query params) once tokens hydrate
+  useEffect(() => {
+    if (initializedRef.current || allAssets.length === 0) return;
+
+    const fromParam = searchParams.get("from")?.toLowerCase();
+    const toParam = searchParams.get("to")?.toLowerCase();
+
+    if (fromParam && assetById.has(fromParam)) {
+      setPayId(fromParam);
+      if (toParam && assetById.has(toParam) && toParam !== fromParam) {
+        setReceiveId(toParam);
+        initializedRef.current = true;
+        return;
+      }
+      const fromAsset = assetById.get(fromParam)!;
+      if (fromAsset.kind === "token" && fromAsset.tokenInfo) {
+        setReceiveId(fromAsset.tokenInfo.quoteCurrency.toLowerCase());
+        initializedRef.current = true;
+        return;
+      }
+    }
+
+    if (tokens.length > 0) {
+      const firstEthToken = tokens.find((t) => t.quoteIsNative) ?? tokens[0];
+      setPayId(firstEthToken.quoteCurrency.toLowerCase());
+      setReceiveId(firstEthToken.token.toLowerCase());
+      initializedRef.current = true;
+    }
+  }, [allAssets, assetById, tokens, searchParams]);
+
+  const payAsset = assetById.get(payId) ?? assetById.get(zeroAddress);
+  const receiveAsset = receiveId ? assetById.get(receiveId) : undefined;
+
+  const route = useMemo(
+    () => resolveRoute(payAsset, receiveAsset, assetById),
+    [payAsset, receiveAsset, assetById],
+  );
+
+  // Balances: native ETH + batched ERC-20 multicall for all quotes & launched tokens
+  const { data: ethBalance, refetch: refetchEth } = useBalance({
+    address,
+    chainId,
+    query: { enabled: !!address, refetchInterval: 5_000 },
+  });
+
+  const erc20Assets = useMemo(() => allAssets.filter((a) => !a.isNative), [allAssets]);
+
+  const { data: erc20BalResults, refetch: refetchErc20Bals } = useReadContracts({
+    contracts: address
+      ? erc20Assets.map((a) => ({
+          address: a.address,
+          abi: inktusTokenAbi,
+          functionName: "balanceOf" as const,
+          args: [address] as const,
+          chainId,
+        }))
+      : [],
+    query: { enabled: !!address && erc20Assets.length > 0, refetchInterval: 5_000 },
+  });
+
+  const balanceById = useMemo(() => {
+    const map = new Map<string, bigint>();
+    if (ethBalance) map.set(zeroAddress, ethBalance.value);
+    erc20Assets.forEach((a, i) => {
+      const res = erc20BalResults?.[i];
+      if (res?.status === "success" && typeof res.result === "bigint") {
+        map.set(a.id, res.result);
+      }
+    });
+    return map;
+  }, [ethBalance, erc20Assets, erc20BalResults]);
+
+  const payBalance = payAsset ? balanceById.get(payAsset.id) : undefined;
+  const receiveBalance = receiveAsset ? balanceById.get(receiveAsset.id) : undefined;
+
+  // Allowance for payAsset (when ERC-20) and intermediate quote (when 2-hop ERC-20)
+  const { data: payAllowance, refetch: refetchPayAllowance } = useReadContract({
+    address: payAsset && !payAsset.isNative ? payAsset.address : undefined,
+    abi: inktusTokenAbi,
+    functionName: "allowance",
+    args: address && v4 ? [address, v4.swapRouter] : undefined,
+    chainId,
+    query: { enabled: !!address && !!v4 && !!payAsset && !payAsset.isNative, refetchInterval: 5_000 },
+  });
+
+  const viaErc20Quote =
+    route?.kind === "two-hop" && !route.viaQuote.isNative ? route.viaQuote : undefined;
+
+  const { data: viaAllowance, refetch: refetchViaAllowance } = useReadContract({
+    address: viaErc20Quote?.address,
+    abi: mockXStockAbi,
+    functionName: "allowance",
+    args: address && v4 ? [address, v4.swapRouter] : undefined,
+    chainId,
+    query: { enabled: !!address && !!v4 && !!viaErc20Quote, refetchInterval: 5_000 },
+  });
+
+  // Parse input amount & live V4Quoter simulation (1-hop or 2-hop)
+  const parsedIn = useMemo(
+    () => safeParseUnits(amountInText, payAsset?.decimals ?? 18),
+    [amountInText, payAsset?.decimals],
+  );
+  const debouncedIn = useDebounce(parsedIn ?? 0n, 240);
+  const inputStale = debouncedIn !== (parsedIn ?? 0n);
+
+  const hop1Config = useMemo(() => {
+    if (!route) return undefined;
+    if (route.kind === "direct-buy") {
+      return { poolKey: route.token.poolKey, zeroForOne: !route.token.tokenIsCurrency0 };
+    }
+    if (route.kind === "direct-sell") {
+      return { poolKey: route.token.poolKey, zeroForOne: route.token.tokenIsCurrency0 };
+    }
+    return { poolKey: route.sellToken.poolKey, zeroForOne: route.sellToken.tokenIsCurrency0 };
+  }, [route]);
+
+  const quote1 = useV4Quote({
+    chainId,
+    quoter: v4?.quoter,
+    poolKey: hop1Config?.poolKey,
+    zeroForOne: hop1Config?.zeroForOne ?? false,
+    amountIn: debouncedIn,
+    enabled: !!route && debouncedIn > 0n,
+  });
+
+  const hop1Out = quote1.data?.amountOut;
+
+  const quote2 = useV4Quote({
+    chainId,
+    quoter: v4?.quoter,
+    poolKey: route?.kind === "two-hop" ? route.buyToken.poolKey : undefined,
+    zeroForOne: route?.kind === "two-hop" ? !route.buyToken.tokenIsCurrency0 : false,
+    amountIn: hop1Out ?? 0n,
+    enabled: route?.kind === "two-hop" && (hop1Out ?? 0n) > 0n && !quote1.isFetching,
+  });
+
+  const finalAmountOut = route?.kind === "two-hop" ? quote2.data?.amountOut : hop1Out;
+  const isQuoting =
+    debouncedIn > 0n &&
+    (inputStale || quote1.isFetching || (route?.kind === "two-hop" && quote2.isFetching));
+  const quoteError = (route?.kind === "two-hop" ? quote1.error ?? quote2.error : quote1.error) as {
+    shortMessage?: string;
+  } | null;
+
+  const minFinalOut = useMemo(() => {
+    if (finalAmountOut === undefined) return 0n;
+    return (finalAmountOut * (BPS - BigInt(slippageBps))) / BPS;
+  }, [finalAmountOut, slippageBps]);
+
+  // Tax breakdown & exchange rate calculation
+  const breakdown = useMemo(() => {
+    if (!route || !payAsset || !receiveAsset || finalAmountOut === undefined || debouncedIn === 0n) {
+      return null;
+    }
+
+    const inNum = Number(formatUnits(debouncedIn, payAsset.decimals));
+    const outNum = Number(formatUnits(finalAmountOut, receiveAsset.decimals));
+    const rateForward = inNum > 0 ? outNum / inNum : 0;
+    const rateInverse = outNum > 0 ? inNum / outNum : 0;
+
+    let taxSummary = "0% (Tax-free)";
+    let taxQuoteText: string | null = null;
+
+    if (route.kind === "direct-buy") {
+      if (route.token.taxBps > 0) {
+        const t = previewHookTax(debouncedIn, route.token.taxBps);
+        taxSummary = `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol} · 80/20)`;
+        taxQuoteText = `${formatEthAmount(t.totalTax, 6)} ${route.quote.symbol}`;
+      }
+    } else if (route.kind === "direct-sell") {
+      if (route.token.taxBps > 0) {
+        const gross =
+          route.token.taxBps < 10_000
+            ? (finalAmountOut * BPS) / (BPS - BigInt(route.token.taxBps))
+            : finalAmountOut;
+        const estTax = gross > finalAmountOut ? gross - finalAmountOut : 0n;
+        taxSummary = `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol} · 80/20)`;
+        taxQuoteText = `${formatEthAmount(estTax, 6)} ${route.quote.symbol}`;
+      }
+    } else if (route.kind === "two-hop") {
+      const bpsA = route.sellToken.taxBps;
+      const bpsB = route.buyToken.taxBps;
+      if (bpsA > 0 || bpsB > 0) {
+        const parts: string[] = [];
+        if (bpsA > 0) parts.push(`${formatTaxBps(bpsA)} sell`);
+        if (bpsB > 0) parts.push(`${formatTaxBps(bpsB)} buy`);
+        taxSummary = `${parts.join(" + ")} (${route.viaQuote.symbol})`;
+        if (hop1Out) {
+          const sellGross = bpsA > 0 && bpsA < 10_000 ? (hop1Out * BPS) / (BPS - BigInt(bpsA)) : hop1Out;
+          const sellTax = sellGross > hop1Out ? sellGross - hop1Out : 0n;
+          const buyTax = previewHookTax(hop1Out, bpsB).totalTax;
+          taxQuoteText = `${formatEthAmount(sellTax + buyTax, 6)} ${route.viaQuote.symbol}`;
+        }
+      }
+    }
+
+    return { rateForward, rateInverse, taxSummary, taxQuoteText };
+  }, [route, payAsset, receiveAsset, finalAmountOut, debouncedIn, hop1Out]);
+
+  // Token selector options for "You pay" vs "You receive"
+  const selectorOptions = useMemo<TokenSelectOption[]>(() => {
+    if (selectorSide === "pay") {
+      return allAssets.map((asset) => {
+        const hasAnyPool =
+          asset.kind === "token" ||
+          tokens.some((t) => t.quoteCurrency.toLowerCase() === asset.id);
+        return {
+          asset,
+          balance: balanceById.get(asset.id),
+          disabled: !hasAnyPool,
+          disabledReason: hasAnyPool ? undefined : "No pools yet",
+          routeHint: asset.tokenInfo ? `${asset.tokenInfo.quoteSymbol} pool` : "Quote asset",
+        };
+      });
+    }
+
+    // "You receive": enable all assets routable from current `payAsset` (direct 1-tx or same-quote 2-step)
+    return allAssets.map((asset) => {
+      if (payAsset && asset.id === payAsset.id) {
+        return { asset, balance: balanceById.get(asset.id), disabled: true, disabledReason: "Selected" };
+      }
+      const r = resolveRoute(payAsset, asset, assetById);
+      if (!r) {
+        const reqPair =
+          asset.kind === "token" && asset.tokenInfo
+            ? `${asset.tokenInfo.quoteSymbol} pair`
+            : payAsset?.kind === "token" && payAsset.tokenInfo
+              ? `Requires ${payAsset.tokenInfo.quoteSymbol}`
+              : "No direct pool";
+        return { asset, balance: balanceById.get(asset.id), disabled: true, disabledReason: reqPair };
+      }
+      return {
+        asset,
+        balance: balanceById.get(asset.id),
+        routeHint: r.kind === "two-hop" ? `via ${r.viaQuote.symbol}` : "Direct v4",
+      };
+    });
+  }, [selectorSide, allAssets, tokens, balanceById, payAsset, assetById]);
+
+  const handleSelectPay = useCallback(
+    (asset: SwapAsset) => {
+      setPayId(asset.id);
+      setAmountInText("");
+      // Keep current receive if routable; otherwise auto-pick the natural paired asset
+      if (receiveAsset && resolveRoute(asset, receiveAsset, assetById)) return;
+      if (asset.kind === "token" && asset.tokenInfo) {
+        setReceiveId(asset.tokenInfo.quoteCurrency.toLowerCase());
+      } else {
+        const matchTok = tokens.find((t) => t.quoteCurrency.toLowerCase() === asset.id);
+        setReceiveId(matchTok ? matchTok.token.toLowerCase() : "");
+      }
+    },
+    [receiveAsset, assetById, tokens],
+  );
+
+  const handleSelectReceive = useCallback((asset: SwapAsset) => {
+    setReceiveId(asset.id);
+  }, []);
+
+  const handleFlip = () => {
+    if (!payAsset || !receiveAsset) return;
+    setPayId(receiveAsset.id);
+    setReceiveId(payAsset.id);
+    setAmountInText("");
+  };
+
+  const applyQuickPct = (pct: 25 | 50 | 100) => {
+    if (!payAsset || payBalance === undefined) return;
+    let base = payBalance;
+    if (pct === 100 && payAsset.isNative) {
+      base = payBalance > ETH_GAS_BUFFER ? payBalance - ETH_GAS_BUFFER : 0n;
+    }
+    const target = pct === 100 ? base : (base * BigInt(pct)) / 100n;
+    const rawStr = payAsset.decimals === 18 ? formatEther(target) : formatUnits(target, payAsset.decimals);
+    // Keep clean display precision for fractional clicks while exact for MAX
+    if (pct === 100) {
+      setAmountInText(rawStr);
+    } else {
+      const [intPart, decPart] = rawStr.split(".");
+      setAmountInText(decPart ? `${intPart}.${decPart.slice(0, 6).replace(/0+$/, "")}`.replace(/\.$/, "") : intPart);
+    }
+  };
+
+  const insufficient =
+    parsedIn !== undefined && parsedIn > 0n && payBalance !== undefined && parsedIn > payBalance;
+
+  const needsPayApproval =
+    !!payAsset &&
+    !payAsset.isNative &&
+    parsedIn !== undefined &&
+    parsedIn > 0n &&
+    (payAllowance ?? 0n) < parsedIn;
+
+  const refreshAllBalances = useCallback(() => {
+    void refetchEth();
+    void refetchErc20Bals();
+    void refetchPayAllowance();
+    void refetchViaAllowance();
+    void refetchTokens();
+  }, [refetchEth, refetchErc20Bals, refetchPayAllowance, refetchViaAllowance, refetchTokens]);
+
+  // Execute direct 1-tx or 2-step swap through InktusSwapRouter
+  async function executeSwap() {
+    if (!isConnected || !address) return openConnectModal?.();
+    if (!v4 || !route || !payAsset || !receiveAsset || !parsedIn || parsedIn === 0n || finalAmountOut === undefined) {
+      return;
+    }
+
+    try {
+      if (walletChainId !== chainId) {
+        setStepLabel("Switching network…");
+        await switchChainAsync({ chainId });
+      }
+
+      // Approve input ERC-20 for InktusSwapRouter if needed
+      if (!payAsset.isNative && (payAllowance ?? 0n) < parsedIn) {
+        setStepLabel(`Approving ${payAsset.symbol}…`);
+        const appReceipt = await runTx(`Approve ${payAsset.symbol}`, () =>
+          writeContractAsync({
+            address: payAsset.address,
+            abi: inktusTokenAbi,
+            functionName: "approve",
+            args: [v4.swapRouter, parsedIn],
+            chainId,
+          }),
+        );
+        if (appReceipt?.status !== "success") return;
+        await refetchPayAllowance();
+      }
+
+      if (route.kind === "direct-buy" || route.kind === "direct-sell") {
+        const isBuy = route.kind === "direct-buy";
+        const zeroForOne = isBuy ? !route.token.tokenIsCurrency0 : route.token.tokenIsCurrency0;
+        const pk = route.token.poolKey;
+
+        setStepLabel(`Swapping ${payAsset.symbol} → ${receiveAsset.symbol}…`);
+        const receipt = await runTx(`Swap ${payAsset.symbol} → ${receiveAsset.symbol}`, () =>
+          writeContractAsync({
+            address: v4.swapRouter,
+            abi: inktusSwapRouterAbi,
+            functionName: "swapExactIn",
+            args: [
+              {
+                currency0: pk.currency0,
+                currency1: pk.currency1,
+                fee: pk.fee,
+                tickSpacing: pk.tickSpacing,
+                hooks: pk.hooks,
+              },
+              zeroForOne,
+              parsedIn,
+              minFinalOut,
+              address,
+            ],
+            value: payAsset.isNative ? parsedIn : 0n,
+            chainId,
+          }),
+        );
+
+        if (receipt?.status === "success") {
+          setAmountInText("");
+          refreshAllBalances();
+        }
+        return;
+      }
+
+      // 2-step swap via common quote asset: sellToken -> viaQuote -> buyToken
+      if (route.kind === "two-hop" && hop1Out !== undefined && hop1Out > 0n) {
+        const slip = BigInt(slippageBps);
+        const minHop1Out = (hop1Out * (BPS - slip)) / BPS;
+        const pk1 = route.sellToken.poolKey;
+
+        setStepLabel(`Step 1/2: ${route.sellToken.symbol} → ${route.viaQuote.symbol}…`);
+        const receipt1 = await runTx(`Step 1/2: Sell $${route.sellToken.symbol} → ${route.viaQuote.symbol}`, () =>
+          writeContractAsync({
+            address: v4.swapRouter,
+            abi: inktusSwapRouterAbi,
+            functionName: "swapExactIn",
+            args: [
+              {
+                currency0: pk1.currency0,
+                currency1: pk1.currency1,
+                fee: pk1.fee,
+                tickSpacing: pk1.tickSpacing,
+                hooks: pk1.hooks,
+              },
+              route.sellToken.tokenIsCurrency0,
+              parsedIn,
+              minHop1Out,
+              address,
+            ],
+            value: 0n,
+            chainId,
+          }),
+        );
+        if (receipt1?.status !== "success") return;
+
+        // Compute exact net quote received from Hop 1 via Swap + TaxCollected logs
+        let actualHop1Out = minHop1Out;
+        try {
+          const swapEvents = parseEventLogs({
+            abi: poolManagerAbi,
+            eventName: "Swap",
+            logs: receipt1.logs,
+          });
+          const taxEvents = parseEventLogs({
+            abi: inktusTaxHookAbi,
+            eventName: "TaxCollected",
+            logs: receipt1.logs,
+          });
+          const hop1Swap = swapEvents.find(
+            (ev) => ev.args.id?.toLowerCase() === route.sellToken.poolId.toLowerCase(),
+          );
+          if (hop1Swap) {
+            const qDelta = route.sellToken.tokenIsCurrency0
+              ? (hop1Swap.args.amount1 ?? 0n)
+              : (hop1Swap.args.amount0 ?? 0n);
+            const grossQuoteOut = qDelta > 0n ? qDelta : -qDelta;
+            const hop1Tax = taxEvents.reduce((acc, ev) => acc + (ev.args.totalTax ?? 0n), 0n);
+            const netOut = grossQuoteOut > hop1Tax ? grossQuoteOut - hop1Tax : grossQuoteOut;
+            if (netOut > 0n) actualHop1Out = netOut;
+          }
+        } catch {
+          // safe fallback to minHop1Out
+        }
+
+        // Approve ERC-20 intermediate quote if needed (e.g. wNVDAx)
+        if (!route.viaQuote.isNative && (viaAllowance ?? 0n) < actualHop1Out) {
+          setStepLabel(`Approving ${route.viaQuote.symbol} for step 2…`);
+          const app2 = await runTx(`Approve ${route.viaQuote.symbol}`, () =>
+            writeContractAsync({
+              address: route.viaQuote.address,
+              abi: mockXStockAbi,
+              functionName: "approve",
+              args: [v4.swapRouter, actualHop1Out],
+              chainId,
+            }),
+          );
+          if (app2?.status !== "success") return;
+          await refetchViaAllowance();
+        }
+
+        const scaledExpectedOut = (finalAmountOut * actualHop1Out) / hop1Out;
+        const minHop2Out = (scaledExpectedOut * (BPS - slip)) / BPS;
+        const pk2 = route.buyToken.poolKey;
+
+        setStepLabel(`Step 2/2: ${route.viaQuote.symbol} → $${route.buyToken.symbol}…`);
+        const receipt2 = await runTx(`Step 2/2: Buy $${route.buyToken.symbol}`, () =>
+          writeContractAsync({
+            address: v4.swapRouter,
+            abi: inktusSwapRouterAbi,
+            functionName: "swapExactIn",
+            args: [
+              {
+                currency0: pk2.currency0,
+                currency1: pk2.currency1,
+                fee: pk2.fee,
+                tickSpacing: pk2.tickSpacing,
+                hooks: pk2.hooks,
+              },
+              !route.buyToken.tokenIsCurrency0,
+              actualHop1Out,
+              minHop2Out,
+              address,
+            ],
+            value: route.viaQuote.isNative ? actualHop1Out : 0n,
+            chainId,
+          }),
+        );
+
+        if (receipt2?.status === "success") {
+          setAmountInText("");
+          refreshAllBalances();
+        }
+      }
+    } catch {
+      // handled by toast / wallet cancellation
+    } finally {
+      setStepLabel(null);
+    }
+  }
+
+  const pending = stepLabel !== null;
+
+  // Format output display
+  const outputDisplay = useMemo(() => {
+    if (!debouncedIn || debouncedIn === 0n) return "";
+    if (finalAmountOut === undefined) return "";
+    if (!receiveAsset) return "";
+    const n = Number(formatUnits(finalAmountOut, receiveAsset.decimals));
+    if (!Number.isFinite(n) || n === 0) return "0";
+    if (n >= 1_000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    if (n >= 1) return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+    return formatSmall(n, 4);
+  }, [debouncedIn, finalAmountOut, receiveAsset]);
+
+  // Primary CTA label & disabled state
+  let ctaLabel = "Swap";
+  let ctaDisabled = pending;
+
+  if (!isConnected) {
+    ctaLabel = "Connect wallet";
+    ctaDisabled = false;
+  } else if (wrongNetwork || (walletChainId !== undefined && walletChainId !== chainId)) {
+    ctaLabel = "Switch to Ink Sepolia";
+    ctaDisabled = pending;
+  } else if (!v4) {
+    ctaLabel = "Unsupported network";
+    ctaDisabled = true;
+  } else if (!payAsset || !receiveAsset) {
+    ctaLabel = "Select a token";
+    ctaDisabled = true;
+  } else if (!route) {
+    ctaLabel = "No route between selected assets";
+    ctaDisabled = true;
+  } else if (parsedIn === undefined) {
+    ctaLabel = "Invalid amount";
+    ctaDisabled = true;
+  } else if (parsedIn === 0n) {
+    ctaLabel = "Enter an amount";
+    ctaDisabled = true;
+  } else if (insufficient) {
+    ctaLabel = `Insufficient ${payAsset.symbol}`;
+    ctaDisabled = true;
+  } else if (isQuoting || finalAmountOut === undefined) {
+    ctaLabel = quoteError ? "Quote unavailable" : "Fetching quote…";
+    ctaDisabled = true;
+  } else if (needsPayApproval) {
+    ctaLabel = `Approve ${payAsset.kind === "token" ? `$${payAsset.symbol}` : payAsset.symbol} & Swap`;
+  } else if (route.kind === "two-hop") {
+    ctaLabel = `Swap via ${route.viaQuote.symbol} (2 steps)`;
+  } else {
+    ctaLabel = "Swap";
+  }
+
+  if (pending) ctaLabel = stepLabel;
+
+  const activeTokenLink =
+    receiveAsset?.kind === "token"
+      ? receiveAsset.tokenInfo
+      : payAsset?.kind === "token"
+        ? payAsset.tokenInfo
+        : undefined;
+
+  const payUsdNote =
+    payAsset?.isNative && liveEthUsd !== null && parsedIn && parsedIn > 0n
+      ? formatUsd(parsedIn, liveEthUsd)
+      : null;
+
+  const receiveUsdNote =
+    receiveAsset?.isNative && liveEthUsd !== null && finalAmountOut && finalAmountOut > 0n
+      ? formatUsd(finalAmountOut, liveEthUsd)
+      : null;
+
+  return (
+    <div className="mx-auto flex w-full max-w-[468px] flex-col gap-4 py-4 sm:py-8">
+      {/* Flat, Minimal Centered Swap Card */}
+      <div className="rounded-2xl border border-line bg-panel p-4 sm:p-5">
+        {/* Card Header: Swap title + Slippage gear popover */}
+        <div className="mb-3.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-fg">Swap</h1>
+            <span className="rounded-full border border-line bg-panel-2 px-2 py-0.5 font-mono text-[11px] font-semibold text-fg-subtle">
+              Uniswap v4
+            </span>
+          </div>
+
+          <div ref={slippageRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setSlippageOpen((v) => !v)}
+              aria-label="Slippage settings"
+              aria-expanded={slippageOpen}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-panel-2 px-2.5 text-xs font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
+            >
+              <span className="font-mono">{slippageBps / 100}%</span>
+              <GearIcon />
+            </button>
+
+            {slippageOpen && (
+              <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-line bg-panel p-3.5 shadow-xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wide text-fg-muted">Max slippage</span>
+                  <span className="font-mono text-xs font-bold text-ink-600 dark:text-ink-300">
+                    {slippageBps / 100}%
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {SLIPPAGE_PRESETS.map((bps) => {
+                    const active = slippageBps === bps && !customSlippage;
+                    return (
+                      <button
+                        key={bps}
+                        type="button"
+                        onClick={() => {
+                          setSlippageBps(bps);
+                          setCustomSlippage("");
+                        }}
+                        className={`rounded-lg border py-1.5 font-mono text-xs font-semibold transition cursor-pointer ${
+                          active
+                            ? "border-ink-500 bg-ink-500 text-white dark:border-ink-400 dark:bg-ink-400"
+                            : "border-line bg-panel-2 text-fg-muted hover:text-fg"
+                        }`}
+                      >
+                        {bps / 100}%
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="relative">
+                  <input
+                    inputMode="decimal"
+                    placeholder="Custom (0.1 – 15)"
+                    value={customSlippage}
+                    onChange={(e) => {
+                      const clean = e.target.value.replace(/[^0-9.]/g, "");
+                      setCustomSlippage(clean);
+                      const pct = Number(clean);
+                      if (Number.isFinite(pct) && pct >= 0.1 && pct <= 15) {
+                        setSlippageBps(Math.round(pct * 100));
+                      }
+                    }}
+                    className="input h-9 pr-7 font-mono text-xs"
+                  />
+                  <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-xs text-fg-subtle">
+                    %
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* "You pay" Box */}
+        <div className="rounded-xl border border-line/80 bg-panel-2/80 p-4 transition-colors focus-within:border-ink-500/60">
+          <div className="mb-2 flex items-center justify-between text-xs text-fg-muted">
+            <span className="font-medium">You pay</span>
+            <div className="flex items-center gap-1.5">
+              {([25, 50, 100] as const).map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  disabled={!isConnected || !payBalance || payBalance === 0n}
+                  onClick={() => applyQuickPct(pct)}
+                  className="rounded-md border border-line bg-panel px-1.5 py-0.5 font-mono text-[11px] font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                >
+                  {pct === 100 ? "MAX" : `${pct}%`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <input
+              inputMode="decimal"
+              aria-label="You pay amount"
+              placeholder="0"
+              value={amountInText}
+              onChange={(e) => setAmountInText(e.target.value.replace(/[^0-9.]/g, ""))}
+              className="w-full min-w-0 bg-transparent font-mono text-2xl sm:text-[1.7rem] font-bold text-fg placeholder:text-fg-subtle/60 outline-none"
+            />
+            <TokenPill asset={payAsset} onClick={() => setSelectorSide("pay")} />
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between text-xs text-fg-subtle">
+            <span className="font-mono">{payUsdNote ?? ""}</span>
+            <span>
+              Balance:{" "}
+              <span className="font-mono font-medium text-fg-muted">
+                {payBalance !== undefined && payAsset
+                  ? payAsset.kind === "quote"
+                    ? `${formatEthAmount(payBalance, 4)} ${payAsset.symbol}`
+                    : `${formatTokenAmount(payBalance, payAsset.decimals)} ${payAsset.symbol}`
+                  : "–"}
+              </span>
+            </span>
+          </div>
+        </div>
+
+        {/* Centered Reverse Flip Button (⇅) */}
+        <div className="relative z-10 -my-3 flex justify-center">
+          <button
+            type="button"
+            onClick={handleFlip}
+            disabled={!payAsset || !receiveAsset}
+            aria-label="Reverse swap direction"
+            title="Switch tokens"
+            className="grid h-9 w-9 place-items-center rounded-xl border-2 border-panel bg-panel-2 text-fg-muted transition hover:border-ink-500/50 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+          >
+            <FlipIcon />
+          </button>
+        </div>
+
+        {/* "You receive" Box */}
+        <div className="rounded-xl border border-line/80 bg-panel-2/80 p-4">
+          <div className="mb-2 flex items-center justify-between text-xs text-fg-muted">
+            <span className="font-medium">You receive</span>
+            {route?.kind === "two-hop" && (
+              <span className="rounded-full bg-ink-500/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-600 dark:bg-ink-400/18 dark:text-ink-300">
+                2-step via {route.viaQuote.symbol}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <input
+              readOnly
+              aria-label="You receive estimated amount"
+              placeholder={tokensLoading ? "…" : "0"}
+              value={outputDisplay}
+              className={`w-full min-w-0 bg-transparent font-mono text-2xl sm:text-[1.7rem] font-bold text-fg placeholder:text-fg-subtle/60 outline-none ${
+                isQuoting ? "opacity-50" : ""
+              }`}
+            />
+            <TokenPill asset={receiveAsset} onClick={() => setSelectorSide("receive")} />
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between text-xs text-fg-subtle">
+            <span className="font-mono">{receiveUsdNote ?? ""}</span>
+            <span>
+              Balance:{" "}
+              <span className="font-mono font-medium text-fg-muted">
+                {receiveBalance !== undefined && receiveAsset
+                  ? receiveAsset.kind === "quote"
+                    ? `${formatEthAmount(receiveBalance, 4)} ${receiveAsset.symbol}`
+                    : `${formatTokenAmount(receiveBalance, receiveAsset.decimals)} ${receiveAsset.symbol}`
+                  : "–"}
+              </span>
+            </span>
+          </div>
+        </div>
+
+        {/* Compact Route & Breakdown Row */}
+        {route && payAsset && receiveAsset && (
+          <div className="mt-3 space-y-1.5 rounded-xl border border-line/70 bg-panel-2/45 px-3.5 py-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-fg-muted">Rate</span>
+              {breakdown ? (
+                <button
+                  type="button"
+                  onClick={() => setInvertRate((v) => !v)}
+                  title="Click to invert rate"
+                  className="font-mono font-semibold text-fg hover:text-ink-600 dark:hover:text-ink-300 cursor-pointer"
+                >
+                  {invertRate
+                    ? `1 ${receiveAsset.symbol} ≈ ${formatSmall(breakdown.rateInverse, 4)} ${payAsset.symbol}`
+                    : `1 ${payAsset.symbol} ≈ ${
+                        breakdown.rateForward >= 1000
+                          ? compact(breakdown.rateForward)
+                          : formatSmall(breakdown.rateForward, 4)
+                      } ${receiveAsset.symbol}`}
+                </button>
+              ) : (
+                <span className="font-mono text-fg-subtle">
+                  {isQuoting ? "Quoting…" : "Enter amount"}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-fg-muted">Route</span>
+              <span className="font-mono font-medium text-fg">
+                {route.kind === "two-hop"
+                  ? `${payAsset.symbol} → ${route.viaQuote.symbol} → ${receiveAsset.symbol}`
+                  : `${payAsset.symbol} → ${receiveAsset.symbol} · Direct v4`}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-fg-muted">Hook swap tax</span>
+              <span className="font-mono text-fg-muted">
+                {breakdown
+                  ? breakdown.taxQuoteText
+                    ? `${breakdown.taxQuoteText} · ${breakdown.taxSummary}`
+                    : breakdown.taxSummary
+                  : route.kind === "direct-buy" || route.kind === "direct-sell"
+                    ? route.token.taxBps > 0
+                      ? `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol})`
+                      : "0% (Tax-free)"
+                    : "Per-pool hook tax"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-fg-muted">Slippage</span>
+              <button
+                type="button"
+                onClick={() => setSlippageOpen(true)}
+                className="font-mono font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
+              >
+                {slippageBps / 100}%
+              </button>
+            </div>
+
+            {finalAmountOut !== undefined && debouncedIn > 0n && (
+              <div className="flex items-center justify-between gap-2 border-t border-line/60 pt-1.5">
+                <span className="text-fg-muted">Min. received</span>
+                <span className="font-mono font-bold text-fg">
+                  {receiveAsset.kind === "quote"
+                    ? `${formatEthAmount(minFinalOut, 6)} ${receiveAsset.symbol}`
+                    : `${formatTokenAmount(minFinalOut, receiveAsset.decimals)} ${receiveAsset.symbol}`}
+                </span>
+              </div>
+            )}
+
+            {quoteError && !inputStale && (
+              <p className="pt-1 text-down">{quoteError.shortMessage ?? "Quote unavailable for this amount."}</p>
+            )}
+          </div>
+        )}
+
+        {/* Primary Violet CTA */}
+        <button
+          type="button"
+          disabled={ctaDisabled}
+          onClick={() => {
+            if (isConnected && (wrongNetwork || walletChainId !== chainId)) {
+              void switchChainAsync({ chainId });
+              return;
+            }
+            void executeSwap();
+          }}
+          className="mt-3.5 w-full rounded-xl bg-[#6D28D9] py-3.5 text-base font-bold text-white transition hover:bg-[#7C3AED] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#7C3AED] dark:hover:bg-[#9D4EDD] cursor-pointer"
+        >
+          {ctaLabel}
+        </button>
+
+        {needsPayApproval && !pending && (
+          <p className="mt-2.5 text-center text-xs text-fg-subtle">
+            Requires a one-time ERC-20 approval for <span className="font-mono">InktusSwapRouter</span> before swapping.
+          </p>
+        )}
+      </div>
+
+      {/* Subtle footer link to inspect the selected Inktus token's chart & pool page */}
+      {activeTokenLink && (
+        <div className="flex items-center justify-between rounded-xl border border-line/80 bg-panel px-4 py-2.5 text-xs sm:text-sm">
+          <span className="text-fg-muted">
+            Trading <strong className="text-fg">${activeTokenLink.symbol}</strong> ({activeTokenLink.quoteSymbol} pair)
+          </span>
+          <Link
+            href={`/token/${activeTokenLink.token}`}
+            className="font-semibold text-ink-600 hover:underline dark:text-ink-300"
+          >
+            View chart &amp; trades →
+          </Link>
+        </div>
+      )}
+
+      {/* Token Selector Modal */}
+      <TokenSelectModal
+        open={selectorSide !== null}
+        title={selectorSide === "pay" ? "Select token to pay" : "Select token to receive"}
+        selectedId={selectorSide === "pay" ? payAsset?.id : receiveAsset?.id}
+        options={selectorOptions}
+        onSelect={(asset) => {
+          if (selectorSide === "pay") handleSelectPay(asset);
+          else handleSelectReceive(asset);
+        }}
+        onClose={() => setSelectorSide(null)}
+      />
+    </div>
+  );
+}
+
+function TokenPill({ asset, onClick }: { asset?: SwapAsset; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex shrink-0 items-center gap-2 rounded-full border border-line bg-panel py-1.5 pl-2 pr-3 text-sm font-bold text-fg transition hover:border-ink-500/60 cursor-pointer"
+    >
+      {asset ? (
+        <>
+          {asset.kind === "quote" ? (
+            <PairLogo logo={asset.logo} symbol={asset.symbol} padded={asset.logoPadded} size={24} />
+          ) : (
+            <TokenAvatar image={asset.image} symbol={asset.symbol} size={24} />
+          )}
+          <span className="max-w-[100px] truncate">
+            {asset.kind === "token" ? `$${asset.symbol}` : asset.symbol}
+          </span>
+        </>
+      ) : (
+        <span className="pl-1.5 text-ink-600 dark:text-ink-300">Select</span>
+      )}
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="text-fg-subtle"
+        aria-hidden="true"
+      >
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </button>
+  );
+}
+
+function FlipIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m7 15 5 5 5-5" />
+      <path d="m7 9 5-5 5 5" />
+    </svg>
+  );
+}
+
+function GearIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  );
+}
+
+export default function SwapPage() {
+  return (
+    <Suspense fallback={<div className="mx-auto my-8 h-[420px] max-w-[468px] animate-pulse rounded-2xl border border-line bg-panel" />}>
+      <SwapContent />
+    </Suspense>
+  );
+}
