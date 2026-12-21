@@ -255,6 +255,18 @@ export default function StatsPage() {
                 Block #{data.meta.latestBlock.toLocaleString()}
               </span>
             )}
+            {data?.meta.partial && (
+              <button
+                type="button"
+                disabled={isManualRefreshing}
+                onClick={() => void handleManualRefresh()}
+                title="Some historical blocks are still catching up after an upstream RPC/explorer hiccup. Click to retry full sync."
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/8 px-2.5 py-1 text-xs font-medium text-amber-700 transition hover:bg-amber-500/15 disabled:opacity-50 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-300/90 cursor-pointer"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500/80" />
+                <span>Partial sync · Retry</span>
+              </button>
+            )}
           </div>
           <p className="mt-1.5 text-sm text-fg-muted">
             Live on-chain metrics indexed directly from Inktus v4 contracts on Ink Mainnet.
@@ -487,22 +499,6 @@ export default function StatsPage() {
 
       {data && computed && (
         <>
-          {/* Partial Data Warning Banner (only if RPC + Blockscout experienced degradation) */}
-          {data.meta.partial && (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300">
-              <span>
-                Showing partially synced history due to an upstream RPC/explorer hiccup. Click refresh to retry full sync.
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleManualRefresh()}
-                className="shrink-0 font-semibold underline cursor-pointer"
-              >
-                Retry
-              </button>
-            </div>
-          )}
-
           {/* 1. Header Counters Strip (Tokens launched, Creators, Total swaps, Traded pools) */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <CounterCard

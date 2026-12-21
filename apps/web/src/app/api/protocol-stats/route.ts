@@ -36,11 +36,14 @@ const TAX_HOOK_ADDR = inkMainnetV4Deployment.contracts.InktusTaxHook.address;
 const SWAP_ROUTER_ADDR = inkMainnetV4Deployment.contracts.InktusSwapRouter.address;
 const POOL_MANAGER_ADDR = inkMainnetV4Deployment.external.poolManager;
 
-// Ink Mainnet RPC enforces max 1,000 blocks per eth_getLogs call.
-const RPC_CHUNK_SIZE = 950n;
+// Ink Mainnet RPCs:
+// - Official primary (`rpc-gel`) enforces 1,000 blocks/request
+// - Official secondary (`rpc-qnd`) supports 10,000 blocks/request
+// - PublicNode & Pocket Network support 50,000 blocks/request for fast historical log catch-up
 const RPC_PARALLEL = 4;
-// Above 12,000 blocks (~12 RPC chunks), switch initial/catch-up log scan to Blockscout API + RPC head top-off.
-const MAX_RPC_LOG_SPAN = 12_000n;
+// Above 450,000 blocks (~5+ days on Ink 1s blocks), prefer Blockscout first and fall back to wide-range RPCs.
+const BLOCKSCOUT_FIRST_SPAN = 450_000n;
+const RECENT_RECOVERY_SPAN = 45_000n;
 const RESPONSE_CACHE_TTL_MS = 15_000;
 const PRICE_CACHE_TTL_MS = 60_000;
 
@@ -54,13 +57,46 @@ const LP_FEES_COLLECTED_TOPIC0 = toEventSelector(
   "LpFeesCollected(bytes32,address,uint256,uint256)",
 );
 
+interface RpcEndpointConfig {
+  label: string;
+  url: string;
+  maxLogChunk: bigint;
+}
+
+const CUSTOM_ENV_RPC =
+  process.env.INK_MAINNET_RPC_URL?.trim() || process.env.NEXT_PUBLIC_INK_MAINNET_RPC_URL?.trim();
+
+const INK_MAINNET_LOG_RPCS: RpcEndpointConfig[] = [
+  ...(CUSTOM_ENV_RPC
+    ? [{ label: "custom", url: CUSTOM_ENV_RPC, maxLogChunk: 9_500n }]
+    : []),
+  { label: "publicnode", url: "https://ink-rpc.publicnode.com", maxLogChunk: 45_000n },
+  { label: "pocket", url: "https://ink.api.pocket.network", maxLogChunk: 45_000n },
+  { label: "ink-qnd", url: inkMainnetV4Deployment.fallbackRpcUrl, maxLogChunk: 9_500n },
+  { label: "ink-gel", url: inkMainnetV4Deployment.rpcUrl, maxLogChunk: 950n },
+];
+
 const publicClient = createPublicClient({
   chain: inkMainnet,
-  transport: fallback([
-    http(inkMainnetV4Deployment.rpcUrl, { timeout: 10_000, retryCount: 1 }),
-    http(inkMainnetV4Deployment.fallbackRpcUrl, { timeout: 10_000, retryCount: 1 }),
-  ]),
+  transport: fallback(
+    [
+      ...(CUSTOM_ENV_RPC ? [http(CUSTOM_ENV_RPC, { timeout: 10_000, retryCount: 1 })] : []),
+      http(inkMainnetV4Deployment.rpcUrl, { timeout: 10_000, retryCount: 1 }),
+      http(inkMainnetV4Deployment.fallbackRpcUrl, { timeout: 10_000, retryCount: 1 }),
+      http("https://ink-rpc.publicnode.com", { timeout: 10_000, retryCount: 1 }),
+      http("https://ink.api.pocket.network", { timeout: 10_000, retryCount: 1 }),
+    ],
+    { rank: false },
+  ),
 });
+
+const logRpcClients = INK_MAINNET_LOG_RPCS.map((cfg) => ({
+  ...cfg,
+  client: createPublicClient({
+    chain: inkMainnet,
+    transport: http(cfg.url, { timeout: 12_000, retryCount: 1 }),
+  }),
+}));
 
 interface PoolMeta {
   token: Address;
@@ -166,12 +202,13 @@ async function fetchRpcLogsChunked<T>(
   fetchRange: (fromBlock: bigint, toBlock: bigint) => Promise<T[]>,
   fromBlock: bigint,
   toBlock: bigint,
+  chunkSize: bigint,
 ): Promise<T[]> {
   if (toBlock < fromBlock) return [];
 
   const ranges: Array<[bigint, bigint]> = [];
-  for (let start = fromBlock; start <= toBlock; start += RPC_CHUNK_SIZE) {
-    const end = start + RPC_CHUNK_SIZE - 1n > toBlock ? toBlock : start + RPC_CHUNK_SIZE - 1n;
+  for (let start = fromBlock; start <= toBlock; start += chunkSize) {
+    const end = start + chunkSize - 1n > toBlock ? toBlock : start + chunkSize - 1n;
     ranges.push([start, end]);
   }
 
@@ -388,7 +425,8 @@ function ingestBlockscoutSwapLogs(rawLogs: BlockscoutRawLog[]): bigint {
   return maxBlock;
 }
 
-async function syncRangeViaRpc(
+async function syncRangeViaSingleRpc(
+  rpc: (typeof logRpcClients)[number],
   fromBlock: bigint,
   toBlock: bigint,
   poolIds: Hex[],
@@ -401,7 +439,7 @@ async function syncRangeViaRpc(
       const batch = poolIds.slice(i, i + 40);
       const logs = await fetchRpcLogsChunked(
         (from, to) =>
-          publicClient.getContractEvents({
+          rpc.client.getContractEvents({
             address: POOL_MANAGER_ADDR,
             abi: poolManagerAbi,
             eventName: "Swap",
@@ -411,6 +449,7 @@ async function syncRangeViaRpc(
           }),
         fromBlock,
         toBlock,
+        rpc.maxLogChunk,
       );
       all.push(...logs);
     }
@@ -421,7 +460,7 @@ async function syncRangeViaRpc(
     poolIds.length > 0 ? fetchSwaps() : Promise.resolve([]),
     fetchRpcLogsChunked(
       (from, to) =>
-        publicClient.getContractEvents({
+        rpc.client.getContractEvents({
           address: TAX_HOOK_ADDR,
           abi: inktusTaxHookAbi,
           eventName: "TaxCollected",
@@ -430,10 +469,11 @@ async function syncRangeViaRpc(
         }),
       fromBlock,
       toBlock,
+      rpc.maxLogChunk,
     ),
     fetchRpcLogsChunked(
       (from, to) =>
-        publicClient.getContractEvents({
+        rpc.client.getContractEvents({
           address: FACTORY_ADDR,
           abi: inktusFactoryAbi,
           eventName: "LpFeesCollected",
@@ -442,6 +482,7 @@ async function syncRangeViaRpc(
         }),
       fromBlock,
       toBlock,
+      rpc.maxLogChunk,
     ),
   ]);
 
@@ -498,6 +539,41 @@ async function syncRangeViaRpc(
   }
 }
 
+/**
+ * Syncs `[fromBlock, toBlock]` across our Ink Mainnet RPC pool in order of suitability:
+ * - For narrow incremental ranges (`<= 9,500` blocks): prefers official Ink RPCs (`ink-qnd` / `ink-gel`) first, then public fallbacks.
+ * - For wider historical scans: prefers wide-span fallback RPCs (`publicnode`, `pocket`, `ink-qnd`) to avoid 1,000-block fan-out limits.
+ */
+async function syncRangeViaRpcFallbackPool(
+  fromBlock: bigint,
+  toBlock: bigint,
+  poolIds: Hex[],
+): Promise<void> {
+  if (toBlock < fromBlock) return;
+  const span = toBlock - fromBlock + 1n;
+
+  // Avoid running 1,000-block RPC over huge historical spans (>15k blocks) where wide-range RPCs excel
+  const candidates =
+    span <= 9_500n
+      ? [
+          ...logRpcClients.filter((r) => r.label === "custom" || r.label === "ink-qnd"),
+          ...logRpcClients.filter((r) => r.label === "publicnode" || r.label === "pocket"),
+          ...logRpcClients.filter((r) => r.label === "ink-gel"),
+        ]
+      : logRpcClients.filter((r) => r.maxLogChunk >= 9_500n || span <= 15_000n);
+
+  let lastErr: unknown = new Error("No suitable Ink Mainnet RPC available");
+  for (const rpc of candidates) {
+    try {
+      await syncRangeViaSingleRpc(rpc, fromBlock, toBlock, poolIds);
+      return;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
 async function syncRangeViaBlockscout(
   fromBlock: bigint,
   toBlock: bigint,
@@ -522,9 +598,9 @@ async function syncRangeViaBlockscout(
   const lpMax = ingestBlockscoutLpFeeLogs(lpRaw);
   if (lpMax > maxSeen) maxSeen = lpMax;
 
-  // Query PoolManager.Swap per poolId in small parallel batches
-  for (let i = 0; i < poolIds.length; i += 5) {
-    const batch = poolIds.slice(i, i + 5);
+  // Query PoolManager.Swap per poolId in gentle batches of 2 to avoid Blockscout burst rate limits
+  for (let i = 0; i < poolIds.length; i += 2) {
+    const batch = poolIds.slice(i, i + 2);
     const batchResults = await Promise.all(
       batch.map((pid) =>
         fetchBlockscoutLogsPaginated({
@@ -805,30 +881,41 @@ async function computeProtocolStats(): Promise<ProtocolStatsResponse> {
     const span = latestBlock - scanFrom + 1n;
     store.partial = false;
 
-    if (span <= MAX_RPC_LOG_SPAN) {
-      // Primary path: direct Ink Mainnet RPC in <=950-block chunks
+    if (span <= BLOCKSCOUT_FIRST_SPAN) {
+      // Primary path: resilient Ink Mainnet RPC fallback pool (wide-range PublicNode/Pocket + official Ink RPCs)
       try {
-        await syncRangeViaRpc(scanFrom, latestBlock, poolIds);
+        await syncRangeViaRpcFallbackPool(scanFrom, latestBlock, poolIds);
         store.indexedToBlock = latestBlock;
         store.lastSource = store.lastSource === "blockscout" ? "hybrid" : "rpc";
       } catch {
-        // Fallback path: Ink Blockscout API when RPC logs fail or hit limits
+        // Fallback path: Ink Blockscout logs API
         try {
           await syncRangeViaBlockscout(scanFrom, latestBlock, poolIds);
           store.indexedToBlock = latestBlock;
           store.lastSource = "blockscout";
         } catch {
-          store.partial = true;
+          // Last resort: scan recent window via RPC fallback pool and mark partial
+          try {
+            const recentFrom =
+              latestBlock > RECENT_RECOVERY_SPAN ? latestBlock - RECENT_RECOVERY_SPAN + 1n : scanFrom;
+            await syncRangeViaRpcFallbackPool(recentFrom, latestBlock, poolIds);
+            store.indexedToBlock = latestBlock;
+            store.lastSource = "rpc";
+            store.partial = recentFrom > scanFrom;
+          } catch {
+            store.partial = true;
+          }
         }
       }
     } else {
-      // Large historical range: Blockscout fast backfill + RPC head top-off
+      // Multi-day historical cold start: Blockscout backfill + RPC head top-off, with wide-range RPC fallback if Blockscout hiccups
       try {
         const bsMaxBlock = await syncRangeViaBlockscout(scanFrom, latestBlock, poolIds);
-        const topOffFrom = bsMaxBlock > scanFrom ? bsMaxBlock + 1n : latestBlock > 500n ? latestBlock - 500n : scanFrom;
-        if (topOffFrom <= latestBlock && latestBlock - topOffFrom <= MAX_RPC_LOG_SPAN) {
+        const topOffFrom =
+          bsMaxBlock > scanFrom ? bsMaxBlock + 1n : latestBlock > 500n ? latestBlock - 500n : scanFrom;
+        if (topOffFrom <= latestBlock && latestBlock - topOffFrom <= RECENT_RECOVERY_SPAN) {
           try {
-            await syncRangeViaRpc(topOffFrom, latestBlock, poolIds);
+            await syncRangeViaRpcFallbackPool(topOffFrom, latestBlock, poolIds);
             store.lastSource = "hybrid";
           } catch {
             store.lastSource = "blockscout";
@@ -838,15 +925,22 @@ async function computeProtocolStats(): Promise<ProtocolStatsResponse> {
         }
         store.indexedToBlock = latestBlock;
       } catch {
-        // Last resort if Blockscout is down: scan recent RPC window and flag partial
+        // Fallback: try full sync via wide-range RPC pool before resorting to partial window
         try {
-          const recentFrom = latestBlock > MAX_RPC_LOG_SPAN ? latestBlock - MAX_RPC_LOG_SPAN + 1n : scanFrom;
-          await syncRangeViaRpc(recentFrom, latestBlock, poolIds);
+          await syncRangeViaRpcFallbackPool(scanFrom, latestBlock, poolIds);
           store.indexedToBlock = latestBlock;
           store.lastSource = "rpc";
-          store.partial = recentFrom > scanFrom;
         } catch {
-          store.partial = true;
+          try {
+            const recentFrom =
+              latestBlock > RECENT_RECOVERY_SPAN ? latestBlock - RECENT_RECOVERY_SPAN + 1n : scanFrom;
+            await syncRangeViaRpcFallbackPool(recentFrom, latestBlock, poolIds);
+            store.indexedToBlock = latestBlock;
+            store.lastSource = "rpc";
+            store.partial = recentFrom > scanFrom;
+          } catch {
+            store.partial = true;
+          }
         }
       }
     }
