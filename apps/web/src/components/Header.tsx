@@ -15,6 +15,7 @@ const NAV = [
   { href: "/swap", label: "Swap" },
   { href: "/portfolio", label: "Portfolio" },
   { href: "/watchlist", label: "Watchlist" },
+  { href: "/stats", label: "Stats" },
 ];
 
 export function Header() {
