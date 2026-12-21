@@ -160,7 +160,7 @@ function TrendingCard({ item, ethUsd }: { item: TrendingItem; ethUsd: number }) 
           )}
         </div>
 
-        {/* Line 1: Rank + Token Name + Official/Unofficial address-verified badge */}
+        {/* Line 1: Rank + Token Name + Official address-verified badge */}
         <div className="mt-2.5 flex items-center gap-1.5 text-[15px] sm:text-base">
           <span className="shrink-0 font-medium tabular-nums text-fg-subtle">{rank}</span>
           <span className="truncate font-semibold text-fg transition group-hover:text-ink-600 dark:group-hover:text-ink-300">

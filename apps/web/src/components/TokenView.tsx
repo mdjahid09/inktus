@@ -6,7 +6,6 @@ import { useEffect, useMemo, useState } from "react";
 import { getAddress, isAddress, type Address } from "viem";
 import { useAccount, useReadContract, useSwitchChain, useWriteContract } from "wagmi";
 import { BRAND } from "@/config/brand";
-import { isUnofficialToken } from "@/config/tokenBadges";
 import { getPairLogoMeta } from "@/contracts/v4Config";
 import { inktusTaxHookAbi } from "@/contracts/v4/InktusTaxHookAbi";
 import { useActiveChain } from "@/hooks/useActiveChain";
@@ -305,31 +304,6 @@ function TokenViewInner({ token }: { token: Address }) {
           <Stat label="Swaps" value={tradeList.length.toString()} />
         </div>
       </div>
-
-      {isUnofficialToken(token) && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-amber-500/12 px-4 py-3 text-xs sm:text-sm text-amber-900 dark:border-rose-400/35 dark:bg-rose-500/12 dark:text-amber-200">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-300"
-            aria-hidden="true"
-          >
-            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
-            <path d="M12 9v4" />
-            <path d="M12 17h.01" />
-          </svg>
-          <span>
-            <strong className="font-bold">Unofficial token:</strong> This contract address has been flagged as
-            unofficial and is not affiliated with Inktus. Always verify contract addresses before trading.
-          </span>
-        </div>
-      )}
 
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <div className="min-w-0 space-y-6">
