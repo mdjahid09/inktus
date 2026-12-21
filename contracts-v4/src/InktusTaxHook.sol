@@ -19,10 +19,11 @@ import {BeforeSwapDelta, BeforeSwapDeltaLibrary, toBeforeSwapDelta} from "@unisw
 import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 
 /// @title InktusTaxHook
-/// @notice Shared Uniswap v4 hook that collects optional creator swap taxes (0%..5%) strictly in the pool's
-///         quote currency (native ETH or allowlisted ERC-20) on both buys and sells, splitting 80% to the
-///         pool's taxRecipient and 20% to the platform.
-/// @dev Taxes are accrued as ERC-6909 claims inside PoolManager via `poolManager.mint`, avoiding external
+/// @notice Shared Uniswap v4 hook that collects a mandatory protocol base swap fee (default 0.30%, owner-configurable
+///         up to 1.00%, 100% to `platformFeeRecipient`) plus an optional creator swap tax (0%..5%, split 80% to the
+///         pool's `taxRecipient` and 20% to `platformFeeRecipient`), strictly in the pool's quote currency on both
+///         buys and sells.
+/// @dev Fees are accrued as ERC-6909 claims inside PoolManager via `poolManager.mint`, avoiding external
 ///      transfers during swaps (zero reentrancy surface, immune to reverting ETH receivers). Recipients pull
 ///      their accrued fees at any time via `claimFees` or `claimFeesTo`.
 contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
@@ -33,8 +34,10 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     // -------------------------------------------------------------------------
     // Constants
     // -------------------------------------------------------------------------
-    uint16 public constant MAX_TAX_BPS = 500; // 5.00% hard cap
-    uint16 public constant PLATFORM_SHARE_BPS = 2_000; // 20% of collected tax
+    uint16 public constant MAX_TAX_BPS = 500; // 5.00% hard cap on optional creator tax
+    uint16 public constant PLATFORM_SHARE_BPS = 2_000; // 20% of creator tax goes to platform
+    uint16 public constant DEFAULT_PROTOCOL_BASE_FEE_BPS = 30; // 0.30% default mandatory base swap fee
+    uint16 public constant MAX_PROTOCOL_BASE_FEE_BPS = 100; // 1.00% hard cap on protocol base swap fee
     uint16 public constant BPS_DENOMINATOR = 10_000;
 
     // -------------------------------------------------------------------------
@@ -52,7 +55,9 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     // Storage
     // -------------------------------------------------------------------------
     address public factory;
+    // Packed in a single 32-byte storage slot (20 + 2 bytes) => zero extra SLOAD during swaps.
     address public platformFeeRecipient;
+    uint16 public protocolBaseFeeBps;
 
     mapping(PoolId poolId => PoolTaxConfig) public poolConfigs;
     mapping(address recipient => mapping(Currency currency => uint256 amount)) public accruedFees;
@@ -62,6 +67,7 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     // -------------------------------------------------------------------------
     event FactorySet(address indexed factory);
     event PlatformFeeRecipientUpdated(address indexed oldRecipient, address indexed newRecipient);
+    event ProtocolBaseFeeUpdated(uint16 oldFeeBps, uint16 newFeeBps);
     event PoolRegistered(
         PoolId indexed poolId,
         address indexed token,
@@ -89,6 +95,7 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     error PoolAlreadyRegistered();
     error PoolNotRegistered();
     error InvalidTaxBps();
+    error InvalidProtocolBaseFeeBps();
     error TaxCanOnlyDecrease();
     error OnlyTaxRecipient();
     error InvalidPoolCurrencies();
@@ -105,6 +112,7 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     {
         if (platformFeeRecipient_ == address(0)) revert ZeroAddress();
         platformFeeRecipient = platformFeeRecipient_;
+        protocolBaseFeeBps = DEFAULT_PROTOCOL_BASE_FEE_BPS;
     }
 
     // -------------------------------------------------------------------------
@@ -149,6 +157,15 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
         emit PlatformFeeRecipientUpdated(old, newRecipient);
     }
 
+    /// @notice Update the mandatory protocol base swap fee (0..100 bps, i.e., 0%..1.00%), accrued 100% to
+    ///         `platformFeeRecipient` on every swap of every registered Inktus pool.
+    function setProtocolBaseFeeBps(uint16 newFeeBps) external onlyOwner {
+        if (newFeeBps > MAX_PROTOCOL_BASE_FEE_BPS) revert InvalidProtocolBaseFeeBps();
+        uint16 old = protocolBaseFeeBps;
+        protocolBaseFeeBps = newFeeBps;
+        emit ProtocolBaseFeeUpdated(old, newFeeBps);
+    }
+
     /// @notice Register a newly launched pool's tax configuration. Callable once per PoolId by InktusFactory only.
     function registerPool(
         PoolKey calldata key,
@@ -185,7 +202,7 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     // Creator controls (monotonic decrease only)
     // -------------------------------------------------------------------------
 
-    /// @notice Permanently decrease the swap tax for a pool. Tax can never be increased.
+    /// @notice Permanently decrease the optional creator swap tax for a pool. Tax can never be increased.
     function decreaseTax(PoolId poolId, uint16 newTaxBps) external {
         PoolTaxConfig storage cfg = poolConfigs[poolId];
         if (!cfg.isRegistered) revert PoolNotRegistered();
@@ -246,9 +263,10 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     // Uniswap v4 Hook Callbacks
     // -------------------------------------------------------------------------
 
-    /// @dev Charges tax in `beforeSwap` whenever the quote currency is the specified currency:
-    ///      - Buy Exact-In  (quote -> token, amountSpecified < 0): takes tax from quote input before pool executes.
-    ///      - Sell Exact-Out (token -> quote, amountSpecified > 0): adds tax onto pool quote output so trader gets exact out.
+    /// @dev Charges combined swap fee (protocolBaseFeeBps + cfg.taxBps) in `beforeSwap` whenever the quote currency
+    ///      is the specified currency:
+    ///      - Buy Exact-In  (quote -> token, amountSpecified < 0): takes fee from quote input before pool executes.
+    ///      - Sell Exact-Out (token -> quote, amountSpecified > 0): adds fee onto pool quote output so trader gets exact out.
     function _beforeSwap(address, PoolKey calldata key, SwapParams calldata params, bytes calldata)
         internal
         override
@@ -256,7 +274,14 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     {
         PoolId poolId = key.toId();
         PoolTaxConfig storage cfg = poolConfigs[poolId];
-        if (!cfg.isRegistered || cfg.taxBps == 0) {
+        if (!cfg.isRegistered) {
+            return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
+        }
+
+        uint16 baseFeeBps = protocolBaseFeeBps;
+        uint16 creatorTaxBps = cfg.taxBps;
+        uint256 totalBps = uint256(baseFeeBps) + uint256(creatorTaxBps);
+        if (totalBps == 0) {
             return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
         }
 
@@ -273,7 +298,7 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
         uint256 baseAmount = isExactIn ? uint256(-params.amountSpecified) : uint256(params.amountSpecified);
 
         // Round UP to prevent tiny-swap fee evasion while clamping 1-wei exact-in so tiny swaps never revert.
-        uint256 totalTax = FullMath.mulDivRoundingUp(baseAmount, cfg.taxBps, BPS_DENOMINATOR);
+        uint256 totalTax = FullMath.mulDivRoundingUp(baseAmount, totalBps, BPS_DENOMINATOR);
         if (isExactIn && totalTax >= baseAmount) {
             totalTax = baseAmount > 1 ? baseAmount - 1 : 0;
         }
@@ -283,12 +308,13 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
         if (totalTax > uint128(type(int128).max)) revert TaxOverflow();
         if (!isExactIn && baseAmount > uint256(type(int256).max) - totalTax) revert TaxOverflow();
 
-        _collectAndSplit(poolId, cfg, totalTax);
+        _collectAndSplit(poolId, cfg, totalTax, baseFeeBps, creatorTaxBps);
 
         return (IHooks.beforeSwap.selector, toBeforeSwapDelta(totalTax.toInt128(), 0), 0);
     }
 
-    /// @dev Charges tax in `afterSwap` whenever the quote currency is the unspecified currency:
+    /// @dev Charges combined swap fee (protocolBaseFeeBps + cfg.taxBps) in `afterSwap` whenever the quote currency
+    ///      is the unspecified currency:
     ///      - Sell Exact-In (token -> quote, amountSpecified < 0): taxes actual quote output (safe on partial fills).
     ///      - Buy Exact-Out (quote -> token, amountSpecified > 0): taxes actual quote input required by the pool.
     function _afterSwap(address, PoolKey calldata key, SwapParams calldata params, BalanceDelta delta, bytes calldata)
@@ -298,7 +324,14 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     {
         PoolId poolId = key.toId();
         PoolTaxConfig storage cfg = poolConfigs[poolId];
-        if (!cfg.isRegistered || cfg.taxBps == 0) {
+        if (!cfg.isRegistered) {
+            return (IHooks.afterSwap.selector, 0);
+        }
+
+        uint16 baseFeeBps = protocolBaseFeeBps;
+        uint16 creatorTaxBps = cfg.taxBps;
+        uint256 totalBps = uint256(baseFeeBps) + uint256(creatorTaxBps);
+        if (totalBps == 0) {
             return (IHooks.afterSwap.selector, 0);
         }
 
@@ -316,12 +349,12 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
 
         uint256 baseAmount = quoteDelta > 0 ? uint256(uint128(quoteDelta)) : uint256(uint128(-quoteDelta));
         // Round UP to prevent tiny-swap fee evasion; clamp to baseAmount on sell so seller never owes quote.
-        uint256 totalTax = FullMath.mulDivRoundingUp(baseAmount, cfg.taxBps, BPS_DENOMINATOR);
+        uint256 totalTax = FullMath.mulDivRoundingUp(baseAmount, totalBps, BPS_DENOMINATOR);
         if (quoteDelta > 0 && totalTax > baseAmount) totalTax = baseAmount;
         if (totalTax == 0) return (IHooks.afterSwap.selector, 0);
         if (totalTax > uint128(type(int128).max)) revert TaxOverflow();
 
-        _collectAndSplit(poolId, cfg, totalTax);
+        _collectAndSplit(poolId, cfg, totalTax, baseFeeBps, creatorTaxBps);
 
         return (IHooks.afterSwap.selector, totalTax.toInt128());
     }
@@ -330,13 +363,31 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
     // Internal accounting
     // -------------------------------------------------------------------------
 
-    function _collectAndSplit(PoolId poolId, PoolTaxConfig storage cfg, uint256 totalTax) internal {
+    function _collectAndSplit(
+        PoolId poolId,
+        PoolTaxConfig storage cfg,
+        uint256 totalTax,
+        uint16 baseFeeBps,
+        uint16 creatorTaxBps
+    ) internal {
         Currency quote = cfg.quoteCurrency;
         // Mint ERC-6909 claim inside PoolManager to settle hook's positive delta without external transfers.
         poolManager.mint(address(this), quote.toId(), totalTax);
 
-        uint256 platformShare = FullMath.mulDiv(totalTax, PLATFORM_SHARE_BPS, BPS_DENOMINATOR);
-        uint256 creatorShare = totalTax - platformShare;
+        uint256 platformShare;
+        uint256 creatorShare;
+
+        if (creatorTaxBps == 0) {
+            // 100% of mandatory protocol base fee accrues to platformFeeRecipient.
+            platformShare = totalTax;
+        } else {
+            // Platform gets 100% of baseFeeBps + 20% of creatorTaxBps; creator gets 80% of creatorTaxBps.
+            uint256 totalBps = uint256(baseFeeBps) + uint256(creatorTaxBps);
+            uint256 platformNumerator =
+                uint256(baseFeeBps) * BPS_DENOMINATOR + uint256(creatorTaxBps) * PLATFORM_SHARE_BPS;
+            platformShare = FullMath.mulDiv(totalTax, platformNumerator, totalBps * BPS_DENOMINATOR);
+            creatorShare = totalTax - platformShare;
+        }
 
         if (creatorShare > 0) accruedFees[cfg.taxRecipient][quote] += creatorShare;
         if (platformShare > 0) accruedFees[platformFeeRecipient][quote] += platformShare;
@@ -350,5 +401,18 @@ contract InktusTaxHook is BaseHook, IUnlockCallback, Ownable, ReentrancyGuard {
 
     function getPoolConfig(PoolId poolId) external view returns (PoolTaxConfig memory) {
         return poolConfigs[poolId];
+    }
+
+    /// @notice Returns `(totalBps, baseFeeBps, creatorTaxBps)` currently active for a pool (all 0 if unregistered).
+    function getEffectiveFeeBps(PoolId poolId)
+        external
+        view
+        returns (uint16 totalBps, uint16 baseFeeBps, uint16 creatorTaxBps)
+    {
+        PoolTaxConfig storage cfg = poolConfigs[poolId];
+        if (!cfg.isRegistered) return (0, 0, 0);
+        baseFeeBps = protocolBaseFeeBps;
+        creatorTaxBps = cfg.taxBps;
+        totalBps = baseFeeBps + creatorTaxBps;
     }
 }

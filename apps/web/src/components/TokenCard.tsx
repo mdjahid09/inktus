@@ -123,7 +123,13 @@ export function TokenCard({
           Uniswap v4 · LP Locked
         </span>
         <span className="font-mono text-fg-subtle">
-          {info.taxBps > 0 ? `${formatTaxBps(info.taxBps)} hook tax` : "0% tax"}
+          {info.taxBps > 0
+            ? info.protocolBaseFeeBps > 0
+              ? `${formatTaxBps(info.totalFeeBps)} swap fee`
+              : `${formatTaxBps(info.taxBps)} hook tax`
+            : info.protocolBaseFeeBps > 0
+              ? `${formatTaxBps(info.protocolBaseFeeBps)} base fee`
+              : "0% tax"}
         </span>
       </div>
 

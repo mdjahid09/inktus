@@ -29,7 +29,12 @@ export interface V4TokenInfo {
   symbol: string;
   metadataURI: string;
   creator: Address;
+  /** Optional creator swap tax in bps (`0..500`, split 80% creator / 20% Inktus). */
   taxBps: number;
+  /** Mandatory protocol base swap fee in bps (`0..100`, 100% Inktus; 0 on legacy v1 hooks). */
+  protocolBaseFeeBps: number;
+  /** Combined total swap fee in bps (`protocolBaseFeeBps + taxBps`). */
+  totalFeeBps: number;
   taxRecipient: Address;
   tickLower: number;
   tickUpper: number;
@@ -155,30 +160,41 @@ export function useTokens() {
 
       if (hydratedBase.length === 0) return [];
 
-      // Batch 2: live hook config + live Uniswap v4 StateView slot0 & liquidity
-      const stateResults = await client.multicall({
-        allowFailure: true,
-        contracts: hydratedBase.flatMap((item) => [
-          {
+      // Batch 2: live hook config + live Uniswap v4 StateView slot0 & liquidity + hook protocolBaseFeeBps
+      const [stateResults, baseFeeRaw] = await Promise.all([
+        client.multicall({
+          allowFailure: true,
+          contracts: hydratedBase.flatMap((item) => [
+            {
+              address: v4.taxHook,
+              abi: inktusTaxHookAbi,
+              functionName: "getPoolConfig" as const,
+              args: [item.poolId] as const,
+            },
+            {
+              address: v4.stateView,
+              abi: stateViewAbi,
+              functionName: "getSlot0" as const,
+              args: [item.poolId] as const,
+            },
+            {
+              address: v4.stateView,
+              abi: stateViewAbi,
+              functionName: "getLiquidity" as const,
+              args: [item.poolId] as const,
+            },
+          ]),
+        }),
+        client
+          .readContract({
             address: v4.taxHook,
             abi: inktusTaxHookAbi,
-            functionName: "getPoolConfig" as const,
-            args: [item.poolId] as const,
-          },
-          {
-            address: v4.stateView,
-            abi: stateViewAbi,
-            functionName: "getSlot0" as const,
-            args: [item.poolId] as const,
-          },
-          {
-            address: v4.stateView,
-            abi: stateViewAbi,
-            functionName: "getLiquidity" as const,
-            args: [item.poolId] as const,
-          },
-        ]),
-      });
+            functionName: "protocolBaseFeeBps",
+          })
+          .catch(() => 0),
+      ]);
+
+      const protocolBaseFeeBps = Number(baseFeeRaw ?? 0);
 
       return hydratedBase.map((item, i) => {
         const base = i * 3;
@@ -213,6 +229,8 @@ export function useTokens() {
         const canonicalInitialTick = tokenIsCurrency0 ? item.lp.tickLower : -item.lp.tickUpper;
         const initialPrice = Math.pow(1.0001, canonicalInitialTick) * Math.pow(10, 18 - quoteOpt.decimals);
 
+        const taxBps = Number(cfg?.taxBps ?? 0);
+
         return {
           token: item.token,
           poolId: item.poolId,
@@ -226,7 +244,9 @@ export function useTokens() {
           symbol: item.symbol,
           metadataURI: item.metadataURI,
           creator: item.lp.creator,
-          taxBps: Number(cfg?.taxBps ?? 0),
+          taxBps,
+          protocolBaseFeeBps,
+          totalFeeBps: protocolBaseFeeBps + taxBps,
           taxRecipient: cfg?.taxRecipient ?? item.lp.creator,
           tickLower: item.lp.tickLower,
           tickUpper: item.lp.tickUpper,
@@ -262,6 +282,17 @@ export function useTokens() {
     enabled: !!v4,
     poll: true,
     pollingInterval: 3_500,
+    onLogs: () => void query.refetch(),
+  });
+
+  useWatchContractEvent({
+    address: v4?.taxHook,
+    abi: inktusTaxHookAbi,
+    eventName: "ProtocolBaseFeeUpdated",
+    chainId,
+    enabled: !!v4,
+    poll: true,
+    pollingInterval: 5_000,
     onLogs: () => void query.refetch(),
   });
 
@@ -301,17 +332,26 @@ export function useV4Token(token: Address | undefined) {
       const quoteCurrency = tokenIsCurrency0 ? poolKey.currency1 : poolKey.currency0;
       const quoteOpt = findQuoteCurrency(v4, quoteCurrency);
 
-      const results = await client.multicall({
-        allowFailure: true,
-        contracts: [
-          { address: token, abi: inktusTokenAbi, functionName: "name" },
-          { address: token, abi: inktusTokenAbi, functionName: "symbol" },
-          { address: token, abi: inktusTokenAbi, functionName: "metadataURI" },
-          { address: v4.taxHook, abi: inktusTaxHookAbi, functionName: "getPoolConfig", args: [poolId] },
-          { address: v4.stateView, abi: stateViewAbi, functionName: "getSlot0", args: [poolId] },
-          { address: v4.stateView, abi: stateViewAbi, functionName: "getLiquidity", args: [poolId] },
-        ],
-      });
+      const [results, baseFeeRaw] = await Promise.all([
+        client.multicall({
+          allowFailure: true,
+          contracts: [
+            { address: token, abi: inktusTokenAbi, functionName: "name" },
+            { address: token, abi: inktusTokenAbi, functionName: "symbol" },
+            { address: token, abi: inktusTokenAbi, functionName: "metadataURI" },
+            { address: v4.taxHook, abi: inktusTaxHookAbi, functionName: "getPoolConfig", args: [poolId] },
+            { address: v4.stateView, abi: stateViewAbi, functionName: "getSlot0", args: [poolId] },
+            { address: v4.stateView, abi: stateViewAbi, functionName: "getLiquidity", args: [poolId] },
+          ],
+        }),
+        client
+          .readContract({
+            address: v4.taxHook,
+            abi: inktusTaxHookAbi,
+            functionName: "protocolBaseFeeBps",
+          })
+          .catch(() => 0),
+      ]);
 
       const name = results[0]?.status === "success" ? String(results[0].result) : "Token";
       const symbol = results[1]?.status === "success" ? String(results[1].result) : "TKN";
@@ -328,6 +368,8 @@ export function useV4Token(token: Address | undefined) {
         results[5]?.status === "success" && typeof results[5].result === "bigint"
           ? results[5].result
           : launchedPool.liquidity;
+      const protocolBaseFeeBps = Number(baseFeeRaw ?? 0);
+      const taxBps = Number(cfg?.taxBps ?? 0);
 
       const sqrtPriceX96 = slot0?.[0] ?? 0n;
       const tick = slot0?.[1] ?? 0;
@@ -349,7 +391,9 @@ export function useV4Token(token: Address | undefined) {
         symbol,
         metadataURI,
         creator: launchedPool.creator,
-        taxBps: Number(cfg?.taxBps ?? 0),
+        taxBps,
+        protocolBaseFeeBps,
+        totalFeeBps: protocolBaseFeeBps + taxBps,
         taxRecipient: cfg?.taxRecipient ?? launchedPool.creator,
         tickLower: launchedPool.tickLower,
         tickUpper: launchedPool.tickUpper,

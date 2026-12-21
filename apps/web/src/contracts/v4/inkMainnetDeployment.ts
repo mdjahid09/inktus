@@ -1,7 +1,7 @@
 import { zeroAddress, type Address } from "viem";
 
 /**
- * Live Ink Mainnet (57073) Direct Uniswap v4 deployment.
+ * Live Ink Mainnet (57073) Direct Uniswap v4 deployment (with 0.30% protocol base fee).
  * Synced from `contracts-v4/deployments/ink-mainnet.json`.
  */
 export const inkMainnetV4Deployment = {
@@ -10,7 +10,7 @@ export const inkMainnetV4Deployment = {
   rpcUrl: "https://rpc-gel.inkonchain.com",
   fallbackRpcUrl: "https://rpc-qnd.inkonchain.com",
   explorerUrl: "https://explorer.inkonchain.com",
-  deployBlock: 64346429,
+  deployBlock: 64355020,
   deployer: "0x9Be6199b0fAe7e1F235C5c411ee51f4ba125Ed58" as Address,
   owner: "0xd1835875230ccf6144564CAcf45986d61fc4Cd7e" as Address,
   platformFeeRecipient: "0xd1835875230ccf6144564CAcf45986d61fc4Cd7e" as Address,
@@ -18,6 +18,8 @@ export const inkMainnetV4Deployment = {
     launchFeeWei: "0",
     defaultLpFee: 0,
     defaultTickSpacing: 60,
+    protocolBaseFeeBps: 30,
+    maxProtocolBaseFeeBps: 100,
     maxTaxBps: 500,
     platformShareBps: 2000,
   },
@@ -34,21 +36,21 @@ export const inkMainnetV4Deployment = {
   },
   contracts: {
     InktusTaxHook: {
-      address: "0xeA5e1722216a9f1c7e7F8Bf3eA38b0EE3dABc0cC" as Address,
+      address: "0xF3B4d5ADe6caDC15F8DdBf6303f8C8F98Ad300cC" as Address,
       verified: true,
-      txHash: "0xbce974601379a525f4b85fe348114cab6e4c339daeaf46656aa925cd07c736ae" as string,
+      txHash: "0xf592aa1c9c2a0afe66686337ed39931a3c28c89bb98aefcdbd8666059a7d3ff2" as string,
       abi: "contracts-v4/deployments/abi/InktusTaxHook.json",
     },
     InktusFactory: {
-      address: "0x1F02BA9e7611da960240e006CFAc4CbF9bDcd9E1" as Address,
+      address: "0x2AC199222403160582Eb47Ac190da7F3F0FcA7a0" as Address,
       verified: true,
-      txHash: "0xc1f59a54a37881497ec465f791c46a1f69902b9e6b4e136763bf3f58f4550824" as string,
+      txHash: "0xd6bfa9392e769044429cc9fa7c1a45724f04a5a3e9bfa2ac8915188b58a2f18e" as string,
       abi: "contracts-v4/deployments/abi/InktusFactory.json",
     },
     InktusSwapRouter: {
-      address: "0x0AC13Be81EA94d197AA8Ba0886dbE5186115fF72" as Address,
+      address: "0x0F05E0e4D566E7cF3bd78e19693aA53760d58ba7" as Address,
       verified: true,
-      txHash: "0x4b518d1821af637bccf82e904dc5d887459142b59d6261bfe50170785cc0feaa" as string,
+      txHash: "0x0a169a4908fabec67a452ea809606d91fea2590f2278eb37eb8793eae364b3a7" as string,
       abi: "contracts-v4/deployments/abi/InktusSwapRouter.json",
     },
     InktusToken: {

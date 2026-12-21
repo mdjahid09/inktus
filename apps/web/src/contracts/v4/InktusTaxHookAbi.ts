@@ -36,6 +36,32 @@ export const inktusTaxHookAbi = [
   },
   {
     "type": "function",
+    "name": "DEFAULT_PROTOCOL_BASE_FEE_BPS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MAX_PROTOCOL_BASE_FEE_BPS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_TAX_BPS",
     "inputs": [],
     "outputs": [
@@ -947,6 +973,35 @@ export const inktusTaxHookAbi = [
   },
   {
     "type": "function",
+    "name": "getEffectiveFeeBps",
+    "inputs": [
+      {
+        "name": "poolId",
+        "type": "bytes32",
+        "internalType": "PoolId"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "totalBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "baseFeeBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "creatorTaxBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "getHookPermissions",
     "inputs": [],
     "outputs": [
@@ -1156,6 +1211,19 @@ export const inktusTaxHookAbi = [
   },
   {
     "type": "function",
+    "name": "protocolBaseFeeBps",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "registerPool",
     "inputs": [
       {
@@ -1242,6 +1310,19 @@ export const inktusTaxHookAbi = [
         "name": "newRecipient",
         "type": "address",
         "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setProtocolBaseFeeBps",
+    "inputs": [
+      {
+        "name": "newFeeBps",
+        "type": "uint16",
+        "internalType": "uint16"
       }
     ],
     "outputs": [],
@@ -1418,6 +1499,25 @@ export const inktusTaxHookAbi = [
   },
   {
     "type": "event",
+    "name": "ProtocolBaseFeeUpdated",
+    "inputs": [
+      {
+        "name": "oldFeeBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "newFeeBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "TaxCollected",
     "inputs": [
       {
@@ -1521,6 +1621,11 @@ export const inktusTaxHookAbi = [
   {
     "type": "error",
     "name": "InvalidPoolCurrencies",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidProtocolBaseFeeBps",
     "inputs": []
   },
   {

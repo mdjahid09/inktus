@@ -144,6 +144,23 @@ contract InktusV4Test is Test {
         );
     }
 
+    function _expectedSplit(uint256 baseAmount, uint16 baseFeeBps, uint16 creatorTaxBps)
+        internal
+        pure
+        returns (uint256 totalTax, uint256 creatorShare, uint256 platformShare)
+    {
+        uint256 totalBps = uint256(baseFeeBps) + uint256(creatorTaxBps);
+        if (totalBps == 0) return (0, 0, 0);
+        totalTax = FullMath.mulDivRoundingUp(baseAmount, totalBps, 10_000);
+        if (creatorTaxBps == 0) {
+            platformShare = totalTax;
+        } else {
+            uint256 platformNum = uint256(baseFeeBps) * 10_000 + uint256(creatorTaxBps) * 2_000;
+            platformShare = FullMath.mulDiv(totalTax, platformNum, totalBps * 10_000);
+            creatorShare = totalTax - platformShare;
+        }
+    }
+
     function _assertHookSolvency(Currency currency, address[] memory recipients) internal view {
         uint256 totalAccrued;
         for (uint256 i; i < recipients.length; ++i) {
@@ -205,6 +222,14 @@ contract InktusV4Test is Test {
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
         hook.setPlatformFeeRecipient(alice);
+
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+        hook.setProtocolBaseFeeBps(50);
+
+        vm.prank(owner);
+        vm.expectRevert(InktusTaxHook.InvalidProtocolBaseFeeBps.selector);
+        hook.setProtocolBaseFeeBps(101);
     }
 
     // -------------------------------------------------------------------------
@@ -279,27 +304,34 @@ contract InktusV4Test is Test {
     }
 
     function test_NativeETH_AllFourSwapModes_ExactTaxAndSplit() public {
-        uint16 taxBps = 500; // 5.00%
+        uint16 taxBps = 500; // 5.00% creator tax + 0.30% protocol base fee = 5.30% total
+        uint16 baseBps = hook.protocolBaseFeeBps();
+        assertEq(baseBps, 30, "default protocol base fee must be 30 bps");
+
         (address token, PoolId poolId,, PoolKey memory key) =
             _launch(creator, _defaultParams(CurrencyLibrary.ADDRESS_ZERO, taxBps), 0);
 
         assertEq(Currency.unwrap(key.currency0), address(0), "ETH must be currency0");
         assertEq(Currency.unwrap(key.currency1), token, "token must be currency1");
+        (uint16 effTotal, uint16 effBase, uint16 effCreator) = hook.getEffectiveFeeBps(poolId);
+        assertEq(effTotal, 530);
+        assertEq(effBase, 30);
+        assertEq(effCreator, 500);
 
-        // --- Mode 1: BUY Exact-In (ETH -> Token, beforeSwap tax) ---
+        // --- Mode 1: BUY Exact-In (ETH -> Token, beforeSwap fee) ---
         uint256 buyEth = 1 ether;
         uint256 aliceEthBefore = alice.balance;
         _swap(alice, key, true, -int256(buyEth), buyEth);
         assertEq(aliceEthBefore - alice.balance, buyEth, "exact ETH input spent");
 
-        uint256 expectedTax1 = FullMath.mulDiv(buyEth, taxBps, 10_000); // 0.05 ETH
-        uint256 expectedPlat1 = FullMath.mulDiv(expectedTax1, 2_000, 10_000); // 0.01 ETH
-        uint256 expectedCrea1 = expectedTax1 - expectedPlat1; // 0.04 ETH
+        (, uint256 expectedCrea1, uint256 expectedPlat1) = _expectedSplit(buyEth, baseBps, taxBps);
+        assertEq(expectedCrea1, 0.04 ether, "creator receives 80% of 5% = 4.00%");
+        assertEq(expectedPlat1, 0.013 ether, "platform receives 0.30% base + 20% of 5% = 1.30%");
         assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), expectedCrea1);
         assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), expectedPlat1);
         assertEq(hook.accruedFees(creator, Currency.wrap(token)), 0, "no tax in launch token");
 
-        // --- Mode 2: SELL Exact-In (Token -> ETH, afterSwap tax) ---
+        // --- Mode 2: SELL Exact-In (Token -> ETH, afterSwap fee) ---
         uint256 aliceTokens = InktusToken(token).balanceOf(alice);
         uint256 sellTokens = aliceTokens / 2;
         vm.prank(alice);
@@ -314,26 +346,26 @@ contract InktusV4Test is Test {
         assertEq(aliceEthReceived, uint256(int256(sellDelta.amount0())));
         uint256 sellTax = (hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO) - creaBeforeSell)
             + (hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO) - platBeforeSell);
-        assertGt(sellTax, 0, "sell tax must be collected");
-        // Verify exact 5% on gross pool ETH output: sellTax == floor((aliceEthReceived + sellTax) * 500 / 10_000)
+        assertGt(sellTax, 0, "sell fee must be collected");
         uint256 grossPoolEthOut = aliceEthReceived + sellTax;
-        assertEq(sellTax, FullMath.mulDivRoundingUp(grossPoolEthOut, taxBps, 10_000), "exact afterSwap sell tax");
-        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO) - platBeforeSell, sellTax * 2_000 / 10_000);
+        (uint256 expSellTax, uint256 expSellCrea, uint256 expSellPlat) = _expectedSplit(grossPoolEthOut, baseBps, taxBps);
+        assertEq(sellTax, expSellTax, "exact afterSwap sell total fee");
+        assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO) - creaBeforeSell, expSellCrea);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO) - platBeforeSell, expSellPlat);
 
-        // --- Mode 3: BUY Exact-Out (ETH -> exact Token out, afterSwap tax) ---
+        // --- Mode 3: BUY Exact-Out (ETH -> exact Token out, afterSwap fee) ---
         uint256 desiredTokensOut = 10_000_000 * 1e18;
         uint256 bobEthBefore = bob.balance;
         uint256 creaBeforeBuyOut = hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO);
         uint256 platBeforeBuyOut = hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO);
         _swap(bob, key, true, int256(desiredTokensOut), 5 ether);
-        // PoolSwapTest refunds excess msg.value automatically if we check bob's delta or balance
         assertEq(InktusToken(token).balanceOf(bob), desiredTokensOut, "exact tokens out received");
         uint256 buyOutTax = (hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO) - creaBeforeBuyOut)
             + (hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO) - platBeforeBuyOut);
-        assertGt(buyOutTax, 0, "buy exact-out tax must be collected");
+        assertGt(buyOutTax, 0, "buy exact-out fee must be collected");
         assertGt(bobEthBefore - bob.balance, buyOutTax);
 
-        // --- Mode 4: SELL Exact-Out (Token -> exact ETH out, beforeSwap tax) ---
+        // --- Mode 4: SELL Exact-Out (Token -> exact ETH out, beforeSwap fee) ---
         uint256 desiredEthOut = 0.05 ether;
         uint256 aliceEthBeforeSellOut = alice.balance;
         uint256 creaBeforeSellOut = hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO);
@@ -341,10 +373,10 @@ contract InktusV4Test is Test {
         _swap(alice, key, false, int256(desiredEthOut), 0);
 
         assertEq(alice.balance - aliceEthBeforeSellOut, desiredEthOut, "exact ETH out received");
-        uint256 expectedSellOutTax = FullMath.mulDiv(desiredEthOut, taxBps, 10_000);
+        (uint256 expectedSellOutTax,,) = _expectedSplit(desiredEthOut, baseBps, taxBps);
         uint256 actualSellOutTax = (hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO) - creaBeforeSellOut)
             + (hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO) - platBeforeSellOut);
-        assertEq(actualSellOutTax, expectedSellOutTax, "exact beforeSwap sell exact-out tax");
+        assertEq(actualSellOutTax, expectedSellOutTax, "exact beforeSwap sell exact-out fee");
 
         // Verify solvency & fee claiming in native ETH
         address[] memory recips = new address[](2);
@@ -390,9 +422,9 @@ contract InktusV4Test is Test {
         uint256 qBefore = highQuote.balanceOf(alice);
         _swap(alice, key, false, -int256(buyAmt), 0);
         assertEq(qBefore - highQuote.balanceOf(alice), buyAmt);
-        uint256 expectedTax = FullMath.mulDiv(buyAmt, 400, 10_000); // 0.4 wNVDAxH
-        assertEq(hook.accruedFees(creator, quote), expectedTax * 8_000 / 10_000);
-        assertEq(hook.accruedFees(platform, quote), expectedTax * 2_000 / 10_000);
+        (, uint256 expCrea, uint256 expPlat) = _expectedSplit(buyAmt, 30, 400);
+        assertEq(hook.accruedFees(creator, quote), expCrea);
+        assertEq(hook.accruedFees(platform, quote), expPlat);
         assertEq(hook.accruedFees(creator, Currency.wrap(token)), 0);
 
         // 2. Sell Exact-In (token=currency0 -> quote=currency1 => zeroForOne=true)
@@ -402,7 +434,7 @@ contract InktusV4Test is Test {
         _swap(alice, key, true, -int256(sellTok), 0);
         uint256 qReceived = highQuote.balanceOf(alice) - qBeforeSell;
         uint256 sellTax = (hook.accruedFees(creator, quote) + hook.accruedFees(platform, quote)) - accruedBefore;
-        assertEq(sellTax, FullMath.mulDivRoundingUp(qReceived + sellTax, 400, 10_000));
+        assertEq(sellTax, FullMath.mulDivRoundingUp(qReceived + sellTax, 430, 10_000));
 
         // 3. Buy Exact-Out (quote=currency1 -> exact token=currency0 => zeroForOne=false, amountSpecified > 0)
         uint256 exactTok = 5_000_000 * 1e18;
@@ -420,7 +452,7 @@ contract InktusV4Test is Test {
         assertEq(highQuote.balanceOf(alice) - qBefore4, exactQuoteOut);
         assertEq(
             (hook.accruedFees(creator, quote) + hook.accruedFees(platform, quote)) - accBefore4,
-            FullMath.mulDiv(exactQuoteOut, 400, 10_000)
+            FullMath.mulDiv(exactQuoteOut, 430, 10_000)
         );
 
         // Claim ERC-20 quote fees for creator & platform
@@ -450,11 +482,11 @@ contract InktusV4Test is Test {
         InktusToken(token).approve(address(swapRouter), type(uint256).max);
         vm.stopPrank();
 
-        // Buy Exact-In (zeroForOne = true)
+        // Buy Exact-In (zeroForOne = true): 0.30% base + 2.50% creator = 2.80% total
         _swap(alice, key, true, -4 ether, 0);
-        uint256 buyTax = FullMath.mulDiv(4 ether, 250, 10_000); // 0.1
-        assertEq(hook.accruedFees(creator, quote), buyTax * 8_000 / 10_000);
-        assertEq(hook.accruedFees(platform, quote), buyTax * 2_000 / 10_000);
+        (, uint256 expCrea, uint256 expPlat) = _expectedSplit(4 ether, 30, 250);
+        assertEq(hook.accruedFees(creator, quote), expCrea);
+        assertEq(hook.accruedFees(platform, quote), expPlat);
 
         // Sell Exact-In (zeroForOne = false)
         uint256 bal = InktusToken(token).balanceOf(alice);
@@ -471,21 +503,88 @@ contract InktusV4Test is Test {
     }
 
     // -------------------------------------------------------------------------
-    // 5. 0% Tax Pool
+    // 5. 0% Creator Tax Pool (Mandatory Protocol Base Fee) & Owner Base Fee Controls
     // -------------------------------------------------------------------------
 
-    function test_ZeroTaxPool_ChargesZeroFees() public {
-        (address token,,, PoolKey memory key) = _launch(creator, _defaultParams(CurrencyLibrary.ADDRESS_ZERO, 0), 0);
+    function test_ZeroCreatorTaxPool_CollectsProtocolBaseFeeOnly() public {
+        (address token, PoolId poolId,, PoolKey memory key) =
+            _launch(creator, _defaultParams(CurrencyLibrary.ADDRESS_ZERO, 0), 0);
 
+        (uint16 totalBps, uint16 baseBps, uint16 creatorBps) = hook.getEffectiveFeeBps(poolId);
+        assertEq(totalBps, 30);
+        assertEq(baseBps, 30);
+        assertEq(creatorBps, 0);
+
+        // Buy 1 ETH -> 0.003 ETH (0.30%) goes 100% to platform, 0 to creator
         _swap(alice, key, true, -1 ether, 1 ether);
+        assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), 0);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.003 ether);
+
+        // Sell all tokens back -> 0.30% of gross ETH output goes 100% to platform, 0 to creator
         uint256 bought = InktusToken(token).balanceOf(alice);
         vm.prank(alice);
         InktusToken(token).approve(address(swapRouter), bought);
+        uint256 aliceBefore = alice.balance;
+        uint256 platBeforeSell = hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO);
         _swap(alice, key, false, -int256(bought), 0);
 
+        uint256 sellEthOut = alice.balance - aliceBefore;
+        uint256 sellBaseFee = hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO) - platBeforeSell;
         assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), 0);
-        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0);
+        assertEq(sellBaseFee, FullMath.mulDivRoundingUp(sellEthOut + sellBaseFee, 30, 10_000));
+
+        // Solvency + claim by platform
+        address[] memory recips = new address[](2);
+        recips[0] = creator;
+        recips[1] = platform;
+        _assertHookSolvency(CurrencyLibrary.ADDRESS_ZERO, recips);
+
+        uint256 platBalBefore = platform.balance;
+        uint256 platOwed = hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO);
+        vm.prank(platform);
+        hook.claimFees(CurrencyLibrary.ADDRESS_ZERO);
+        assertEq(platform.balance - platBalBefore, platOwed);
         assertEq(manager.balanceOf(address(hook), CurrencyLibrary.ADDRESS_ZERO.toId()), 0);
+    }
+
+    function test_ProtocolBaseFee_OwnerUpdateAndZeroPromoMode() public {
+        (, PoolId zeroTaxPoolId,, PoolKey memory zeroKey) =
+            _launch(creator, _defaultParams(CurrencyLibrary.ADDRESS_ZERO, 0), 0);
+        (, PoolId taxedPoolId,, PoolKey memory taxedKey) =
+            _launch(creator, _defaultParams(CurrencyLibrary.ADDRESS_ZERO, 200), 0); // 2% creator tax
+
+        // Owner raises protocol base fee to max cap (100 bps = 1.00%)
+        vm.prank(owner);
+        hook.setProtocolBaseFeeBps(100);
+        assertEq(hook.protocolBaseFeeBps(), 100);
+
+        (uint16 tot0, uint16 base0, uint16 cre0) = hook.getEffectiveFeeBps(zeroTaxPoolId);
+        assertEq(tot0, 100);
+        assertEq(base0, 100);
+        assertEq(cre0, 0);
+
+        (uint16 tot2, uint16 base2, uint16 cre2) = hook.getEffectiveFeeBps(taxedPoolId);
+        assertEq(tot2, 300);
+        assertEq(base2, 100);
+        assertEq(cre2, 200);
+
+        // 1 ETH buy on 0%-creator pool -> 0.01 ETH (1.00%) 100% to platform
+        _swap(alice, zeroKey, true, -1 ether, 1 ether);
+        assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), 0);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.01 ether);
+
+        // 1 ETH buy on 2%-creator pool -> 1.00% base + 0.40% (20% of 2%) = 1.40% platform; 1.60% creator
+        _swap(alice, taxedKey, true, -1 ether, 1 ether);
+        assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), 0.016 ether);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.024 ether);
+
+        // Owner lowers protocol base fee to 0 -> 0%-creator pool now charges strictly 0 fees
+        vm.prank(owner);
+        hook.setProtocolBaseFeeBps(0);
+        uint256 platBeforeZero = hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO);
+        _swap(alice, zeroKey, true, -1 ether, 1 ether);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), platBeforeZero);
+        assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), 0.016 ether);
     }
 
     // -------------------------------------------------------------------------
@@ -521,10 +620,10 @@ contract InktusV4Test is Test {
         hook.decreaseTax(poolId, 200);
         vm.stopPrank();
 
-        // Swap now charges 1% (0.01 ETH on 1 ETH buy)
+        // Swap now charges 0.30% base + 1.00% creator = 1.30% total (0.008 ETH creator, 0.005 ETH platform on 1 ETH buy)
         _swap(alice, key, true, -1 ether, 1 ether);
         assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), 0.008 ether);
-        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.002 ether);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.005 ether);
 
         // Update tax recipient to Bob -> old creator still owns past 0.008 ETH, Bob gets future accruals
         vm.prank(creator);
@@ -534,13 +633,14 @@ contract InktusV4Test is Test {
         _swap(alice, key, true, -1 ether, 1 ether);
         assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), 0.008 ether);
         assertEq(hook.accruedFees(bob, CurrencyLibrary.ADDRESS_ZERO), 0.008 ether);
-        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.004 ether);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.01 ether);
 
-        // Bob can now reduce tax to 0%
+        // Bob reduces creator tax to 0% -> creator accrual stops, mandatory 0.30% protocol base fee continues
         vm.prank(bob);
         hook.decreaseTax(poolId, 0);
         _swap(alice, key, true, -1 ether, 1 ether);
-        assertEq(hook.accruedFees(bob, CurrencyLibrary.ADDRESS_ZERO), 0.008 ether, "no further tax at 0%");
+        assertEq(hook.accruedFees(bob, CurrencyLibrary.ADDRESS_ZERO), 0.008 ether, "no further creator tax at 0%");
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.013 ether, "0.30% base fee still collected");
     }
 
     // -------------------------------------------------------------------------
@@ -611,10 +711,10 @@ contract InktusV4Test is Test {
         assertGt(devOut, 0);
         assertEq(InktusToken(token).balanceOf(bob), devOut, "devBuyRecipient receives bought tokens");
         assertEq(platform.balance - platEthBefore, flatFee, "flat launch fee routed to platform");
-        // Tax hook also ran on the atomic dev-buy!
-        uint256 expectedTax = FullMath.mulDiv(devBuy, 200, 10_000); // 0.01 ETH
-        assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), expectedTax * 8_000 / 10_000);
-        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), expectedTax * 2_000 / 10_000);
+        // Tax hook also ran on the atomic dev-buy (0.30% base + 2.00% creator)!
+        (, uint256 expCrea, uint256 expPlat) = _expectedSplit(devBuy, 30, 200);
+        assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), expCrea);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), expPlat);
         assertEq(address(factory).balance, 0, "factory retains 0 ETH");
     }
 
@@ -637,9 +737,9 @@ contract InktusV4Test is Test {
         assertGt(devOut, 0);
         assertEq(InktusToken(token).balanceOf(creator), devOut);
         assertEq(highQuote.balanceOf(address(factory)), 0);
-        uint256 expectedTax = FullMath.mulDiv(2 ether, 300, 10_000);
-        assertEq(hook.accruedFees(creator, quote), expectedTax * 8_000 / 10_000);
-        assertEq(hook.accruedFees(platform, quote), expectedTax * 2_000 / 10_000);
+        (, uint256 expCrea, uint256 expPlat) = _expectedSplit(2 ether, 30, 300);
+        assertEq(hook.accruedFees(creator, quote), expCrea);
+        assertEq(hook.accruedFees(platform, quote), expPlat);
     }
 
     // -------------------------------------------------------------------------
@@ -728,27 +828,43 @@ contract InktusV4Test is Test {
                 + hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO)
         ) - taxBefore;
         assertGt(ethReceived, 0);
-        // Tax strictly equals ceil(5% of actual gross ETH output) — never overcharged for unswapped tokens
-        assertEq(taxTaken, FullMath.mulDivRoundingUp(ethReceived + taxTaken, taxBps, 10_000));
+        // Fee strictly equals ceil(5.30% of actual gross ETH output) — never overcharged for unswapped tokens
+        assertEq(taxTaken, FullMath.mulDivRoundingUp(ethReceived + taxTaken, taxBps + 30, 10_000));
     }
 
     function test_TinySwapsAndRouter_NoFeeEvasionOrRevert() public {
         InktusSwapRouter inktusRouter = new InktusSwapRouter(IPoolManager(address(manager)));
         (address token,,, PoolKey memory key) = _launch(creator, _defaultParams(CurrencyLibrary.ADDRESS_ZERO, 500), 0);
 
-        // 19 wei buy at 5%: with mulDivRoundingUp, 1 wei tax is STILL collected (prevents dust fee evasion)
+        // 19 wei buy at 5.30% total: with mulDivRoundingUp, 2 wei fee is collected (prevents dust fee evasion)
         vm.prank(alice);
         inktusRouter.swapExactIn{value: 19}(key, true, 19, 0, alice);
-        assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), 1, "19-wei swap cannot evade tax");
+        assertEq(
+            hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO)
+                + hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO),
+            2,
+            "19-wei swap cannot evade fee"
+        );
 
-        // 2 wei buy at 5%: 1 wei tax collected, 1 wei swapped — does NOT revert
+        // 2 wei buy at 5.30%: 1 wei fee collected, 1 wei swapped — does NOT revert
         vm.prank(alice);
         inktusRouter.swapExactIn{value: 2}(key, true, 2, 0, alice);
-        assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), 2);
+        assertEq(
+            hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO)
+                + hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO),
+            3
+        );
 
-        // 1 wei buy at 5%: clamped cleanly so swap does NOT revert
+        // 1 wei buy at 5.30%: clamped cleanly so swap does NOT revert
         vm.prank(alice);
         inktusRouter.swapExactIn{value: 1}(key, true, 1, 0, alice);
+
+        // Also test 0% creator-tax tiny swap (19 wei at 0.30% base fee => 1 wei to platform, no evasion)
+        (,,, PoolKey memory zeroKey) = _launch(creator, _defaultParams(CurrencyLibrary.ADDRESS_ZERO, 0), 0);
+        uint256 platBeforeTiny = hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO);
+        vm.prank(alice);
+        inktusRouter.swapExactIn{value: 19}(zeroKey, true, 19, 0, alice);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO) - platBeforeTiny, 1);
 
         // Normal buy + sell through InktusSwapRouter with slippage check
         vm.prank(alice);
@@ -785,43 +901,45 @@ contract InktusV4Test is Test {
 
     function test_PlatformFeeRecipientUpdate_PreservesOldAccrual() public {
         (,,, PoolKey memory key) = _launch(creator, _defaultParams(CurrencyLibrary.ADDRESS_ZERO, 500), 0);
-        _swap(alice, key, true, -1 ether, 1 ether); // 0.05 ETH tax -> 0.01 ETH to old platform
+        _swap(alice, key, true, -1 ether, 1 ether); // 0.053 ETH fee -> 0.013 ETH to old platform
 
         address newPlatform = makeAddr("newPlatform");
         vm.prank(owner);
         hook.setPlatformFeeRecipient(newPlatform);
 
-        _swap(alice, key, true, -1 ether, 1 ether); // 0.05 ETH tax -> 0.01 ETH to newPlatform
+        _swap(alice, key, true, -1 ether, 1 ether); // 0.053 ETH fee -> 0.013 ETH to newPlatform
 
-        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.01 ether);
-        assertEq(hook.accruedFees(newPlatform, CurrencyLibrary.ADDRESS_ZERO), 0.01 ether);
+        assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), 0.013 ether);
+        assertEq(hook.accruedFees(newPlatform, CurrencyLibrary.ADDRESS_ZERO), 0.013 ether);
 
         uint256 oldBefore = platform.balance;
         vm.prank(platform);
         hook.claimFees(CurrencyLibrary.ADDRESS_ZERO);
-        assertEq(platform.balance - oldBefore, 0.01 ether);
+        assertEq(platform.balance - oldBefore, 0.013 ether);
 
         uint256 newBefore = newPlatform.balance;
         vm.prank(newPlatform);
         hook.claimFees(CurrencyLibrary.ADDRESS_ZERO);
-        assertEq(newPlatform.balance - newBefore, 0.01 ether);
+        assertEq(newPlatform.balance - newBefore, 0.013 ether);
     }
 
     // -------------------------------------------------------------------------
     // 11. Fuzz Tests (1,000 runs)
     // -------------------------------------------------------------------------
 
-    function testFuzz_NativeEthBuySellTaxAccounting(uint16 taxBps, uint256 buyEth) public {
+    function testFuzz_NativeEthBuySellTaxAccounting(uint16 baseFeeBps, uint16 taxBps, uint256 buyEth) public {
+        baseFeeBps = uint16(bound(baseFeeBps, 0, 100));
         taxBps = uint16(bound(taxBps, 0, 500));
         buyEth = bound(buyEth, 1e14, 5 ether);
+
+        vm.prank(owner);
+        hook.setProtocolBaseFeeBps(baseFeeBps);
 
         (address token,,, PoolKey memory key) = _launch(creator, _defaultParams(CurrencyLibrary.ADDRESS_ZERO, taxBps), 0);
 
         _swap(alice, key, true, -int256(buyEth), buyEth);
 
-        uint256 expectedBuyTax = FullMath.mulDivRoundingUp(buyEth, taxBps, 10_000);
-        uint256 expectedPlatBuy = FullMath.mulDiv(expectedBuyTax, 2_000, 10_000);
-        uint256 expectedCreaBuy = expectedBuyTax - expectedPlatBuy;
+        (, uint256 expectedCreaBuy, uint256 expectedPlatBuy) = _expectedSplit(buyEth, baseFeeBps, taxBps);
         assertEq(hook.accruedFees(creator, CurrencyLibrary.ADDRESS_ZERO), expectedCreaBuy);
         assertEq(hook.accruedFees(platform, CurrencyLibrary.ADDRESS_ZERO), expectedPlatBuy);
 

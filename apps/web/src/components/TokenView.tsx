@@ -146,7 +146,7 @@ function TokenViewInner({ token }: { token: Address }) {
 
   const handleShareX = () => {
     const url = typeof window !== "undefined" ? window.location.href : "";
-    const taxNote = data.taxBps > 0 ? ` (${formatTaxBps(data.taxBps)} hook tax)` : " (0% tax)";
+    const taxNote = data.taxBps > 0 ? ` (${formatTaxBps(data.taxBps)} creator tax)` : " (0% creator tax)";
     const text = `Trade ${data.name} ($${data.symbol} / ${data.quoteSymbol}) directly on Uniswap v4 via ${BRAND.name}${taxNote}!`;
     const shareUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
     window.open(shareUrl, "_blank", "noopener,noreferrer");
@@ -440,10 +440,20 @@ function TokenViewInner({ token }: { token: Address }) {
             </div>
             <InfoRow label="Quote Pair" value={`${data.symbol} / ${data.quoteSymbol}`} />
             <InfoRow label="Supply" value="1B fixed" />
+            {data.protocolBaseFeeBps > 0 && (
+              <InfoRow
+                label="Protocol Fee"
+                value={`${formatTaxBps(data.protocolBaseFeeBps)} (100% Inktus)`}
+              />
+            )}
             <InfoRow
-              label="Swap Tax"
+              label={data.protocolBaseFeeBps > 0 ? "Creator Tax" : "Swap Tax"}
               value={
-                data.taxBps > 0 ? `${formatTaxBps(data.taxBps)} (80% creator / 20% Inktus)` : "0% (Tax-free)"
+                data.taxBps > 0
+                  ? `${formatTaxBps(data.taxBps)} (80% creator / 20% Inktus)`
+                  : data.protocolBaseFeeBps > 0
+                    ? "0%"
+                    : "0% (Tax-free)"
               }
             />
             <InfoRow

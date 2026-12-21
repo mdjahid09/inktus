@@ -8,6 +8,7 @@ import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { formatEther, isAddress, parseEventLogs, parseUnits, zeroAddress, type Address } from "viem";
 import { BRAND } from "@/config/brand";
 import { inktusFactoryAbi } from "@/contracts/v4/InktusFactoryAbi";
+import { inktusTaxHookAbi } from "@/contracts/v4/InktusTaxHookAbi";
 import { mockXStockAbi } from "@/contracts/v4/MockXStockAbi";
 import type { LaunchPairCatalogItem } from "@/contracts/v4Config";
 import { useActiveChain } from "@/hooks/useActiveChain";
@@ -164,6 +165,18 @@ export default function LaunchPage() {
     query: { enabled: !!v4 },
   });
 
+  const { data: protocolBaseFeeRaw } = useReadContract({
+    address: v4?.taxHook,
+    abi: inktusTaxHookAbi,
+    functionName: "protocolBaseFeeBps",
+    chainId,
+    query: { enabled: !!v4, retry: 0 },
+  });
+  const protocolBaseFeeBps =
+    typeof protocolBaseFeeRaw === "number" || typeof protocolBaseFeeRaw === "bigint"
+      ? Number(protocolBaseFeeRaw)
+      : 0;
+
   // Tax input sync helpers
   function applyTaxBps(nextBps: number) {
     const clamped = Math.max(0, Math.min(MAX_TAX_BPS, Math.round(nextBps)));
@@ -270,8 +283,9 @@ export default function LaunchPage() {
         quoteDecimals: selectedPair?.decimals ?? 18,
         initialTick,
         taxBps,
+        protocolBaseFeeBps,
       }),
-    [buyUnits, selectedPair?.decimals, initialTick, taxBps],
+    [buyUnits, selectedPair?.decimals, initialTick, taxBps, protocolBaseFeeBps],
   );
 
   const activeQuoteBalance = selectedPair?.isNative ? ethBalance?.value : erc20QuoteBalance;
@@ -781,13 +795,21 @@ export default function LaunchPage() {
               {/* Split Note */}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-panel-2/75 px-3.5 py-2.5 text-xs">
                 <span className="text-fg-muted">
-                  <strong className="font-semibold text-fg">80% creator / 20% Inktus.</strong> Paid in the quote currency.
-                  Can only be decreased later.
+                  <strong className="font-semibold text-fg">80% creator / 20% Inktus</strong> on creator tax
+                  {protocolBaseFeeBps > 0 ? (
+                    <>
+                      {" "}
+                      (plus <strong className="font-semibold text-fg">{formatTaxBps(protocolBaseFeeBps)}</strong> base
+                      protocol fee to Inktus)
+                    </>
+                  ) : null}
+                  . Paid in the quote currency. Can only be decreased later.
                 </span>
                 {taxBps > 0 && (
                   <span className="font-mono font-semibold text-ink-600 dark:text-ink-300">
                     {creatorSharePct.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}% you ·{" "}
-                    {platformSharePct.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}% Inktus
+                    {(platformSharePct + protocolBaseFeeBps / 100).toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}%
+                    Inktus
                   </span>
                 )}
               </div>
@@ -1087,8 +1109,14 @@ export default function LaunchPage() {
           {/* Bottom Summary & Primary CTA */}
           <div className="card space-y-4 p-5">
             <div className="space-y-2.5 text-sm">
+              {protocolBaseFeeBps > 0 && (
+                <SummaryRow
+                  label="Protocol base fee"
+                  value={`${formatTaxBps(protocolBaseFeeBps)} (100% Inktus)`}
+                />
+              )}
               <SummaryRow
-                label="Tax"
+                label={protocolBaseFeeBps > 0 ? "Creator tax" : "Tax"}
                 value={taxBps === 0 ? "No tax (0%)" : `${formatTaxBps(taxBps)} (80% creator / 20% Inktus)`}
               />
               <SummaryRow

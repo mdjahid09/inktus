@@ -4,18 +4,20 @@
   "rpcUrl": "https://rpc-gel.inkonchain.com",
   "fallbackRpcUrl": "https://rpc-qnd.inkonchain.com",
   "explorerUrl": "https://explorer.inkonchain.com",
-  "deployBlock": 64346429,
+  "deployBlock": 64355020,
   "deployer": "0x9Be6199b0fAe7e1F235C5c411ee51f4ba125Ed58",
   "owner": "0xd1835875230ccf6144564CAcf45986d61fc4Cd7e",
   "platformFeeRecipient": "0xd1835875230ccf6144564CAcf45986d61fc4Cd7e",
   "ownershipTransferTxs": {
-    "InktusTaxHook": "0x936a054c92f7e611528e2d2ea31b435c3f7fd366e1d7628b76d35615843f1c28",
-    "InktusFactory": "0xc5b0b72d02c98d97951974c05f92e0dcefef9a2935dfb41338be59915ee05482"
+    "InktusTaxHook": "0xb52a40f1ce02794049c0de8472b07e829313e611f4002f81cda1d640bc34c3ee",
+    "InktusFactory": "0x59fcd8190a9b68448765711bb4500b7f9bda481ae2c8acd04125840435dc1001"
   },
   "defaults": {
     "launchFeeWei": "0",
     "defaultLpFee": 0,
     "defaultTickSpacing": 60,
+    "protocolBaseFeeBps": 30,
+    "maxProtocolBaseFeeBps": 100,
     "maxTaxBps": 500,
     "platformShareBps": 2000
   },
@@ -32,24 +34,24 @@
   },
   "contracts": {
     "InktusTaxHook": {
-      "address": "0xeA5e1722216a9f1c7e7F8Bf3eA38b0EE3dABc0cC",
+      "address": "0xF3B4d5ADe6caDC15F8DdBf6303f8C8F98Ad300cC",
       "verified": true,
-      "deployBlock": 64346429,
-      "txHash": "0xbce974601379a525f4b85fe348114cab6e4c339daeaf46656aa925cd07c736ae",
+      "deployBlock": 64355020,
+      "txHash": "0xf592aa1c9c2a0afe66686337ed39931a3c28c89bb98aefcdbd8666059a7d3ff2",
       "abi": "contracts-v4/deployments/abi/InktusTaxHook.json"
     },
     "InktusFactory": {
-      "address": "0x1F02BA9e7611da960240e006CFAc4CbF9bDcd9E1",
+      "address": "0x2AC199222403160582Eb47Ac190da7F3F0FcA7a0",
       "verified": true,
-      "deployBlock": 64346432,
-      "txHash": "0xc1f59a54a37881497ec465f791c46a1f69902b9e6b4e136763bf3f58f4550824",
+      "deployBlock": 64355022,
+      "txHash": "0xd6bfa9392e769044429cc9fa7c1a45724f04a5a3e9bfa2ac8915188b58a2f18e",
       "abi": "contracts-v4/deployments/abi/InktusFactory.json"
     },
     "InktusSwapRouter": {
-      "address": "0x0AC13Be81EA94d197AA8Ba0886dbE5186115fF72",
+      "address": "0x0F05E0e4D566E7cF3bd78e19693aA53760d58ba7",
       "verified": true,
-      "deployBlock": 64346436,
-      "txHash": "0x4b518d1821af637bccf82e904dc5d887459142b59d6261bfe50170785cc0feaa",
+      "deployBlock": 64355027,
+      "txHash": "0x0a169a4908fabec67a452ea809606d91fea2590f2278eb37eb8793eae364b3a7",
       "abi": "contracts-v4/deployments/abi/InktusSwapRouter.json"
     },
     "InktusToken": {

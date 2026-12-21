@@ -6,6 +6,8 @@ export const DEFAULT_TICK_SPACING = 60;
 export const MAX_V4_TICK = 887_272;
 export const MAX_TAX_BPS = 500;
 export const PLATFORM_SHARE_BPS = 2_000;
+export const DEFAULT_PROTOCOL_BASE_FEE_BPS = 30;
+export const MAX_PROTOCOL_BASE_FEE_BPS = 100;
 export const BPS_DENOMINATOR = 10_000n;
 export const Q192 = 1n << 192n;
 
@@ -91,17 +93,28 @@ export function computeMarketCapQuoteWei(priceWei: bigint): bigint {
   return (priceWei * TOTAL_SUPPLY_WEI) / 10n ** 18n;
 }
 
-/** Compute hook tax (ceil-rounded, matching `InktusTaxHook.sol`) and 80/20 creator/platform split. */
-export function previewHookTax(quoteAmountWei: bigint, taxBps: number) {
-  if (quoteAmountWei === 0n || taxBps === 0) {
-    return { totalTax: 0n, creatorShare: 0n, platformShare: 0n };
+/**
+ * Compute combined hook swap fee (ceil-rounded, matching `InktusTaxHook.sol`):
+ * - `protocolBaseFeeBps`: mandatory base protocol fee (100% to `platformFeeRecipient`)
+ * - `taxBps`: optional creator tax (80% creator / 20% `platformFeeRecipient`)
+ */
+export function previewHookTax(quoteAmountWei: bigint, taxBps: number, protocolBaseFeeBps = 0) {
+  const totalBps = taxBps + protocolBaseFeeBps;
+  if (quoteAmountWei === 0n || totalBps <= 0) {
+    return { totalTax: 0n, creatorShare: 0n, platformShare: 0n, totalBps: 0 };
   }
-  const bps = BigInt(taxBps);
-  let totalTax = (quoteAmountWei * bps + BPS_DENOMINATOR - 1n) / BPS_DENOMINATOR;
+  const totalBpsBig = BigInt(totalBps);
+  let totalTax = (quoteAmountWei * totalBpsBig + BPS_DENOMINATOR - 1n) / BPS_DENOMINATOR;
   if (totalTax >= quoteAmountWei) totalTax = quoteAmountWei > 1n ? quoteAmountWei - 1n : 0n;
-  const platformShare = (totalTax * BigInt(PLATFORM_SHARE_BPS)) / BPS_DENOMINATOR;
+
+  if (taxBps === 0) {
+    return { totalTax, creatorShare: 0n, platformShare: totalTax, totalBps };
+  }
+
+  const platformNum = BigInt(protocolBaseFeeBps) * BPS_DENOMINATOR + BigInt(taxBps) * BigInt(PLATFORM_SHARE_BPS);
+  const platformShare = (totalTax * platformNum) / (totalBpsBig * BPS_DENOMINATOR);
   const creatorShare = totalTax - platformShare;
-  return { totalTax, creatorShare, platformShare };
+  return { totalTax, creatorShare, platformShare, totalBps };
 }
 
 /**
@@ -154,18 +167,20 @@ export function estimateInitialDevBuy({
   quoteDecimals = 18,
   initialTick,
   taxBps,
+  protocolBaseFeeBps = 0,
 }: {
   quoteAmountWei: bigint;
   quoteDecimals?: number;
   initialTick: number;
   taxBps: number;
+  protocolBaseFeeBps?: number;
 }): { tokensOut: number; supplyPct: number; fdvQuote: number; taxWei: bigint } {
   const initialPriceHuman = Math.pow(1.0001, initialTick) * Math.pow(10, 18 - quoteDecimals);
   const fdvQuote = TOTAL_SUPPLY_TOKENS * initialPriceHuman;
   if (quoteAmountWei <= 0n || !Number.isFinite(fdvQuote) || fdvQuote <= 0) {
     return { tokensOut: 0, supplyPct: 0, fdvQuote, taxWei: 0n };
   }
-  const { totalTax } = previewHookTax(quoteAmountWei, taxBps);
+  const { totalTax } = previewHookTax(quoteAmountWei, taxBps, protocolBaseFeeBps);
   const netWei = quoteAmountWei > totalTax ? quoteAmountWei - totalTax : 0n;
   const netQuote = Number(formatUnits(netWei, quoteDecimals));
   if (!Number.isFinite(netQuote) || netQuote <= 0) {

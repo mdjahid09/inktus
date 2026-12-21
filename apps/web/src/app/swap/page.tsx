@@ -346,33 +346,46 @@ function SwapContent() {
     let taxQuoteText: string | null = null;
 
     if (route.kind === "direct-buy") {
-      if (route.token.taxBps > 0) {
-        const t = previewHookTax(debouncedIn, route.token.taxBps);
-        taxSummary = `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol} · 80/20)`;
+      const totalBps = route.token.totalFeeBps;
+      if (totalBps > 0) {
+        const t = previewHookTax(debouncedIn, route.token.taxBps, route.token.protocolBaseFeeBps);
+        taxSummary =
+          route.token.taxBps === 0
+            ? `${formatTaxBps(route.token.protocolBaseFeeBps)} protocol fee`
+            : route.token.protocolBaseFeeBps > 0
+              ? `${formatTaxBps(totalBps)} (${formatTaxBps(route.token.protocolBaseFeeBps)} base + ${formatTaxBps(route.token.taxBps)} tax)`
+              : `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol} · 80/20)`;
         taxQuoteText = `${formatQuoteUnits(t.totalTax, route.quote.decimals, 6)} ${route.quote.symbol}`;
       }
     } else if (route.kind === "direct-sell") {
-      if (route.token.taxBps > 0) {
-        const gross =
-          route.token.taxBps < 10_000
-            ? (finalAmountOut * BPS) / (BPS - BigInt(route.token.taxBps))
-            : finalAmountOut;
+      const totalBps = route.token.totalFeeBps;
+      if (totalBps > 0) {
+        const gross = totalBps < 10_000 ? (finalAmountOut * BPS) / (BPS - BigInt(totalBps)) : finalAmountOut;
         const estTax = gross > finalAmountOut ? gross - finalAmountOut : 0n;
-        taxSummary = `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol} · 80/20)`;
+        taxSummary =
+          route.token.taxBps === 0
+            ? `${formatTaxBps(route.token.protocolBaseFeeBps)} protocol fee`
+            : route.token.protocolBaseFeeBps > 0
+              ? `${formatTaxBps(totalBps)} (${formatTaxBps(route.token.protocolBaseFeeBps)} base + ${formatTaxBps(route.token.taxBps)} tax)`
+              : `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol} · 80/20)`;
         taxQuoteText = `${formatQuoteUnits(estTax, route.quote.decimals, 6)} ${route.quote.symbol}`;
       }
     } else if (route.kind === "two-hop") {
-      const bpsA = route.sellToken.taxBps;
-      const bpsB = route.buyToken.taxBps;
-      if (bpsA > 0 || bpsB > 0) {
+      const totalA = route.sellToken.totalFeeBps;
+      const totalB = route.buyToken.totalFeeBps;
+      if (totalA > 0 || totalB > 0) {
         const parts: string[] = [];
-        if (bpsA > 0) parts.push(`${formatTaxBps(bpsA)} sell`);
-        if (bpsB > 0) parts.push(`${formatTaxBps(bpsB)} buy`);
+        if (totalA > 0) parts.push(`${formatTaxBps(totalA)} sell`);
+        if (totalB > 0) parts.push(`${formatTaxBps(totalB)} buy`);
         taxSummary = `${parts.join(" + ")} (${route.viaQuote.symbol})`;
         if (hop1Out) {
-          const sellGross = bpsA > 0 && bpsA < 10_000 ? (hop1Out * BPS) / (BPS - BigInt(bpsA)) : hop1Out;
+          const sellGross = totalA > 0 && totalA < 10_000 ? (hop1Out * BPS) / (BPS - BigInt(totalA)) : hop1Out;
           const sellTax = sellGross > hop1Out ? sellGross - hop1Out : 0n;
-          const buyTax = previewHookTax(hop1Out, bpsB).totalTax;
+          const buyTax = previewHookTax(
+            hop1Out,
+            route.buyToken.taxBps,
+            route.buyToken.protocolBaseFeeBps,
+          ).totalTax;
           taxQuoteText = `${formatQuoteUnits(sellTax + buyTax, route.viaQuote.decimals, 6)} ${route.viaQuote.symbol}`;
         }
       }
@@ -959,17 +972,19 @@ function SwapContent() {
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-fg-muted">Hook swap tax</span>
+              <span className="text-fg-muted">Swap fee</span>
               <span className="font-mono text-fg-muted">
                 {breakdown
                   ? breakdown.taxQuoteText
                     ? `${breakdown.taxQuoteText} · ${breakdown.taxSummary}`
                     : breakdown.taxSummary
                   : route.kind === "direct-buy" || route.kind === "direct-sell"
-                    ? route.token.taxBps > 0
-                      ? `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol})`
+                    ? route.token.totalFeeBps > 0
+                      ? route.token.taxBps === 0
+                        ? `${formatTaxBps(route.token.protocolBaseFeeBps)} protocol fee`
+                        : `${formatTaxBps(route.token.totalFeeBps)} (${route.quote.symbol})`
                       : "0% (Tax-free)"
-                    : "Per-pool hook tax"}
+                    : "Per-pool swap fee"}
               </span>
             </div>
 

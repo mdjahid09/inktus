@@ -101,7 +101,10 @@ export function QuickBuyModal({ info, v4, chainId, onClose, onSuccess }: Props) 
   const quoteStale = debounced !== (parsed ?? 0n);
   const tokensOut = quote.data?.amountOut;
   const minOut = tokensOut !== undefined ? (tokensOut * (BPS - BigInt(slippage))) / BPS : 0n;
-  const taxPreview = useMemo(() => previewHookTax(debounced, info.taxBps), [debounced, info.taxBps]);
+  const taxPreview = useMemo(
+    () => previewHookTax(debounced, info.taxBps, info.protocolBaseFeeBps),
+    [debounced, info.taxBps, info.protocolBaseFeeBps],
+  );
 
   const quoteBalance = info.quoteIsNative ? ethBalance?.value : erc20Balance;
   const insufficient = parsed !== undefined && quoteBalance !== undefined ? parsed > quoteBalance : false;
@@ -263,11 +266,21 @@ export function QuickBuyModal({ info, v4, chainId, onClose, onSuccess }: Props) 
             </div>
             <div className="flex justify-between">
               <span className="text-fg-muted">
-                Hook tax ({info.taxBps > 0 ? formatTaxBps(info.taxBps) : "0%"})
+                {info.totalFeeBps === 0
+                  ? "Swap fee (0%)"
+                  : info.taxBps === 0
+                    ? `Protocol fee (${formatTaxBps(info.protocolBaseFeeBps)})`
+                    : `Swap fee (${formatTaxBps(info.totalFeeBps)})`}
               </span>
               <span className="font-mono text-fg-muted">
-                {info.taxBps > 0
-                  ? `${formatQuoteUnits(taxPreview.totalTax, quoteOpt.decimals, 5)} ${info.quoteSymbol} (80/20)`
+                {info.totalFeeBps > 0
+                  ? `${formatQuoteUnits(taxPreview.totalTax, quoteOpt.decimals, 5)} ${info.quoteSymbol}${
+                      info.taxBps === 0
+                        ? " (Inktus)"
+                        : info.protocolBaseFeeBps > 0
+                          ? ` (${formatTaxBps(info.protocolBaseFeeBps)} + ${formatTaxBps(info.taxBps)})`
+                          : " (80/20)"
+                    }`
                   : "Tax-free"}
               </span>
             </div>
