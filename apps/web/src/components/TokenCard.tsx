@@ -9,6 +9,7 @@ import {
   formatEthAmount,
   formatPrice,
   formatQuoteHeadline,
+  formatQuoteUnits,
   formatTaxBps,
   shortAddress,
   timeAgo,
@@ -131,7 +132,7 @@ export function TokenCard({
         <div className="min-w-0 truncate text-sm text-fg-subtle">
           {timeAgo(info.launchedAt)} ·{" "}
           <span className="font-mono text-fg-muted">
-            Vol {formatEthAmount(volume24h, 3)} {info.quoteSymbol}
+            Vol {formatQuoteUnits(volume24h, info.quoteDecimals, 3)} {info.quoteSymbol}
           </span>
         </div>
         <button type="button" onClick={onQuickBuy} className="btn-primary px-5 py-2 text-sm">
@@ -192,7 +193,7 @@ export function TokenListRow({
         {info.quoteIsNative && <div className="text-xs text-fg-subtle">{formatEthAmount(info.marketCap, 2)} ETH</div>}
       </td>
       <td className="hidden px-4 py-3.5 font-mono text-xs sm:text-sm text-fg-muted md:table-cell">
-        {formatEthAmount(volume24h, 3)} {info.quoteSymbol}
+        {formatQuoteUnits(volume24h, info.quoteDecimals, 3)} {info.quoteSymbol}
       </td>
       <td className="hidden px-4 py-3.5 lg:table-cell">
         <Sparkline points={sparklinePoints} width={88} height={28} />

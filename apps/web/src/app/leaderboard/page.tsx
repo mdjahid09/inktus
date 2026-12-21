@@ -12,6 +12,7 @@ import {
   formatEthAmount,
   formatPrice,
   formatQuoteHeadline,
+  formatQuoteUnits,
   formatTaxBps,
   formatUsd,
   shortAddress,
@@ -151,7 +152,7 @@ export default function LeaderboardPage() {
                         )}
                       </td>
                       <td className="hidden px-4 py-3.5 font-mono text-xs sm:text-sm text-fg-muted md:table-cell">
-                        {formatEthAmount(volume, 4)} {info.quoteSymbol}
+                        {formatQuoteUnits(volume, info.quoteDecimals, 4)} {info.quoteSymbol}
                       </td>
                       <td className="px-4 py-3.5 font-mono text-xs font-semibold text-ink-600 dark:text-ink-300">
                         {info.taxBps > 0 ? formatTaxBps(info.taxBps) : "0%"}

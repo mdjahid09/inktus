@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { useSwitchChain } from "wagmi";
 import { BRAND } from "@/config/brand";
-import { inkSepolia } from "@/lib/chains";
+import { DEFAULT_CHAIN_ID, getChain } from "@/lib/chains";
 import { InktusLogo } from "./InktusLogo";
 import { useTheme } from "./ThemeProvider";
 import { shortAddress } from "@/lib/format";
@@ -21,6 +21,7 @@ export function Header() {
   const pathname = usePathname();
   const { theme, toggleTheme, mounted } = useTheme();
   const { switchChain, isPending: isSwitching } = useSwitchChain();
+  const defaultChain = getChain(DEFAULT_CHAIN_ID);
 
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-panel/90 backdrop-blur-xl">
@@ -97,7 +98,7 @@ export function Header() {
                       disabled={isSwitching}
                       onClick={() => {
                         try {
-                          switchChain({ chainId: inkSepolia.id });
+                          switchChain({ chainId: defaultChain.id });
                         } catch {
                           openChainModal();
                         }
@@ -106,7 +107,7 @@ export function Header() {
                     >
                       <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
                       <span className="hidden sm:inline">
-                        {isSwitching ? "Switching…" : "Switch to Ink Sepolia"}
+                        {isSwitching ? "Switching…" : `Switch to ${defaultChain.name}`}
                       </span>
                       <span className="sm:hidden">{isSwitching ? "Switching…" : "Wrong network"}</span>
                     </button>

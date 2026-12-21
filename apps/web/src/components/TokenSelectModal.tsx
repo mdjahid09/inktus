@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Address } from "viem";
 import type { V4TokenInfo } from "@/hooks/useTokens";
-import { formatEthAmount, formatTaxBps, formatTokenAmount, shortAddress } from "@/lib/format";
+import { formatQuoteUnits, formatTaxBps, formatTokenAmount, shortAddress } from "@/lib/format";
 import { PairLogo } from "./PairLogo";
 import { TokenAvatar } from "./TokenAvatar";
 
@@ -212,7 +212,7 @@ function AssetRow({
     balance === undefined
       ? null
       : asset.kind === "quote"
-        ? formatEthAmount(balance, 4)
+        ? formatQuoteUnits(balance, asset.decimals, 4)
         : formatTokenAmount(balance, asset.decimals);
 
   return (

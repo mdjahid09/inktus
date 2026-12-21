@@ -2,7 +2,7 @@
 
 import type { TradeLog } from "@/hooks/useTradeLogs";
 import { explorerAddress, explorerTx, type SupportedChainId } from "@/lib/chains";
-import { formatEthAmount, formatPrice, formatTokenAmount, shortAddress, timeAgo } from "@/lib/format";
+import { formatPrice, formatQuoteUnits, formatTokenAmount, shortAddress, timeAgo } from "@/lib/format";
 
 export function TradesTable({
   trades,
@@ -43,9 +43,9 @@ export function TradesTable({
               <tr key={t.id} className="border-t border-line/70 hover:bg-panel-2/50">
                 <td className={`px-4 py-2.5 font-bold ${t.isBuy ? "text-up" : "text-down"}`}>{t.isBuy ? "Buy" : "Sell"}</td>
                 <td className="px-4 py-2.5 font-mono text-fg">
-                  <div>{formatEthAmount(t.quoteAmount, 5)}</div>
+                  <div>{formatQuoteUnits(t.quoteAmount, t.quoteDecimals, 5)}</div>
                   {t.taxAmount > 0n && (
-                    <div className="text-[11px] text-fg-subtle">tax {formatEthAmount(t.taxAmount, 6)}</div>
+                    <div className="text-[11px] text-fg-subtle">tax {formatQuoteUnits(t.taxAmount, t.quoteDecimals, 6)}</div>
                   )}
                 </td>
                 <td className="px-4 py-2.5 font-mono text-fg">{formatTokenAmount(t.tokenAmount)}</td>

@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WagmiProvider } from "wagmi";
 import { Toaster } from "sonner";
 import { wagmiConfig } from "@/lib/wagmi";
-import { inkSepolia } from "@/lib/chains";
+import { DEFAULT_CHAIN_ID, getChain } from "@/lib/chains";
 import { ThemeProvider, useTheme } from "@/components/ThemeProvider";
 import { WatchlistProvider } from "@/components/WatchlistProvider";
 
@@ -38,7 +38,7 @@ function Web3Providers({ children }: { children: ReactNode }) {
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <RainbowKitProvider initialChain={inkSepolia} modalSize="compact" theme={rkTheme}>
+        <RainbowKitProvider initialChain={getChain(DEFAULT_CHAIN_ID)} modalSize="compact" theme={rkTheme}>
           <WatchlistProvider>
             {children}
             <Toaster theme={theme} position="bottom-right" richColors closeButton />

@@ -8,14 +8,16 @@ const projectId = process.env.NEXT_PUBLIC_WC_PROJECT_ID || "00000000000000000000
 export const wagmiConfig = getDefaultConfig({
   appName: BRAND.name,
   projectId,
-  // Ink Sepolia first => default network for connect / switch prompts
-  chains: [inkSepolia, inkMainnet],
+  chains: [inkMainnet, inkSepolia],
   transports: {
+    [inkMainnet.id]: fallback([
+      http(inkMainnet.rpcUrls.default.http[0]),
+      http("https://rpc-qnd.inkonchain.com"),
+    ]),
     [inkSepolia.id]: fallback([
       http(inkSepolia.rpcUrls.default.http[0]),
       http("https://rpc-qnd-sepolia.inkonchain.com"),
     ]),
-    [inkMainnet.id]: http(inkMainnet.rpcUrls.default.http[0]),
   },
   // Ink produces 1s blocks
   pollingInterval: 1_500,

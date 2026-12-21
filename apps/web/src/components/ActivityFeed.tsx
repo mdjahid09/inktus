@@ -10,7 +10,8 @@ import type { FeesClaimedLog, TaxDecreasedLog, TradeLog } from "@/hooks/useTrade
 import { TokenAvatar } from "@/components/TokenAvatar";
 import { explorerAddress, explorerTx, type SupportedChainId } from "@/lib/chains";
 import { decodeMetadata } from "@/lib/metadata";
-import { formatEthAmount, formatTaxBps, formatTokenAmount, formatUsd, shortAddress, timeAgo } from "@/lib/format";
+import { formatQuoteUnits, formatTaxBps, formatTokenAmount, formatUsd, shortAddress, timeAgo } from "@/lib/format";
+import { isStableQuoteSymbol } from "@/lib/v4";
 
 type ActivityFilter = "all" | "buy" | "sell" | "launch" | "claim" | "tax";
 type ScopeMode = "mine" | "global";
@@ -33,6 +34,7 @@ interface ActivityRow {
   tokenImage?: string;
   quoteAmount?: bigint;
   quoteSymbol?: string;
+  quoteDecimals?: number;
   quoteIsNative?: boolean;
   tokenAmount?: bigint;
   detailText?: string;
@@ -120,6 +122,7 @@ export function ActivityFeed({
         tokenImage: found?.image,
         quoteAmount: tr.quoteAmount,
         quoteSymbol: tr.quoteSymbol,
+        quoteDecimals: tr.quoteDecimals,
         quoteIsNative: tr.quoteIsNative,
         tokenAmount: tr.tokenAmount,
         wallet: tr.trader,
@@ -169,6 +172,7 @@ export function ActivityFeed({
         tokenSymbol: quote.symbol,
         quoteAmount: fc.amount,
         quoteSymbol: quote.symbol,
+        quoteDecimals: quote.decimals,
         quoteIsNative: quote.isNative,
         detailText: "Accrued hook fees",
         wallet: fc.account,
@@ -361,10 +365,14 @@ export function ActivityFeed({
                         {row.quoteAmount !== undefined && row.quoteSymbol ? (
                           <div>
                             <div className="text-xs sm:text-sm font-semibold text-fg">
-                              {formatEthAmount(row.quoteAmount, 5)} {row.quoteSymbol}
+                              {formatQuoteUnits(row.quoteAmount, row.quoteDecimals ?? 18, 5)} {row.quoteSymbol}
                             </div>
                             <div className="text-xs text-fg-subtle">
-                              {row.quoteIsNative ? formatUsd(row.quoteAmount, ethUsd) : row.detailText ?? row.quoteSymbol}
+                              {row.quoteIsNative
+                                ? formatUsd(row.quoteAmount, ethUsd)
+                                : isStableQuoteSymbol(row.quoteSymbol)
+                                  ? formatUsd(row.quoteAmount, 1, row.quoteDecimals ?? 6)
+                                  : (row.detailText ?? row.quoteSymbol)}
                               {row.tokenAmount !== undefined && (
                                 <span className="hidden md:inline">
                                   {" "}

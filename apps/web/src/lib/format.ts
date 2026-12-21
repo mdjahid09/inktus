@@ -1,4 +1,5 @@
 import { formatEther, formatUnits } from "viem";
+import { isStableQuoteSymbol } from "./v4";
 
 const SUBSCRIPTS = ["₀", "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉"];
 
@@ -10,42 +11,57 @@ function toSubscript(n: number): string {
 }
 
 /**
- * Format 18-decimal quote amounts (ETH / wNVDAx) cleanly.
+ * Format arbitrary-decimal quote amounts (6-decimal USDC/USDT0/USDG or 18-decimal ETH/xStocks) cleanly.
  * Tiny dust amounts display as `< 0.0001`.
  */
-export function formatEthAmount(wei: bigint, maxDecimals = 4): string {
-  if (wei === 0n) return "0";
-  const negative = wei < 0n;
-  const abs = negative ? -wei : wei;
-  const n = Number(formatEther(abs));
+export function formatQuoteUnits(amount: bigint, decimals = 18, maxDecimals = 4): string {
+  if (amount === 0n) return "0";
+  const negative = amount < 0n;
+  const abs = negative ? -amount : amount;
+  const n = Number(formatUnits(abs, decimals));
   if (!Number.isFinite(n) || n === 0) return "0";
   if (n < 0.0001) return negative ? "> -0.0001" : "< 0.0001";
   const formatted = n.toLocaleString("en-US", { maximumFractionDigits: maxDecimals });
   return negative ? `-${formatted}` : formatted;
 }
 
-/** Format quote-denominated amount with symbol (e.g. `0.05 ETH` or `5 wNVDAx`). */
-export function formatQuoteAmount(wei: bigint, quoteSymbol: string, maxDecimals = 4): string {
-  return `${formatEthAmount(wei, maxDecimals)} ${quoteSymbol}`;
+/**
+ * Format 18-decimal ETH / WAD amounts cleanly.
+ * Tiny dust amounts display as `< 0.0001`.
+ */
+export function formatEthAmount(wei: bigint, maxDecimals = 4): string {
+  return formatQuoteUnits(wei, 18, maxDecimals);
 }
 
-/** Format market cap / volume headline value: USD when ETH-paired, quote units otherwise. */
-export function formatQuoteHeadline(
-  wei: bigint,
-  quoteIsNative: boolean,
-  quoteSymbol: string,
-  ethUsdPrice: number,
-): string {
-  if (quoteIsNative) return formatUsd(wei, ethUsdPrice);
-  const n = Number(formatEther(wei));
-  if (!Number.isFinite(n) || n === 0) return `0 ${quoteSymbol}`;
-  if (Math.abs(n) >= 1_000) return `${compact(n)} ${quoteSymbol}`;
-  return `${formatEthAmount(wei, 2)} ${quoteSymbol}`;
+/** Format quote-denominated amount with symbol (e.g. `0.05 ETH`, `100 USDC`, or `5 wNVDAx`). */
+export function formatQuoteAmount(amount: bigint, quoteSymbol: string, maxDecimals = 4, decimals = 18): string {
+  return `${formatQuoteUnits(amount, decimals, maxDecimals)} ${quoteSymbol}`;
 }
 
 /**
- * Format spot price per token using compact subscript notation for small values
- * (e.g. `0.000000000469` -> `0.0₉469`).
+ * Format market cap headline value (stored as 18-decimal quote WAD):
+ * - Native ETH -> USD via `ethUsdPrice`
+ * - USD stablecoins (USDC / USDT0 / USDG) -> USD at $1
+ * - Other ERC-20 quotes (e.g. wNVDAx) -> compact quote units
+ */
+export function formatQuoteHeadline(
+  wadAmount: bigint,
+  quoteIsNative: boolean,
+  quoteSymbol: string,
+  ethUsdPrice: number,
+  decimals = 18,
+): string {
+  if (quoteIsNative) return formatUsd(wadAmount, ethUsdPrice, decimals);
+  if (isStableQuoteSymbol(quoteSymbol)) return formatUsd(wadAmount, 1, decimals);
+  const n = Number(formatUnits(wadAmount, decimals));
+  if (!Number.isFinite(n) || n === 0) return `0 ${quoteSymbol}`;
+  if (Math.abs(n) >= 1_000) return `${compact(n)} ${quoteSymbol}`;
+  return `${formatQuoteUnits(wadAmount, decimals, 2)} ${quoteSymbol}`;
+}
+
+/**
+ * Format spot price per token (stored as 18-decimal quote WAD) using compact subscript notation
+ * for small values (e.g. `0.000000000469` -> `0.0₉469`).
  */
 export function formatPrice(priceWei: bigint): string {
   if (priceWei === 0n) return "0";
@@ -68,9 +84,9 @@ export function formatSmall(value: number, sig = 3): string {
   return `${sign}0.0${toSubscript(zeros)}${digits}`;
 }
 
-export function formatUsd(ethWei: bigint, ethUsdPrice: number): string {
-  const eth = Number(formatEther(ethWei));
-  const usd = eth * ethUsdPrice;
+export function formatUsd(amount: bigint, usdPrice: number, decimals = 18): string {
+  const units = Number(formatUnits(amount, decimals));
+  const usd = units * usdPrice;
   if (!Number.isFinite(usd) || usd === 0) return "$0.00";
   const abs = Math.abs(usd);
   const sign = usd < 0 ? "-" : "";

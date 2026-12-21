@@ -32,11 +32,11 @@ export const inkMainnet = defineChain({
   },
 });
 
-export const supportedChains = [inkSepolia, inkMainnet] as const;
+export const supportedChains = [inkMainnet, inkSepolia] as const;
 export type SupportedChainId = (typeof supportedChains)[number]["id"];
 
 export const DEFAULT_CHAIN_ID: SupportedChainId =
-  Number(process.env.NEXT_PUBLIC_DEFAULT_CHAIN_ID) === inkMainnet.id ? inkMainnet.id : inkSepolia.id;
+  Number(process.env.NEXT_PUBLIC_DEFAULT_CHAIN_ID) === inkSepolia.id ? inkSepolia.id : inkMainnet.id;
 
 export function isSupportedChain(id: number | undefined): id is SupportedChainId {
   return id === inkSepolia.id || id === inkMainnet.id;

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useAccount, useBalance, useReadContract, useSwitchChain, useWriteContract } from "wagmi";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
-import { formatEther, formatUnits, parseEther, parseUnits } from "viem";
+import { formatUnits, parseEther, parseUnits } from "viem";
 import { inktusSwapRouterAbi } from "@/contracts/v4/InktusSwapRouterAbi";
 import { inktusTokenAbi } from "@/contracts/v4/InktusTokenAbi";
 import { mockXStockAbi } from "@/contracts/v4/MockXStockAbi";
@@ -13,7 +13,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useTxToast } from "@/hooks/useTxToast";
 import { useV4Quote } from "@/hooks/useV4Quote";
 import type { SupportedChainId } from "@/lib/chains";
-import { formatEthAmount, formatTaxBps, formatTokenAmount } from "@/lib/format";
+import { formatQuoteUnits, formatTaxBps, formatTokenAmount } from "@/lib/format";
 import { previewHookTax } from "@/lib/v4";
 
 const SLIPPAGES = [50, 100, 300] as const;
@@ -95,7 +95,7 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
     query: { enabled: !!address && !info.quoteIsNative, refetchInterval: 4_000 },
   });
 
-  const parsed = safeParse(amount);
+  const parsed = safeParse(amount, mode === "buy" ? quoteOpt.decimals : 18);
   const debounced = useDebounce(parsed ?? 0n, 240);
 
   // Strict Uniswap v4 swap direction:
@@ -120,10 +120,12 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
     if (out === undefined || debounced === 0n) return undefined;
     const minOut = (out * (BPS - slip)) / BPS;
 
+    const priceScale = 10n ** BigInt(Math.max(0, 36 - quoteOpt.decimals));
+
     if (mode === "buy") {
       const tax = previewHookTax(debounced, info.taxBps);
       const netQuote = debounced > tax.totalTax ? debounced - tax.totalTax : 0n;
-      const effPrice = out > 0n ? (netQuote * 10n ** 18n) / out : 0n;
+      const effPrice = out > 0n ? (netQuote * priceScale) / out : 0n;
       const impact =
         info.price > 0n && effPrice > info.price ? Number(((effPrice - info.price) * 10_000n) / info.price) / 100 : 0;
       return { out, minOut, taxAmount: tax.totalTax, impact };
@@ -131,14 +133,14 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
       // On Sell, `out` is net quote received after hook tax. Gross pool output ≈ out * 10000 / (10000 - taxBps).
       const grossQuote = info.taxBps > 0 && info.taxBps < 10_000 ? (out * BPS) / (BPS - BigInt(info.taxBps)) : out;
       const taxAmount = grossQuote > out ? grossQuote - out : 0n;
-      const effPrice = debounced > 0n ? (grossQuote * 10n ** 18n) / debounced : 0n;
+      const effPrice = debounced > 0n ? (grossQuote * priceScale) / debounced : 0n;
       const impact =
         info.price > 0n && effPrice > 0n && info.price > effPrice
           ? Number(((info.price - effPrice) * 10_000n) / info.price) / 100
           : 0;
       return { out, minOut, taxAmount, impact };
     }
-  }, [quote.data, debounced, slip, mode, info.taxBps, info.price]);
+  }, [quote.data, debounced, slip, mode, info.taxBps, info.price, quoteOpt.decimals]);
 
   const activeQuoteBalance = info.quoteIsNative ? ethBalance?.value : quoteErc20Balance;
 
@@ -174,7 +176,7 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
         ? activeQuoteBalance - GAS_BUFFER
         : 0n
       : activeQuoteBalance;
-    setAmount(formatEther(v));
+    setAmount(formatUnits(v, quoteOpt.decimals));
   }
 
   async function submit() {
@@ -322,7 +324,7 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
             Balance:{" "}
             <span className="font-mono font-semibold text-fg">
               {mode === "buy"
-                ? `${activeQuoteBalance !== undefined ? formatEthAmount(activeQuoteBalance, 4) : "–"} ${info.quoteSymbol}`
+                ? `${activeQuoteBalance !== undefined ? formatQuoteUnits(activeQuoteBalance, quoteOpt.decimals, 4) : "–"} ${info.quoteSymbol}`
                 : `${tokenBalance !== undefined ? formatTokenAmount(tokenBalance) : "–"} ${info.symbol}`}
             </span>
           </span>
@@ -389,7 +391,7 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
             view
               ? mode === "buy"
                 ? `${formatTokenAmount(view.out)} ${info.symbol}`
-                : `${formatEthAmount(view.out, 6)} ${info.quoteSymbol}`
+                : `${formatQuoteUnits(view.out, quoteOpt.decimals, 6)} ${info.quoteSymbol}`
               : "–"
           }
           strong
@@ -401,7 +403,7 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
             view
               ? mode === "buy"
                 ? `${formatTokenAmount(view.minOut)} ${info.symbol}`
-                : `${formatEthAmount(view.minOut, 6)} ${info.quoteSymbol}`
+                : `${formatQuoteUnits(view.minOut, quoteOpt.decimals, 6)} ${info.quoteSymbol}`
               : "–"
           }
         />
@@ -411,7 +413,7 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
             info.taxBps === 0
               ? "Tax-free"
               : view
-                ? `${formatEthAmount(view.taxAmount, 6)} ${info.quoteSymbol}`
+                ? `${formatQuoteUnits(view.taxAmount, quoteOpt.decimals, 6)} ${info.quoteSymbol}`
                 : "80% creator / 20% Inktus"
           }
         />

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useAccount, useBalance, useReadContract, useSwitchChain, useWriteContract } from "wagmi";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
-import { parseEther } from "viem";
+import { parseUnits } from "viem";
 import { inktusSwapRouterAbi } from "@/contracts/v4/InktusSwapRouterAbi";
 import { mockXStockAbi } from "@/contracts/v4/MockXStockAbi";
 import { findQuoteCurrency, type V4ChainConfig } from "@/contracts/v4Config";
@@ -14,7 +14,7 @@ import { useTxToast } from "@/hooks/useTxToast";
 import { useV4Quote } from "@/hooks/useV4Quote";
 import type { SupportedChainId } from "@/lib/chains";
 import { decodeMetadata } from "@/lib/metadata";
-import { formatEthAmount, formatPrice, formatTaxBps, formatTokenAmount } from "@/lib/format";
+import { formatPrice, formatQuoteUnits, formatTaxBps, formatTokenAmount } from "@/lib/format";
 import { previewHookTax } from "@/lib/v4";
 import { TokenAvatar } from "./TokenAvatar";
 
@@ -78,11 +78,11 @@ export function QuickBuyModal({ info, v4, chainId, onClose, onSuccess }: Props) 
   const parsed = useMemo(() => {
     if (!amount) return 0n;
     try {
-      return parseEther(amount);
+      return parseUnits(amount, quoteOpt.decimals);
     } catch {
       return undefined;
     }
-  }, [amount]);
+  }, [amount, quoteOpt.decimals]);
 
   const debounced = useDebounce(parsed ?? 0n, 220);
 
@@ -205,7 +205,7 @@ export function QuickBuyModal({ info, v4, chainId, onClose, onSuccess }: Props) 
               <span>Amount ({info.quoteSymbol})</span>
               <span>
                 Balance:{" "}
-                {quoteBalance !== undefined ? `${formatEthAmount(quoteBalance, 4)} ${info.quoteSymbol}` : "–"}
+                {quoteBalance !== undefined ? `${formatQuoteUnits(quoteBalance, quoteOpt.decimals, 4)} ${info.quoteSymbol}` : "–"}
               </span>
             </div>
             <div className="relative">
@@ -267,7 +267,7 @@ export function QuickBuyModal({ info, v4, chainId, onClose, onSuccess }: Props) 
               </span>
               <span className="font-mono text-fg-muted">
                 {info.taxBps > 0
-                  ? `${formatEthAmount(taxPreview.totalTax, 5)} ${info.quoteSymbol} (80/20)`
+                  ? `${formatQuoteUnits(taxPreview.totalTax, quoteOpt.decimals, 5)} ${info.quoteSymbol} (80/20)`
                   : "Tax-free"}
               </span>
             </div>

@@ -15,16 +15,18 @@ import { useWatchlist } from "@/hooks/useWatchlist";
 import { useEthPrice } from "@/hooks/useEthPrice";
 import { useTxToast } from "@/hooks/useTxToast";
 import { decodeMetadata } from "@/lib/metadata";
-import { explorerAddress, explorerTx } from "@/lib/chains";
+import { DEFAULT_CHAIN_ID, explorerAddress, explorerTx, getChain } from "@/lib/chains";
 import {
   formatEthAmount,
   formatPrice,
   formatQuoteHeadline,
+  formatQuoteUnits,
   formatTaxBps,
   formatUsd,
   shortAddress,
   timeAgo,
 } from "@/lib/format";
+import { isStableQuoteSymbol } from "@/lib/v4";
 import { PairLogo } from "./PairLogo";
 import { PriceChart } from "./PriceChart";
 import { SwapPanel } from "./SwapPanel";
@@ -124,7 +126,12 @@ function TokenViewInner({ token }: { token: Address }) {
   }, [tradeList]);
 
   if (!v4) {
-    return <Notice title="Uniswap v4 not configured" body="Switch your wallet to Ink Sepolia to view live Inktus v4 pools." />;
+    return (
+      <Notice
+        title="Uniswap v4 not configured"
+        body={`Switch your wallet to ${getChain(DEFAULT_CHAIN_ID).name} to view live Inktus v4 pools.`}
+      />
+    );
   }
   if (tokenQuery.isLoading) return <div className="card h-96 animate-pulse" />;
   if (tokenQuery.error || !data) {
@@ -285,8 +292,14 @@ function TokenViewInner({ token }: { token: Address }) {
           />
           <Stat
             label="24h volume"
-            value={`${formatEthAmount(stats24h.vol, 3)} ${data.quoteSymbol}`}
-            sub={data.quoteIsNative ? formatUsd(stats24h.vol, ethUsd) : undefined}
+            value={`${formatQuoteUnits(stats24h.vol, data.quoteDecimals, 3)} ${data.quoteSymbol}`}
+            sub={
+              data.quoteIsNative
+                ? formatUsd(stats24h.vol, ethUsd)
+                : isStableQuoteSymbol(data.quoteSymbol)
+                  ? formatUsd(stats24h.vol, 1, data.quoteDecimals)
+                  : undefined
+            }
           />
           <Stat label="Swaps" value={tradeList.length.toString()} />
         </div>
@@ -337,15 +350,20 @@ function TokenViewInner({ token }: { token: Address }) {
                   <span className="text-fg-muted">Claimable {data.quoteSymbol} fees</span>
                   <span className="font-mono font-bold text-fg">
                     {accruedFeesWei !== undefined
-                      ? `${formatEthAmount(accruedFeesWei, 6)} ${data.quoteSymbol}`
+                      ? `${formatQuoteUnits(accruedFeesWei, data.quoteDecimals, 6)} ${data.quoteSymbol}`
                       : "…"}
                   </span>
                 </div>
-                {data.quoteIsNative && accruedFeesWei !== undefined && accruedFeesWei > 0n && (
-                  <div className="text-right font-mono text-[11px] text-fg-subtle">
-                    ≈ {formatUsd(accruedFeesWei, ethUsd)}
-                  </div>
-                )}
+                {(data.quoteIsNative || isStableQuoteSymbol(data.quoteSymbol)) &&
+                  accruedFeesWei !== undefined &&
+                  accruedFeesWei > 0n && (
+                    <div className="text-right font-mono text-[11px] text-fg-subtle">
+                      ≈{" "}
+                      {data.quoteIsNative
+                        ? formatUsd(accruedFeesWei, ethUsd)
+                        : formatUsd(accruedFeesWei, 1, data.quoteDecimals)}
+                    </div>
+                  )}
                 <button
                   type="button"
                   onClick={handleClaimFees}
@@ -355,7 +373,7 @@ function TokenViewInner({ token }: { token: Address }) {
                   {claiming
                     ? "Claiming…"
                     : accruedFeesWei && accruedFeesWei > 0n
-                      ? `Claim ${formatEthAmount(accruedFeesWei, 5)} ${data.quoteSymbol}`
+                      ? `Claim ${formatQuoteUnits(accruedFeesWei, data.quoteDecimals, 5)} ${data.quoteSymbol}`
                       : `No ${data.quoteSymbol} fees to claim`}
                 </button>
               </div>

@@ -21,17 +21,18 @@ export interface TradeLog {
   token: Address;
   quoteCurrency: Address;
   quoteSymbol: string;
+  quoteDecimals: number;
   quoteIsNative: boolean;
   trader: Address;
   isBuy: boolean;
-  /** User-facing quote amount (gross quote spent on Buy, net quote received on Sell). */
+  /** User-facing quote amount in raw quote base units (gross quote spent on Buy, net quote received on Sell). */
   quoteAmount: bigint;
-  /** Back-compat alias equal to `quoteAmount` when ETH-paired or raw quote wei. */
+  /** Back-compat alias equal to `quoteAmount` in raw quote base units. */
   ethAmount: bigint;
   tokenAmount: bigint;
-  /** Hook tax paid in quote currency wei (0 if taxBps == 0). */
+  /** Hook tax paid in raw quote base units (0 if taxBps == 0). */
   taxAmount: bigint;
-  /** Post-swap spot price in quoteWei per 1e18 token units. */
+  /** Post-swap spot price normalized to 18-decimal quote WAD (`humanQuotePerToken * 1e18`). */
   price: bigint;
   timestamp: number;
 }
@@ -339,7 +340,7 @@ export function useTradeLogs({
             ? rawQuote - taxAmount
             : rawQuote;
 
-        const price = sqrtPriceX96ToQuotePerTokenWei(sqrtPriceX96, info.tokenIsCurrency0);
+        const price = sqrtPriceX96ToQuotePerTokenWei(sqrtPriceX96, info.tokenIsCurrency0, info.quoteDecimals);
         const trader =
           txSenderCache.get(`${chainId}:${l.transactionHash.toLowerCase()}`) ?? l.args.sender ?? zeroAddress;
         const timestamp =
@@ -354,6 +355,7 @@ export function useTradeLogs({
           token: info.token,
           quoteCurrency: info.quoteCurrency,
           quoteSymbol: info.quoteSymbol,
+          quoteDecimals: info.quoteDecimals,
           quoteIsNative: info.quoteIsNative,
           trader,
           isBuy,

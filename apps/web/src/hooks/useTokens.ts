@@ -23,6 +23,7 @@ export interface V4TokenInfo {
   tokenIsCurrency0: boolean;
   quoteCurrency: Address;
   quoteSymbol: string;
+  quoteDecimals: number;
   quoteIsNative: boolean;
   name: string;
   symbol: string;
@@ -38,11 +39,11 @@ export interface V4TokenInfo {
   liquidity: bigint;
   sqrtPriceX96: bigint;
   tick: number;
-  /** Spot price in quoteWei per 1e18 token units. */
+  /** Spot price normalized to 18-decimal quote WAD (`humanQuotePerToken * 1e18`). */
   price: bigint;
-  /** Fully diluted market cap in quoteWei (`price * 1B`). */
+  /** Fully diluted market cap normalized to 18-decimal quote WAD (`price * 1B`). */
   marketCap: bigint;
-  /** Canonical starting price in quote units per token (from initial tick). */
+  /** Canonical starting price in human quote units per token (from initial tick, decimal-adjusted). */
   initialPrice: number;
 }
 
@@ -207,10 +208,10 @@ export function useTokens() {
 
         const sqrtPriceX96 = slot0?.[0] ?? 0n;
         const tick = slot0?.[1] ?? 0;
-        const price = sqrtPriceX96ToQuotePerTokenWei(sqrtPriceX96, tokenIsCurrency0);
+        const price = sqrtPriceX96ToQuotePerTokenWei(sqrtPriceX96, tokenIsCurrency0, quoteOpt.decimals);
         const marketCap = computeMarketCapQuoteWei(price);
         const canonicalInitialTick = tokenIsCurrency0 ? item.lp.tickLower : -item.lp.tickUpper;
-        const initialPrice = Math.pow(1.0001, canonicalInitialTick);
+        const initialPrice = Math.pow(1.0001, canonicalInitialTick) * Math.pow(10, 18 - quoteOpt.decimals);
 
         return {
           token: item.token,
@@ -219,6 +220,7 @@ export function useTokens() {
           tokenIsCurrency0,
           quoteCurrency,
           quoteSymbol: quoteOpt.symbol,
+          quoteDecimals: quoteOpt.decimals,
           quoteIsNative: quoteOpt.isNative,
           name: item.name,
           symbol: item.symbol,
@@ -329,10 +331,10 @@ export function useV4Token(token: Address | undefined) {
 
       const sqrtPriceX96 = slot0?.[0] ?? 0n;
       const tick = slot0?.[1] ?? 0;
-      const price = sqrtPriceX96ToQuotePerTokenWei(sqrtPriceX96, tokenIsCurrency0);
+      const price = sqrtPriceX96ToQuotePerTokenWei(sqrtPriceX96, tokenIsCurrency0, quoteOpt.decimals);
       const marketCap = computeMarketCapQuoteWei(price);
       const canonicalInitialTick = tokenIsCurrency0 ? launchedPool.tickLower : -launchedPool.tickUpper;
-      const initialPrice = Math.pow(1.0001, canonicalInitialTick);
+      const initialPrice = Math.pow(1.0001, canonicalInitialTick) * Math.pow(10, 18 - quoteOpt.decimals);
 
       return {
         token,
@@ -341,6 +343,7 @@ export function useV4Token(token: Address | undefined) {
         tokenIsCurrency0,
         quoteCurrency,
         quoteSymbol: quoteOpt.symbol,
+        quoteDecimals: quoteOpt.decimals,
         quoteIsNative: quoteOpt.isNative,
         name,
         symbol,

@@ -57,22 +57,36 @@ export function computePoolId(key: V4PoolKey): Hex {
 }
 
 /**
- * Convert Uniswap v4 `sqrtPriceX96` to spot price in `quoteWei` per `1e18` token units,
- * strictly handling BOTH `token == currency0` and `token == currency1` orderings.
+ * Convert Uniswap v4 `sqrtPriceX96` to spot price normalized to 18-decimal quote WAD
+ * (`humanQuotePerToken * 1e18`), strictly handling BOTH `token == currency0` and `token == currency1`
+ * orderings and BOTH 6-decimal (USDC/USDT0/USDG) and 18-decimal (ETH/xStocks) quote tokens
+ * without low-decimal integer truncation.
  */
-export function sqrtPriceX96ToQuotePerTokenWei(sqrtPriceX96: bigint, tokenIsCurrency0: boolean): bigint {
+export function sqrtPriceX96ToQuotePerTokenWei(
+  sqrtPriceX96: bigint,
+  tokenIsCurrency0: boolean,
+  quoteDecimals = 18,
+): bigint {
   if (sqrtPriceX96 === 0n) return 0n;
   const sq = sqrtPriceX96 * sqrtPriceX96;
   if (sq === 0n) return 0n;
+  const scaleExp = Math.max(0, 36 - quoteDecimals);
+  const scale = 10n ** BigInt(scaleExp);
   if (tokenIsCurrency0) {
-    // Pool price = currency1 / currency0 = quote / token
-    return (sq * 10n ** 18n) >> 192n;
+    // Pool raw ratio = currency1 / currency0 = quoteRaw / tokenRaw
+    return (sq * scale) >> 192n;
   }
-  // Pool price = currency1 / currency0 = token / quote => invert
-  return (Q192 * 10n ** 18n) / sq;
+  // Pool raw ratio = currency1 / currency0 = tokenRaw / quoteRaw => invert
+  return (Q192 * scale) / sq;
 }
 
-/** Compute fully diluted market cap in quote currency wei (`priceWei * 1B`). */
+/** Check if a quote symbol is a USD-pegged stablecoin (USDC, USDT0, USDG). */
+export function isStableQuoteSymbol(symbol: string): boolean {
+  const s = symbol.toUpperCase();
+  return s === "USDC" || s === "USDT0" || s === "USD₮0" || s === "USDG";
+}
+
+/** Compute fully diluted market cap in 18-decimal quote WAD (`priceWad * 1B`). */
 export function computeMarketCapQuoteWei(priceWei: bigint): bigint {
   return (priceWei * TOTAL_SUPPLY_WEI) / 10n ** 18n;
 }

@@ -35,12 +35,14 @@ import {
   formatEthAmount,
   formatPrice,
   formatQuoteHeadline,
+  formatQuoteUnits,
   formatTaxBps,
   formatTokenAmount,
   formatUsd,
   shortAddress,
   timeAgo,
 } from "@/lib/format";
+import { isStableQuoteSymbol } from "@/lib/v4";
 
 type PortfolioTab = "holdings" | "created" | "activity" | "transactions";
 
@@ -324,7 +326,7 @@ function PortfolioContent() {
       const bal = res?.status === "success" && typeof res.result === "bigint" ? res.result : 0n;
       if (bal === 0n) return;
 
-      const valueWei = (bal * t.price) / 10n ** 18n;
+      const valueWei = (bal * t.price) / (10n ** BigInt(Math.max(0, 36 - t.quoteDecimals)));
       const k = t.token.toLowerCase();
       if (t.quoteIsNative) {
         openEthValByToken.set(k, valueWei);
@@ -521,7 +523,7 @@ function PortfolioContent() {
             sub={
               erc20QuoteSummary.length > 0
                 ? erc20QuoteSummary
-                    .map((q) => `${formatEthAmount(q.balance, 2)} ${q.quote.symbol}`)
+                    .map((q) => `${formatQuoteUnits(q.balance, q.quote.decimals, 2)} ${q.quote.symbol}`)
                     .join(" · ")
                 : formatUsd(walletEthWei, ethUsd)
             }
@@ -608,10 +610,12 @@ function PortfolioContent() {
                         {quote.symbol} Fees
                       </div>
                       <div className="font-mono text-sm sm:text-base font-bold text-fg">
-                        {formatEthAmount(amount, 6)} {quote.symbol}
+                        {formatQuoteUnits(amount, quote.decimals, 6)} {quote.symbol}
                       </div>
-                      {quote.isNative && amount > 0n && (
-                        <div className="font-mono text-xs text-fg-subtle">{formatUsd(amount, ethUsd)}</div>
+                      {amount > 0n && (quote.isNative || isStableQuoteSymbol(quote.symbol)) && (
+                        <div className="font-mono text-xs text-fg-subtle">
+                          {quote.isNative ? formatUsd(amount, ethUsd) : formatUsd(amount, 1, quote.decimals)}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -869,11 +873,15 @@ function PortfolioContent() {
                             </td>
                             <td className="px-4 py-3.5">
                               <div className="font-mono text-xs sm:text-sm font-bold text-fg">
-                                {formatEthAmount(h.valueWei, 4)} {h.info.quoteSymbol}
+                                {formatQuoteUnits(h.valueWei, h.info.quoteDecimals, 4)} {h.info.quoteSymbol}
                               </div>
-                              {h.info.quoteIsNative && (
+                              {h.info.quoteIsNative ? (
                                 <div className="font-mono text-xs text-fg-subtle">{formatUsd(h.valueWei, ethUsd)}</div>
-                              )}
+                              ) : isStableQuoteSymbol(h.info.quoteSymbol) ? (
+                                <div className="font-mono text-xs text-fg-subtle">
+                                  {formatUsd(h.valueWei, 1, h.info.quoteDecimals)}
+                                </div>
+                              ) : null}
                             </td>
                             <td className="px-4 py-3.5">
                               {h.pnlPct !== null ? (

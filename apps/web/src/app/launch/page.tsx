@@ -5,15 +5,7 @@ import { useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNo
 import { useRouter } from "next/navigation";
 import { useAccount, useBalance, useReadContract, useReadContracts, useSwitchChain, useWriteContract } from "wagmi";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
-import {
-  formatEther,
-  formatUnits,
-  isAddress,
-  parseEventLogs,
-  parseUnits,
-  zeroAddress,
-  type Address,
-} from "viem";
+import { formatEther, isAddress, parseEventLogs, parseUnits, zeroAddress, type Address } from "viem";
 import { BRAND } from "@/config/brand";
 import { inktusFactoryAbi } from "@/contracts/v4/InktusFactoryAbi";
 import { mockXStockAbi } from "@/contracts/v4/MockXStockAbi";
@@ -25,7 +17,8 @@ import { InktusLogo } from "@/components/InktusLogo";
 import { PairLogo } from "@/components/PairLogo";
 import { TokenAvatar } from "@/components/TokenAvatar";
 import { MAX_METADATA_BYTES, byteLength, encodeMetadata, imageFileToDataUrl } from "@/lib/metadata";
-import { compact, formatEthAmount, formatTaxBps, shortAddress } from "@/lib/format";
+import { getChain } from "@/lib/chains";
+import { compact, formatEthAmount, formatQuoteUnits, formatTaxBps, shortAddress } from "@/lib/format";
 import {
   estimateInitialDevBuy,
   MAX_TAX_BPS,
@@ -435,16 +428,12 @@ export default function LaunchPage() {
   const submitting = stepLabel !== null;
   const formattedQuoteBal =
     activeQuoteBalance !== undefined && selectedPair
-      ? selectedPair.decimals === 18
-        ? formatEthAmount(activeQuoteBalance, 4)
-        : compact(Number(formatUnits(activeQuoteBalance, selectedPair.decimals)))
+      ? formatQuoteUnits(activeQuoteBalance, selectedPair.decimals, 4)
       : undefined;
 
   const formattedBuyAmount =
     buyUnits !== undefined && buyUnits > 0n && selectedPair
-      ? selectedPair.decimals === 18
-        ? formatEthAmount(buyUnits, 6)
-        : compact(Number(formatUnits(buyUnits, selectedPair.decimals)))
+      ? formatQuoteUnits(buyUnits, selectedPair.decimals, selectedPair.decimals === 18 ? 6 : 4)
       : null;
 
   const taxSliderPercent = (taxBps / MAX_TAX_BPS) * 100;
@@ -1152,7 +1141,7 @@ export default function LaunchPage() {
                 : submitting
                   ? stepLabel
                   : walletChainId !== chainId
-                    ? "Switch to Ink Sepolia & launch"
+                    ? `Switch to ${getChain(chainId).name} & launch`
                     : needsErc20Approval && selectedPair
                       ? `Approve ${selectedPair.symbol} & Launch`
                       : "Launch on Inktus"}

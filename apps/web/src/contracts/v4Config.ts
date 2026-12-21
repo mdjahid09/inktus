@@ -1,5 +1,6 @@
 import { type Address, zeroAddress } from "viem";
 import type { SupportedChainId } from "@/lib/chains";
+import { inkMainnetV4Deployment, isInkMainnetDeployed } from "./v4/inkMainnetDeployment";
 import { inkSepoliaV4Deployment } from "./v4/inkSepoliaDeployment";
 
 export type PairCategory = "core" | "xstock";
@@ -242,7 +243,44 @@ const SEPOLIA_CONFIG: V4ChainConfig = {
   launchPairs: SEPOLIA_LAUNCH_PAIRS,
 };
 
+const MAINNET_QUOTES = inkMainnetV4Deployment.quoteTokens;
+
+const MAINNET_LAUNCH_PAIRS: LaunchPairCatalogItem[] = SEPOLIA_LAUNCH_PAIRS.map((item) => {
+  const mainnetAddr = MAINNET_QUOTES[item.id as keyof typeof MAINNET_QUOTES];
+  const { networkNote: _dropTestnetNote, ...rest } = item;
+  return {
+    ...rest,
+    address: mainnetAddr,
+  };
+});
+
+const MAINNET_CONFIG: V4ChainConfig = {
+  chainId: 57073,
+  deployBlock: BigInt(inkMainnetV4Deployment.deployBlock),
+  factory: inkMainnetV4Deployment.contracts.InktusFactory.address,
+  taxHook: inkMainnetV4Deployment.contracts.InktusTaxHook.address,
+  swapRouter: inkMainnetV4Deployment.contracts.InktusSwapRouter.address,
+  poolManager: inkMainnetV4Deployment.external.poolManager,
+  quoter: inkMainnetV4Deployment.external.quoter,
+  stateView: inkMainnetV4Deployment.external.stateView,
+  quoteCurrencies: MAINNET_LAUNCH_PAIRS.filter(
+    (p): p is LaunchPairCatalogItem & { address: Address } => !!p.address,
+  ).map((p) => ({
+    id: p.id,
+    symbol: p.symbol,
+    name: p.isNative ? "Ether (Native)" : `${p.symbol} (${p.subtitle})`,
+    address: p.address,
+    decimals: p.decimals,
+    isNative: p.isNative,
+    logo: p.logo,
+    logoPadded: p.logoPadded,
+    presets: p.presets,
+  })),
+  launchPairs: MAINNET_LAUNCH_PAIRS,
+};
+
 export function getV4Config(chainId: SupportedChainId): V4ChainConfig | undefined {
+  if (chainId === 57073) return isInkMainnetDeployed ? MAINNET_CONFIG : undefined;
   if (chainId === 763373) return SEPOLIA_CONFIG;
   return undefined;
 }

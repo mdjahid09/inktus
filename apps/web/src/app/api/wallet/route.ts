@@ -52,8 +52,9 @@ async function fetchJson<T>(url: string): Promise<T> {
 }
 
 export async function GET(req: NextRequest) {
+  const defaultChain = Number(process.env.NEXT_PUBLIC_DEFAULT_CHAIN_ID) === 763373 ? 763373 : 57073;
   const rawAddr = req.nextUrl.searchParams.get("address") ?? "";
-  const rawChain = Number(req.nextUrl.searchParams.get("chainId") ?? "763373");
+  const rawChain = Number(req.nextUrl.searchParams.get("chainId") ?? String(defaultChain));
   const force = req.nextUrl.searchParams.get("refresh") === "1";
 
   if (!isAddress(rawAddr)) {

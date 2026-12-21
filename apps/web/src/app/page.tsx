@@ -12,6 +12,7 @@ import { TokenCard, TokenListRow, type TokenBadge } from "@/components/TokenCard
 import { PairLogo } from "@/components/PairLogo";
 import { QuickBuyModal } from "@/components/QuickBuyModal";
 import { getPairLogoMeta } from "@/contracts/v4Config";
+import { DEFAULT_CHAIN_ID, getChain } from "@/lib/chains";
 
 type ExploreTab = "mcap" | "volume" | "new" | "active" | "taxfree" | "live";
 
@@ -356,7 +357,10 @@ export default function ExplorePage() {
 
       {/* Token Grid or List */}
       {!v4 ? (
-        <Empty title="Uniswap v4 not configured on this network" body="Switch your wallet to Ink Sepolia to explore live v4 pools." />
+        <Empty
+          title="Uniswap v4 not configured on this network"
+          body={`Switch your wallet to ${getChain(DEFAULT_CHAIN_ID).name} to explore live v4 pools.`}
+        />
       ) : error ? (
         <Empty title="Could not load pools" body={(error as { shortMessage?: string }).shortMessage ?? error.message} />
       ) : isLoading ? (

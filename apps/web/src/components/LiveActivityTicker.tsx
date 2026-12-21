@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import { findQuoteCurrency } from "@/contracts/v4Config";
 import { useTokens } from "@/hooks/useTokens";
 import { useTradeLogs } from "@/hooks/useTradeLogs";
-import { formatEthAmount, shortAddress } from "@/lib/format";
+import { formatQuoteUnits, shortAddress } from "@/lib/format";
 
 interface TickerItem {
   id: string;
@@ -51,7 +51,7 @@ export function LiveActivityTicker() {
           href: `/token/${tr.token}`,
           actor: shortAddress(tr.trader, 4),
           action: tr.isBuy ? "bought" : "sold",
-          amountText: `${formatEthAmount(tr.quoteAmount, 4)} ${tr.quoteSymbol}`,
+          amountText: `${formatQuoteUnits(tr.quoteAmount, tr.quoteDecimals, 4)} ${tr.quoteSymbol}`,
           symbol: symbolMap.get(key) ?? shortAddress(tr.token, 3),
           delta,
         },
@@ -81,7 +81,7 @@ export function LiveActivityTicker() {
           href: "/portfolio?tab=activity",
           actor: shortAddress(fc.account, 4),
           action: "claimed",
-          amountText: `${formatEthAmount(fc.amount, 5)} ${quote.symbol}`,
+          amountText: `${formatQuoteUnits(fc.amount, quote.decimals, 5)} ${quote.symbol}`,
           symbol: "fees",
         },
       });

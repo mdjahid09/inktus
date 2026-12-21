@@ -40,14 +40,15 @@ import {
 } from "@/components/TokenSelectModal";
 import {
   compact,
-  formatEthAmount,
+  formatQuoteUnits,
   formatSmall,
   formatTaxBps,
   formatTokenAmount,
   formatUsd,
 } from "@/lib/format";
+import { getChain } from "@/lib/chains";
 import { decodeMetadata } from "@/lib/metadata";
-import { previewHookTax } from "@/lib/v4";
+import { isStableQuoteSymbol, previewHookTax } from "@/lib/v4";
 
 const SLIPPAGE_PRESETS = [50, 100, 300] as const; // bps: 0.5%, 1%, 3%
 const BPS = 10_000n;
@@ -348,7 +349,7 @@ function SwapContent() {
       if (route.token.taxBps > 0) {
         const t = previewHookTax(debouncedIn, route.token.taxBps);
         taxSummary = `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol} · 80/20)`;
-        taxQuoteText = `${formatEthAmount(t.totalTax, 6)} ${route.quote.symbol}`;
+        taxQuoteText = `${formatQuoteUnits(t.totalTax, route.quote.decimals, 6)} ${route.quote.symbol}`;
       }
     } else if (route.kind === "direct-sell") {
       if (route.token.taxBps > 0) {
@@ -358,7 +359,7 @@ function SwapContent() {
             : finalAmountOut;
         const estTax = gross > finalAmountOut ? gross - finalAmountOut : 0n;
         taxSummary = `${formatTaxBps(route.token.taxBps)} (${route.quote.symbol} · 80/20)`;
-        taxQuoteText = `${formatEthAmount(estTax, 6)} ${route.quote.symbol}`;
+        taxQuoteText = `${formatQuoteUnits(estTax, route.quote.decimals, 6)} ${route.quote.symbol}`;
       }
     } else if (route.kind === "two-hop") {
       const bpsA = route.sellToken.taxBps;
@@ -372,7 +373,7 @@ function SwapContent() {
           const sellGross = bpsA > 0 && bpsA < 10_000 ? (hop1Out * BPS) / (BPS - BigInt(bpsA)) : hop1Out;
           const sellTax = sellGross > hop1Out ? sellGross - hop1Out : 0n;
           const buyTax = previewHookTax(hop1Out, bpsB).totalTax;
-          taxQuoteText = `${formatEthAmount(sellTax + buyTax, 6)} ${route.viaQuote.symbol}`;
+          taxQuoteText = `${formatQuoteUnits(sellTax + buyTax, route.viaQuote.decimals, 6)} ${route.viaQuote.symbol}`;
         }
       }
     }
@@ -685,7 +686,7 @@ function SwapContent() {
     ctaLabel = "Connect wallet";
     ctaDisabled = false;
   } else if (wrongNetwork || (walletChainId !== undefined && walletChainId !== chainId)) {
-    ctaLabel = "Switch to Ink Sepolia";
+    ctaLabel = `Switch to ${getChain(chainId).name}`;
     ctaDisabled = pending;
   } else if (!v4) {
     ctaLabel = "Unsupported network";
@@ -726,13 +727,21 @@ function SwapContent() {
         : undefined;
 
   const payUsdNote =
-    payAsset?.isNative && liveEthUsd !== null && parsedIn && parsedIn > 0n
-      ? formatUsd(parsedIn, liveEthUsd)
+    parsedIn && parsedIn > 0n
+      ? payAsset?.isNative && liveEthUsd !== null
+        ? formatUsd(parsedIn, liveEthUsd)
+        : payAsset && isStableQuoteSymbol(payAsset.symbol)
+          ? formatUsd(parsedIn, 1, payAsset.decimals)
+          : null
       : null;
 
   const receiveUsdNote =
-    receiveAsset?.isNative && liveEthUsd !== null && finalAmountOut && finalAmountOut > 0n
-      ? formatUsd(finalAmountOut, liveEthUsd)
+    finalAmountOut && finalAmountOut > 0n
+      ? receiveAsset?.isNative && liveEthUsd !== null
+        ? formatUsd(finalAmountOut, liveEthUsd)
+        : receiveAsset && isStableQuoteSymbol(receiveAsset.symbol)
+          ? formatUsd(finalAmountOut, 1, receiveAsset.decimals)
+          : null
       : null;
 
   return (
@@ -852,7 +861,7 @@ function SwapContent() {
               <span className="font-mono font-medium text-fg-muted">
                 {payBalance !== undefined && payAsset
                   ? payAsset.kind === "quote"
-                    ? `${formatEthAmount(payBalance, 4)} ${payAsset.symbol}`
+                    ? `${formatQuoteUnits(payBalance, payAsset.decimals, 4)} ${payAsset.symbol}`
                     : `${formatTokenAmount(payBalance, payAsset.decimals)} ${payAsset.symbol}`
                   : "–"}
               </span>
@@ -905,7 +914,7 @@ function SwapContent() {
               <span className="font-mono font-medium text-fg-muted">
                 {receiveBalance !== undefined && receiveAsset
                   ? receiveAsset.kind === "quote"
-                    ? `${formatEthAmount(receiveBalance, 4)} ${receiveAsset.symbol}`
+                    ? `${formatQuoteUnits(receiveBalance, receiveAsset.decimals, 4)} ${receiveAsset.symbol}`
                     : `${formatTokenAmount(receiveBalance, receiveAsset.decimals)} ${receiveAsset.symbol}`
                   : "–"}
               </span>
@@ -980,7 +989,7 @@ function SwapContent() {
                 <span className="text-fg-muted">Min. received</span>
                 <span className="font-mono font-bold text-fg">
                   {receiveAsset.kind === "quote"
-                    ? `${formatEthAmount(minFinalOut, 6)} ${receiveAsset.symbol}`
+                    ? `${formatQuoteUnits(minFinalOut, receiveAsset.decimals, 6)} ${receiveAsset.symbol}`
                     : `${formatTokenAmount(minFinalOut, receiveAsset.decimals)} ${receiveAsset.symbol}`}
                 </span>
               </div>
