@@ -5,13 +5,13 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { V4TokenInfo } from "@/hooks/useTokens";
 import { decodeMetadata } from "@/lib/metadata";
-import { formatQuoteHeadline } from "@/lib/format";
+import { formatQuoteHeadline, shortAddress } from "@/lib/format";
+import { TokenStatusBadge } from "./TokenStatusBadge";
 
 export interface TrendingItem {
   info: V4TokenInfo;
   rank: number;
   change24h: number;
-  verified?: boolean;
 }
 
 interface Props {
@@ -125,7 +125,7 @@ export function TrendingCarousel({ items, ethUsd, loading }: Props) {
 }
 
 function TrendingCard({ item, ethUsd }: { item: TrendingItem; ethUsd: number }) {
-  const { info, rank, change24h, verified } = item;
+  const { info, rank, change24h } = item;
   const meta = useMemo(() => decodeMetadata(info.metadataURI) ?? {}, [info.metadataURI]);
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -140,60 +140,51 @@ function TrendingCard({ item, ethUsd }: { item: TrendingItem; ethUsd: number }) 
   const changeText = `${roundedChange > 0 ? "+" : ""}${roundedChange.toFixed(1)}%`;
 
   return (
-    <Link
-      href={`/token/${info.token}`}
-      className="group block w-[160px] sm:w-[196px] shrink-0 focus:outline-none"
-    >
-      {/* Minimal 1:1 square artwork container — zero overlays */}
-      <div className="aspect-square w-full overflow-hidden rounded-2xl border border-black/5 bg-panel-2 transition-colors duration-200 group-hover:border-ink-500/50 dark:border-white/10">
-        {meta.image && !imgFailed ? (
-          <img
-            src={meta.image}
-            alt={info.name}
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-          />
-        ) : (
-          <div
-            className={`grid h-full w-full place-items-center bg-gradient-to-br ${hue} text-3xl font-black tracking-tight text-white transition-transform duration-300 group-hover:scale-[1.03]`}
-          >
-            {info.symbol.slice(0, 3).toUpperCase()}
-          </div>
-        )}
-      </div>
+    <div className="group w-[160px] sm:w-[196px] shrink-0">
+      <Link href={`/token/${info.token}`} className="block focus:outline-none">
+        {/* Minimal 1:1 square artwork container — zero overlays */}
+        <div className="aspect-square w-full overflow-hidden rounded-2xl border border-black/5 bg-panel-2 transition-colors duration-200 group-hover:border-ink-500/50 dark:border-white/10">
+          {meta.image && !imgFailed ? (
+            <img
+              src={meta.image}
+              alt={info.name}
+              onError={() => setImgFailed(true)}
+              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            />
+          ) : (
+            <div
+              className={`grid h-full w-full place-items-center bg-gradient-to-br ${hue} text-3xl font-black tracking-tight text-white transition-transform duration-300 group-hover:scale-[1.03]`}
+            >
+              {info.symbol.slice(0, 3).toUpperCase()}
+            </div>
+          )}
+        </div>
 
-      {/* Line 1: Rank + Token Name */}
-      <div className="mt-2.5 flex items-center gap-1.5 text-[15px] sm:text-base">
-        <span className="shrink-0 font-medium tabular-nums text-fg-subtle">{rank}</span>
-        <span className="truncate font-semibold text-fg transition group-hover:text-ink-600 dark:group-hover:text-ink-300">
-          {info.name}
-        </span>
-        {verified && <VerifiedCheck />}
-      </div>
+        {/* Line 1: Rank + Token Name + Official/Unofficial address-verified badge */}
+        <div className="mt-2.5 flex items-center gap-1.5 text-[15px] sm:text-base">
+          <span className="shrink-0 font-medium tabular-nums text-fg-subtle">{rank}</span>
+          <span className="truncate font-semibold text-fg transition group-hover:text-ink-600 dark:group-hover:text-ink-300">
+            {info.name}
+          </span>
+          <TokenStatusBadge address={info.token} size="xs" />
+        </div>
 
-      {/* Line 2: Bold Market Cap + compact 24h % change */}
-      <div className="mt-0.5 flex items-baseline gap-2 text-sm sm:text-[15px]">
-        <span className="truncate font-bold tabular-nums text-fg">
-          {formatQuoteHeadline(info.marketCap, info.quoteIsNative, info.quoteSymbol, ethUsd)}
-        </span>
-        <span className={`shrink-0 font-semibold tabular-nums ${changeTone}`}>{changeText}</span>
-      </div>
-    </Link>
-  );
-}
+        {/* Line 2: Bold Market Cap + compact 24h % change */}
+        <div className="mt-0.5 flex items-baseline gap-2 text-sm sm:text-[15px]">
+          <span className="truncate font-bold tabular-nums text-fg">
+            {formatQuoteHeadline(info.marketCap, info.quoteIsNative, info.quoteSymbol, ethUsd)}
+          </span>
+          <span className={`shrink-0 font-semibold tabular-nums ${changeTone}`}>{changeText}</span>
+        </div>
+      </Link>
 
-function VerifiedCheck() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      className="shrink-0 text-ink-500 dark:text-ink-400"
-      aria-label="Verified"
-    >
-      <circle cx="12" cy="12" r="10" fill="currentColor" />
-      <path d="m8.5 12.3 2.3 2.3 4.7-5.1" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+      {/* Creator profile link */}
+      <Link
+        href={`/profile/${info.creator}`}
+        className="mt-0.5 inline-block max-w-full truncate font-mono text-[11px] text-fg-subtle transition hover:text-ink-600 hover:underline dark:hover:text-ink-300"
+      >
+        by {shortAddress(info.creator)}
+      </Link>
+    </div>
   );
 }

@@ -17,6 +17,7 @@ import {
 import { PairLogo } from "./PairLogo";
 import { Sparkline } from "./Sparkline";
 import { TokenAvatar } from "./TokenAvatar";
+import { TokenStatusBadge } from "./TokenStatusBadge";
 import { WatchlistStarButton } from "./WatchlistStar";
 
 export interface TokenBadge {
@@ -80,21 +81,35 @@ export function TokenCard({
       </div>
 
       {/* Identity */}
-      <Link href={`/token/${info.token}`} className="flex items-start gap-3.5">
-        <TokenAvatar image={meta.image} symbol={info.symbol} size={58} />
+      <div className="flex items-start gap-3.5">
+        <Link href={`/token/${info.token}`} className="shrink-0">
+          <TokenAvatar image={meta.image} symbol={info.symbol} size={58} />
+        </Link>
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-lg sm:text-[1.15rem] font-bold text-fg transition group-hover:text-ink-600 dark:group-hover:text-ink-300">
-            {info.name}
-          </h3>
+          <Link href={`/token/${info.token}`} className="flex items-center gap-1.5 min-w-0">
+            <h3 className="truncate text-lg sm:text-[1.15rem] font-bold text-fg transition group-hover:text-ink-600 dark:group-hover:text-ink-300">
+              {info.name}
+            </h3>
+            <TokenStatusBadge address={info.token} size="xs" />
+          </Link>
           <div className="mt-0.5 flex flex-wrap items-center gap-2">
-            <span className="text-[15px] font-bold text-ink-600 dark:text-ink-300">${info.symbol}</span>
-            <span className="font-mono text-xs sm:text-[13px] text-fg-subtle">by {shortAddress(info.creator)}</span>
+            <Link href={`/token/${info.token}`} className="text-[15px] font-bold text-ink-600 dark:text-ink-300">
+              ${info.symbol}
+            </Link>
+            <Link
+              href={`/profile/${info.creator}`}
+              className="font-mono text-xs sm:text-[13px] text-fg-subtle transition hover:text-ink-600 hover:underline dark:hover:text-ink-300"
+            >
+              by {shortAddress(info.creator)}
+            </Link>
           </div>
           {meta.description && (
-            <p className="mt-1.5 line-clamp-1 text-sm text-fg-muted">{meta.description}</p>
+            <Link href={`/token/${info.token}`} className="mt-1.5 block line-clamp-1 text-sm text-fg-muted">
+              {meta.description}
+            </Link>
           )}
         </div>
-      </Link>
+      </div>
 
       {/* Price / Market Cap + real-trade Sparkline */}
       <div className="flex items-center justify-between gap-3 rounded-xl border border-line/70 bg-panel-2/65 px-4 py-3">
@@ -166,11 +181,16 @@ export function TokenListRow({
       <td className="px-4 py-3.5">
         <div className="flex items-center gap-3">
           <WatchlistStarButton size="sm" watched={watched} onToggle={onToggleWatch} />
-          <Link href={`/token/${info.token}`} className="flex items-center gap-3">
-            <TokenAvatar image={meta.image} symbol={info.symbol} size={40} />
+          <div className="flex items-center gap-3">
+            <Link href={`/token/${info.token}`} className="shrink-0">
+              <TokenAvatar image={meta.image} symbol={info.symbol} size={40} />
+            </Link>
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm sm:text-base font-bold text-fg">{info.name}</span>
+              <Link href={`/token/${info.token}`} className="flex flex-wrap items-center gap-2">
+                <span className="text-sm sm:text-base font-bold text-fg hover:text-ink-600 dark:hover:text-ink-300">
+                  {info.name}
+                </span>
+                <TokenStatusBadge address={info.token} size="xs" />
                 <span className="text-xs sm:text-sm font-bold text-ink-600 dark:text-ink-300">${info.symbol}</span>
                 <span className="inline-flex items-center gap-1 rounded-full border border-line bg-panel-2 py-0.5 pl-1 pr-2 font-mono text-[11px] font-semibold text-fg-muted">
                   <PairLogo logo={pairLogo.logo} symbol={info.quoteSymbol} padded={pairLogo.padded} size={14} />
@@ -181,12 +201,18 @@ export function TokenListRow({
                     Tax {formatTaxBps(info.taxBps)}
                   </span>
                 )}
-              </div>
+              </Link>
               <div className="font-mono text-xs text-fg-subtle">
-                by {shortAddress(info.creator)} · {timeAgo(info.launchedAt)}
+                <Link
+                  href={`/profile/${info.creator}`}
+                  className="transition hover:text-ink-600 hover:underline dark:hover:text-ink-300"
+                >
+                  by {shortAddress(info.creator)}
+                </Link>{" "}
+                · {timeAgo(info.launchedAt)}
               </div>
             </div>
-          </Link>
+          </div>
         </div>
       </td>
       <td className="px-4 py-3.5 font-mono text-xs sm:text-sm font-semibold text-fg">

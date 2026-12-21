@@ -11,6 +11,7 @@ interface TickerItem {
   id: string;
   href: string;
   actor: string;
+  actorAddress: string;
   action: "bought" | "sold" | "launched" | "claimed";
   amountText?: string;
   symbol: string;
@@ -50,6 +51,7 @@ export function LiveActivityTicker() {
           id: tr.id,
           href: `/token/${tr.token}`,
           actor: shortAddress(tr.trader, 4),
+          actorAddress: tr.trader,
           action: tr.isBuy ? "bought" : "sold",
           amountText: `${formatQuoteUnits(tr.quoteAmount, tr.quoteDecimals, 4)} ${tr.quoteSymbol}`,
           symbol: symbolMap.get(key) ?? shortAddress(tr.token, 3),
@@ -65,6 +67,7 @@ export function LiveActivityTicker() {
           id: `launch-${t.token}`,
           href: `/token/${t.token}`,
           actor: shortAddress(t.creator, 4),
+          actorAddress: t.creator,
           action: "launched",
           amountText: `${t.quoteSymbol} v4`,
           symbol: `$${t.symbol}`,
@@ -78,8 +81,9 @@ export function LiveActivityTicker() {
         ts: fc.timestamp,
         item: {
           id: fc.id,
-          href: "/portfolio?tab=activity",
+          href: `/profile/${fc.account}?tab=activity`,
           actor: shortAddress(fc.account, 4),
+          actorAddress: fc.account,
           action: "claimed",
           amountText: `${formatQuoteUnits(fc.amount, quote.decimals, 5)} ${quote.symbol}`,
           symbol: "fees",
@@ -127,49 +131,52 @@ export function LiveActivityTicker() {
           ) : (
             <div className="animate-marquee items-center gap-6 pl-4 text-sm whitespace-nowrap">
               {track.map((it, idx) => (
-                <Link
-                  key={`${it.id}-${idx}`}
-                  href={it.href}
-                  className="inline-flex items-center gap-1.5 text-fg-muted transition hover:text-fg"
-                >
-                  <span className="font-mono font-medium text-fg">{it.actor}</span>
-                  {it.action === "bought" && (
-                    <>
-                      <span className="font-semibold text-emerald-600 dark:text-emerald-400">bought</span>
-                      <span className="font-mono text-fg">{it.amountText}</span>
-                      <span>of</span>
-                      <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
-                      {it.delta && (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                          {it.delta}
-                        </span>
-                      )}
-                    </>
-                  )}
-                  {it.action === "sold" && (
-                    <>
-                      <span className="font-semibold text-rose-600 dark:text-rose-400">sold</span>
-                      <span className="font-mono text-fg">{it.amountText}</span>
-                      <span>of</span>
-                      <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
-                    </>
-                  )}
-                  {it.action === "launched" && (
-                    <>
-                      <span className="font-semibold text-ink-600 dark:text-ink-300">launched</span>
-                      <span className="font-bold text-fg">{it.symbol}</span>
-                      {it.amountText && <span className="text-xs text-fg-subtle">({it.amountText})</span>}
-                    </>
-                  )}
-                  {it.action === "claimed" && (
-                    <>
-                      <span className="font-semibold text-ink-600 dark:text-ink-300">claimed</span>
-                      <span className="font-mono text-fg">{it.amountText}</span>
-                      <span>in {it.symbol}</span>
-                    </>
-                  )}
+                <span key={`${it.id}-${idx}`} className="inline-flex items-center gap-1.5 text-fg-muted">
+                  <Link
+                    href={`/profile/${it.actorAddress}`}
+                    className="font-mono font-medium text-fg transition hover:text-ink-600 hover:underline dark:hover:text-ink-300"
+                  >
+                    {it.actor}
+                  </Link>
+                  <Link href={it.href} className="inline-flex items-center gap-1.5 transition hover:text-fg">
+                    {it.action === "bought" && (
+                      <>
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">bought</span>
+                        <span className="font-mono text-fg">{it.amountText}</span>
+                        <span>of</span>
+                        <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
+                        {it.delta && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                            {it.delta}
+                          </span>
+                        )}
+                      </>
+                    )}
+                    {it.action === "sold" && (
+                      <>
+                        <span className="font-semibold text-rose-600 dark:text-rose-400">sold</span>
+                        <span className="font-mono text-fg">{it.amountText}</span>
+                        <span>of</span>
+                        <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
+                      </>
+                    )}
+                    {it.action === "launched" && (
+                      <>
+                        <span className="font-semibold text-ink-600 dark:text-ink-300">launched</span>
+                        <span className="font-bold text-fg">{it.symbol}</span>
+                        {it.amountText && <span className="text-xs text-fg-subtle">({it.amountText})</span>}
+                      </>
+                    )}
+                    {it.action === "claimed" && (
+                      <>
+                        <span className="font-semibold text-ink-600 dark:text-ink-300">claimed</span>
+                        <span className="font-mono text-fg">{it.amountText}</span>
+                        <span>in {it.symbol}</span>
+                      </>
+                    )}
+                  </Link>
                   <span className="ml-3 text-fg-subtle/50">•</span>
-                </Link>
+                </span>
               ))}
             </div>
           )}

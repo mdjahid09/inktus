@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import type { TradeLog } from "@/hooks/useTradeLogs";
-import { explorerAddress, explorerTx, type SupportedChainId } from "@/lib/chains";
+import { explorerTx, type SupportedChainId } from "@/lib/chains";
 import { formatPrice, formatQuoteUnits, formatTokenAmount, shortAddress, timeAgo } from "@/lib/format";
 
 export function TradesTable({
@@ -51,14 +52,12 @@ export function TradesTable({
                 <td className="px-4 py-2.5 font-mono text-fg">{formatTokenAmount(t.tokenAmount)}</td>
                 <td className="hidden px-4 py-2.5 font-mono text-fg-muted md:table-cell">{formatPrice(t.price)}</td>
                 <td className="px-4 py-2.5">
-                  <a
-                    href={explorerAddress(chainId, t.trader)}
-                    target="_blank"
-                    rel="noreferrer"
+                  <Link
+                    href={`/profile/${t.trader}`}
                     className="font-mono font-medium text-ink-600 hover:underline dark:text-ink-300"
                   >
                     {shortAddress(t.trader)}
-                  </a>
+                  </Link>
                 </td>
                 <td className="px-4 py-2.5 text-right">
                   <a

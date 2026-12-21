@@ -11,6 +11,7 @@ import { TrendingCarousel, type TrendingItem } from "@/components/TrendingCarous
 import { TokenCard, TokenListRow, type TokenBadge } from "@/components/TokenCard";
 import { PairLogo } from "@/components/PairLogo";
 import { QuickBuyModal } from "@/components/QuickBuyModal";
+import { isHiddenToken } from "@/config/tokenBadges";
 import { getPairLogoMeta } from "@/contracts/v4Config";
 import { DEFAULT_CHAIN_ID, getChain } from "@/lib/chains";
 
@@ -110,9 +111,15 @@ export default function ExplorePage() {
     };
   }, [tradesData, tokens]);
 
+  // Filter out addresses listed in HIDDEN_TOKENS (strictly by lowercase contract address)
+  const visibleTokens = useMemo(
+    () => tokens.filter((t) => !isHiddenToken(t.token)),
+    [tokens],
+  );
+
   // Trending carousel items strictly from live v4 chain data
   const trendingItems = useMemo<TrendingItem[]>(() => {
-    const ranked = [...tokens].sort((a, b) => {
+    const ranked = [...visibleTokens].sort((a, b) => {
       const ca = tradeCounts.get(a.token.toLowerCase()) ?? 0;
       const cb = tradeCounts.get(b.token.toLowerCase()) ?? 0;
       if (cb !== ca) return cb - ca;
@@ -127,9 +134,8 @@ export default function ExplorePage() {
       info,
       rank: idx + 1,
       change24h: change24h.get(info.token.toLowerCase()) ?? 0,
-      verified: info.liquidity > 0n,
     }));
-  }, [tokens, volume, tradeCounts, change24h]);
+  }, [visibleTokens, volume, tradeCounts, change24h]);
 
   const topTrendingAddr = trendingItems[0]?.info.token.toLowerCase() ?? "";
   const nowSec = Math.floor(Date.now() / 1000);
@@ -156,7 +162,7 @@ export default function ExplorePage() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let list = tokens.filter((t) => {
+    let list = visibleTokens.filter((t) => {
       const matchesPair = pair === "any" || t.quoteSymbol.toLowerCase() === pair.toLowerCase();
       if (!matchesPair) return false;
       if (activeTab === "taxfree" && t.taxBps > 0) return false;
@@ -190,7 +196,7 @@ export default function ExplorePage() {
       });
     }
     return sorted;
-  }, [tokens, search, pair, activeTab, volume, lastTradeAt, tradeCounts]);
+  }, [visibleTokens, search, pair, activeTab, volume, lastTradeAt, tradeCounts]);
 
   const currentPairLabel = pairOptions.find((p) => p.id === pair)?.label ?? "Any pair";
 

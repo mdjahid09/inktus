@@ -75,6 +75,8 @@ interface Props {
   chainId: SupportedChainId;
   ethUsd: number;
   walletAddress?: Address;
+  /** When set, locks the feed to a specific public wallet profile (hiding the My/Global scope toggle). */
+  lockedWallet?: Address;
   loading?: boolean;
 }
 
@@ -87,17 +89,18 @@ export function ActivityFeed({
   chainId,
   ethUsd,
   walletAddress,
+  lockedWallet,
   loading,
 }: Props) {
   const router = useRouter();
-  const [scope, setScope] = useState<ScopeMode>(walletAddress ? "mine" : "global");
+  const [scope, setScope] = useState<ScopeMode>(lockedWallet || walletAddress ? "mine" : "global");
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const [search, setSearch] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
-    setScope(walletAddress ? "mine" : "global");
-  }, [walletAddress]);
+    setScope(lockedWallet || walletAddress ? "mine" : "global");
+  }, [lockedWallet, walletAddress]);
 
   const rows = useMemo<ActivityRow[]>(() => {
     const tokenByAddr = new Map<string, { info: V4TokenInfo; image?: string }>();
@@ -185,11 +188,13 @@ export function ActivityFeed({
     return out;
   }, [tokens, trades, taxDecreases, feeClaims, v4]);
 
+  const scopedWallet = lockedWallet ?? walletAddress;
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const me = walletAddress?.toLowerCase();
+    const me = scopedWallet?.toLowerCase();
     return rows.filter((r) => {
-      if (scope === "mine" && me && r.wallet.toLowerCase() !== me) return false;
+      if ((lockedWallet || scope === "mine") && me && r.wallet.toLowerCase() !== me) return false;
       if (filter !== "all" && r.kind !== filter) return false;
       if (!q) return true;
       return (
@@ -199,7 +204,7 @@ export function ActivityFeed({
         r.wallet.toLowerCase().includes(q)
       );
     });
-  }, [rows, scope, walletAddress, filter, search]);
+  }, [rows, scope, scopedWallet, lockedWallet, filter, search]);
 
   const copyWallet = (id: string, wallet: string) => {
     void navigator.clipboard.writeText(wallet);
@@ -212,31 +217,33 @@ export function ActivityFeed({
       {/* Controls row */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-full border border-line bg-panel p-0.5 text-xs">
-            <button
-              type="button"
-              disabled={!walletAddress}
-              onClick={() => setScope("mine")}
-              className={`rounded-full px-3 py-1.5 font-semibold transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
-                scope === "mine" && walletAddress
-                  ? "bg-ink-500 text-white dark:bg-ink-400"
-                  : "text-fg-muted hover:text-fg"
-              }`}
-            >
-              My Activity
-            </button>
-            <button
-              type="button"
-              onClick={() => setScope("global")}
-              className={`rounded-full px-3 py-1.5 font-semibold transition cursor-pointer ${
-                scope === "global" || !walletAddress
-                  ? "bg-ink-500 text-white dark:bg-ink-400"
-                  : "text-fg-muted hover:text-fg"
-              }`}
-            >
-              Global Feed
-            </button>
-          </div>
+          {!lockedWallet && (
+            <div className="inline-flex rounded-full border border-line bg-panel p-0.5 text-xs">
+              <button
+                type="button"
+                disabled={!walletAddress}
+                onClick={() => setScope("mine")}
+                className={`rounded-full px-3 py-1.5 font-semibold transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
+                  scope === "mine" && walletAddress
+                    ? "bg-ink-500 text-white dark:bg-ink-400"
+                    : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                My Activity
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope("global")}
+                className={`rounded-full px-3 py-1.5 font-semibold transition cursor-pointer ${
+                  scope === "global" || !walletAddress
+                    ? "bg-ink-500 text-white dark:bg-ink-400"
+                    : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                Global Feed
+              </button>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-1">
             {FILTERS.map((f) => {
@@ -286,11 +293,11 @@ export function ActivityFeed({
         <div className="card flex flex-col items-center gap-2 px-6 py-14 text-center">
           <div className="text-base font-bold text-fg">No matching activity</div>
           <p className="max-w-sm text-sm text-fg-muted">
-            {scope === "mine" && walletAddress
+            {lockedWallet || (scope === "mine" && walletAddress)
               ? "This wallet hasn't traded, launched, or claimed fees matching these filters yet."
               : "No on-chain Uniswap v4 events match your current filters."}
           </p>
-          {scope === "mine" && walletAddress && rows.length > 0 && (
+          {!lockedWallet && scope === "mine" && walletAddress && rows.length > 0 && (
             <button type="button" onClick={() => setScope("global")} className="btn-ghost mt-2 text-xs">
               View Global Feed
             </button>
@@ -388,14 +395,12 @@ export function ActivityFeed({
 
                       <td className="hidden px-4 py-3 sm:table-cell" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-1.5">
-                          <a
-                            href={explorerAddress(chainId, row.wallet)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-mono text-xs sm:text-sm font-medium text-fg hover:text-ink-600 dark:hover:text-ink-300"
+                          <Link
+                            href={`/profile/${row.wallet}`}
+                            className="font-mono text-xs sm:text-sm font-medium text-fg hover:text-ink-600 hover:underline dark:hover:text-ink-300"
                           >
                             {shortAddress(row.wallet, 4)}
-                          </a>
+                          </Link>
                           <button
                             type="button"
                             onClick={() => copyWallet(row.id, row.wallet)}

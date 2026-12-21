@@ -6,7 +6,6 @@ import { useTokens } from "@/hooks/useTokens";
 import { useTradeLogs } from "@/hooks/useTradeLogs";
 import { useEthPrice } from "@/hooks/useEthPrice";
 import { TokenAvatar } from "@/components/TokenAvatar";
-import { explorerAddress } from "@/lib/chains";
 import { decodeMetadata } from "@/lib/metadata";
 import {
   formatEthAmount,
@@ -189,14 +188,12 @@ export default function LeaderboardPage() {
                   <tr key={tr.address} className="border-t border-line/70 hover:bg-panel-2/50">
                     <td className="px-4 py-3.5 font-mono font-bold text-fg">{MEDALS[i] ?? `#${i + 1}`}</td>
                     <td className="px-4 py-3.5">
-                      <a
-                        href={explorerAddress(chainId, tr.address)}
-                        target="_blank"
-                        rel="noreferrer"
+                      <Link
+                        href={`/profile/${tr.address}`}
                         className="font-mono font-semibold text-ink-600 hover:underline dark:text-ink-300"
                       >
-                        {shortAddress(tr.address, 6)} ↗
-                      </a>
+                        {shortAddress(tr.address, 6)}
+                      </Link>
                     </td>
                     <td className="px-4 py-3.5 font-mono text-xs sm:text-sm font-bold text-fg">
                       {formatEthAmount(tr.ethVolume, 4)} ETH
@@ -238,14 +235,12 @@ export default function LeaderboardPage() {
                   <tr key={cr.address} className="border-t border-line/70 hover:bg-panel-2/50">
                     <td className="px-4 py-3.5 font-mono font-bold text-fg">{MEDALS[i] ?? `#${i + 1}`}</td>
                     <td className="px-4 py-3.5">
-                      <a
-                        href={explorerAddress(chainId, cr.address)}
-                        target="_blank"
-                        rel="noreferrer"
+                      <Link
+                        href={`/profile/${cr.address}`}
                         className="font-mono font-semibold text-ink-600 hover:underline dark:text-ink-300"
                       >
-                        {shortAddress(cr.address, 6)} ↗
-                      </a>
+                        {shortAddress(cr.address, 6)}
+                      </Link>
                     </td>
                     <td className="px-4 py-3.5 font-mono font-bold text-fg">{cr.launched}</td>
                     <td className="px-4 py-3.5 font-mono font-bold text-ink-600 dark:text-ink-300">{cr.ethPools}</td>

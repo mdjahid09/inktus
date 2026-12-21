@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getAddress, isAddress, type Address } from "viem";
 import { useAccount, useReadContract, useSwitchChain, useWriteContract } from "wagmi";
 import { BRAND } from "@/config/brand";
+import { isUnofficialToken } from "@/config/tokenBadges";
 import { getPairLogoMeta } from "@/contracts/v4Config";
 import { inktusTaxHookAbi } from "@/contracts/v4/InktusTaxHookAbi";
 import { useActiveChain } from "@/hooks/useActiveChain";
@@ -31,6 +32,7 @@ import { PairLogo } from "./PairLogo";
 import { PriceChart } from "./PriceChart";
 import { SwapPanel } from "./SwapPanel";
 import { TokenAvatar } from "./TokenAvatar";
+import { TokenStatusBadge } from "./TokenStatusBadge";
 import { TradesTable } from "./TradesTable";
 import { WatchlistStarButton } from "./WatchlistStar";
 
@@ -225,6 +227,7 @@ function TokenViewInner({ token }: { token: Address }) {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="truncate text-2xl sm:text-3xl font-extrabold text-fg">{data.name}</h1>
+              <TokenStatusBadge address={token} size="md" />
               <span className="text-lg sm:text-xl font-bold text-ink-600 dark:text-ink-300">${data.symbol}</span>
               <WatchlistStarButton
                 size="sm"
@@ -262,14 +265,12 @@ function TokenViewInner({ token }: { token: Address }) {
               </a>
               <span>
                 Creator{" "}
-                <a
-                  href={explorerAddress(chainId, data.creator)}
-                  target="_blank"
-                  rel="noreferrer"
+                <Link
+                  href={`/profile/${data.creator}`}
                   className="font-mono font-semibold text-ink-600 hover:underline dark:text-ink-300"
                 >
                   {shortAddress(data.creator)}
-                </a>
+                </Link>
               </span>
               <span>Launched {timeAgo(data.launchedAt)}</span>
               {meta.website && <Social href={meta.website} label="Website" />}
@@ -304,6 +305,31 @@ function TokenViewInner({ token }: { token: Address }) {
           <Stat label="Swaps" value={tradeList.length.toString()} />
         </div>
       </div>
+
+      {isUnofficialToken(token) && (
+        <div className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-amber-500/12 px-4 py-3 text-xs sm:text-sm text-amber-900 dark:border-rose-400/35 dark:bg-rose-500/12 dark:text-amber-200">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-300"
+            aria-hidden="true"
+          >
+            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+            <path d="M12 9v4" />
+            <path d="M12 17h.01" />
+          </svg>
+          <span>
+            <strong className="font-bold">Unofficial token:</strong> This contract address has been flagged as
+            unofficial and is not affiliated with Inktus. Always verify contract addresses before trading.
+          </span>
+        </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <div className="min-w-0 space-y-6">
@@ -459,7 +485,7 @@ function TokenViewInner({ token }: { token: Address }) {
             <InfoRow
               label="Tax Recipient"
               value={shortAddress(data.taxRecipient, 4)}
-              href={explorerAddress(chainId, data.taxRecipient)}
+              internalHref={`/profile/${data.taxRecipient}`}
             />
             <InfoRow
               label="Hook Contract"
@@ -509,11 +535,25 @@ function TokenViewInner({ token }: { token: Address }) {
   );
 }
 
-function InfoRow({ label, value, href }: { label: string; value: string; href?: string }) {
+function InfoRow({
+  label,
+  value,
+  href,
+  internalHref,
+}: {
+  label: string;
+  value: string;
+  href?: string;
+  internalHref?: string;
+}) {
   return (
     <div className="flex items-center justify-between gap-3">
       <span className="text-fg-muted">{label}</span>
-      {href ? (
+      {internalHref ? (
+        <Link href={internalHref} className="font-mono font-semibold text-ink-600 hover:underline dark:text-ink-300">
+          {value}
+        </Link>
+      ) : href ? (
         <a
           href={href}
           target="_blank"
