@@ -25,13 +25,13 @@ export function Header() {
   const defaultChain = getChain(DEFAULT_CHAIN_ID);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-panel/90 backdrop-blur-xl">
-      <div className="mx-auto flex h-[68px] max-w-7xl 2xl:max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-4 sm:px-6">
-        {/* Left: [Logo] Inktus + Explore / Portfolio / Watchlist */}
+    <header className="sticky top-0 z-40 overflow-x-clip border-b border-line bg-panel/90 backdrop-blur-xl">
+      <div className="mx-auto flex h-[60px] sm:h-[68px] max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6">
+        {/* Left: [Logo] Inktus + Explore / Swap / Portfolio / Watchlist / Stats */}
         <div className="flex min-w-0 items-center gap-6 lg:gap-9">
-          <Link href="/" className="group flex shrink-0 items-center gap-1.5 overflow-visible">
-            <InktusLogo size={32} className="transition-transform duration-200 group-hover:scale-105" />
-            <span className="font-display translate-y-[1px] text-xl sm:text-[1.5rem] leading-none font-extrabold tracking-[-0.025em] text-fg">
+          <Link href="/" className="group flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 pr-1 sm:pr-0 overflow-visible">
+            <InktusLogo size={32} className="max-sm:!h-6 transition-transform duration-200 group-hover:scale-105" />
+            <span className="font-display translate-y-[1px] truncate text-[17px] sm:text-[1.5rem] leading-none font-extrabold tracking-[-0.025em] text-fg">
               {BRAND.name}
             </span>
           </Link>
@@ -57,14 +57,14 @@ export function Header() {
         </div>
 
         {/* Right: [X social link] [Theme toggle] [Wrong-network warning if unsupported] [+ Launch a token] [Connect wallet / Address] */}
-        <div className="flex shrink-0 items-center gap-2.5">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1 sm:gap-2.5">
           <a
             href={BRAND.xUrl}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Follow Inktus on X"
             title="Follow @inktusxyz on X"
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line bg-panel-2 text-fg-muted transition hover:border-ink-500/60 hover:text-fg"
+            className="grid h-7 w-7 sm:h-10 sm:w-10 shrink-0 place-items-center rounded-full border border-line bg-panel-2 text-fg-muted transition hover:border-ink-500/60 hover:text-fg"
           >
             <XSocialIcon />
           </a>
@@ -74,7 +74,7 @@ export function Header() {
             onClick={toggleTheme}
             aria-label={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             title={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line bg-panel-2 text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
+            className="grid h-7 w-7 sm:h-10 sm:w-10 shrink-0 place-items-center rounded-full border border-line bg-panel-2 text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
           >
             {mounted && theme === "light" ? <MoonIcon /> : <SunIcon />}
           </button>
@@ -90,7 +90,7 @@ export function Header() {
                     "aria-hidden": true,
                     style: { opacity: 0, pointerEvents: "none", userSelect: "none" },
                   })}
-                  className="flex items-center gap-2"
+                  className="flex shrink-0 flex-nowrap items-center gap-1 sm:gap-2"
                 >
                   {/* Network pill ONLY shown when connected wallet is on an unsupported chain */}
                   {connected && chain.unsupported && (
@@ -104,20 +104,20 @@ export function Header() {
                           openChainModal();
                         }
                       }}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/12 px-3 text-xs font-semibold text-amber-700 transition hover:bg-amber-500/20 disabled:opacity-60 dark:text-amber-300 cursor-pointer"
+                      className="inline-flex h-8 sm:h-9 shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-full border border-amber-500/40 bg-amber-500/12 px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-amber-700 transition hover:bg-amber-500/20 disabled:opacity-60 dark:text-amber-300 cursor-pointer"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
                       <span className="hidden sm:inline">
                         {isSwitching ? "Switching…" : `Switch to ${defaultChain.name}`}
                       </span>
-                      <span className="sm:hidden">{isSwitching ? "Switching…" : "Wrong network"}</span>
+                      <span className="sm:hidden">{isSwitching ? "Switching…" : "Network"}</span>
                     </button>
                   )}
 
                   {/* Solid violet "+ Launch a token" pill button */}
                   <Link
                     href="/launch"
-                    className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-[#6D28D9] px-4 sm:px-5 text-sm font-semibold text-white shadow-sm shadow-[#7C3AED]/25 transition hover:bg-[#7C3AED] dark:bg-[#7C3AED] dark:hover:bg-[#9D4EDD] ${
+                    className={`inline-flex h-8 sm:h-10 shrink-0 items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-full bg-[#6D28D9] px-2.5 sm:px-5 text-xs sm:text-sm font-semibold text-white shadow-sm shadow-[#7C3AED]/25 transition hover:bg-[#7C3AED] dark:bg-[#7C3AED] dark:hover:bg-[#9D4EDD] ${
                       pathname.startsWith("/launch") ? "ring-2 ring-ink-400/50 ring-offset-1 ring-offset-panel" : ""
                     }`}
                   >
@@ -131,21 +131,23 @@ export function Header() {
                     <button
                       onClick={openConnectModal}
                       type="button"
-                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-[#12111C] px-4 sm:px-5 text-sm font-semibold text-white transition hover:bg-[#232136] dark:bg-[#F1F1F6] dark:text-[#0B0A12] dark:hover:bg-white cursor-pointer"
+                      className="inline-flex h-8 sm:h-10 shrink-0 items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-full bg-[#12111C] px-2.5 sm:px-5 text-xs sm:text-sm font-semibold text-white transition hover:bg-[#232136] dark:bg-[#F1F1F6] dark:text-[#0B0A12] dark:hover:bg-white cursor-pointer"
                     >
                       <WalletIcon />
-                      <span className="hidden min-[400px]:inline">Connect wallet</span>
-                      <span className="min-[400px]:hidden">Connect</span>
+                      <span className="hidden sm:inline">Connect wallet</span>
+                      <span className="sm:hidden">Connect</span>
                     </button>
                   ) : (
                     <button
                       onClick={openAccountModal}
                       type="button"
                       title={account.displayBalance ? `${account.displayBalance} · ${account.address}` : account.address}
-                      className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[#12111C] px-4 sm:px-5 font-mono text-sm font-semibold text-white transition hover:bg-[#232136] dark:bg-[#F1F1F6] dark:text-[#0B0A12] dark:hover:bg-white cursor-pointer"
+                      className="inline-flex h-8 sm:h-10 shrink-0 items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap rounded-full bg-[#12111C] px-2.5 sm:px-5 font-mono text-[11px] sm:text-sm font-semibold text-white transition hover:bg-[#232136] dark:bg-[#F1F1F6] dark:text-[#0B0A12] dark:hover:bg-white cursor-pointer"
                     >
-                      <span className="h-2 w-2 rounded-full bg-[#9D4EDD] dark:bg-[#7C3AED]" />
-                      <span>{shortAddress(account.address, 4)}</span>
+                      <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 shrink-0 rounded-full bg-[#9D4EDD] dark:bg-[#7C3AED]" />
+                      <span className="hidden sm:inline">{shortAddress(account.address, 4)}</span>
+                      <span className="hidden min-[400px]:inline sm:hidden">{shortAddress(account.address, 3)}</span>
+                      <span className="min-[400px]:hidden">{shortAddress(account.address, 2)}</span>
                     </button>
                   )}
                 </div>
@@ -156,14 +158,14 @@ export function Header() {
       </div>
 
       {/* Mobile navigation strip */}
-      <nav className="flex items-center gap-1.5 overflow-x-auto border-t border-line/70 px-4 py-1.5 md:hidden">
+      <nav className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto scroll-px-3 snap-x snap-proximity border-t border-line/70 px-3 py-1.5 md:hidden">
         {NAV.map((item) => {
           const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`shrink-0 rounded-lg px-3 py-1 text-sm font-semibold transition ${
+              className={`shrink-0 snap-start whitespace-nowrap rounded-lg px-3 py-1 text-sm font-semibold transition ${
                 active ? "bg-ink-500/15 text-ink-600 dark:text-white" : "text-fg-muted hover:text-fg"
               }`}
             >

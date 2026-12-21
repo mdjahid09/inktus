@@ -108,22 +108,80 @@ export function LiveActivityTicker() {
   const track = base.length > 0 ? [...base, ...base] : [];
 
   return (
-    <div className="border-b border-line bg-panel-2">
-      <div className="mx-auto flex h-10 max-w-7xl 2xl:max-w-[1440px] items-center px-4 sm:px-6">
-        {/* Fixed non-scrolling Live badge with solid right-edge fade */}
-        <div className="relative z-10 flex h-full shrink-0 items-center bg-panel-2 pr-4">
-          <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-ink-600 dark:text-ink-300">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+    <div className="overflow-x-clip border-b border-line bg-panel-2">
+      <div className="mx-auto flex h-10 max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center px-3 sm:px-6">
+        {/* Fixed non-scrolling Live badge with desktop right-edge fade */}
+        <div className="relative z-10 flex h-full shrink-0 items-center bg-panel-2 pr-2.5 sm:pr-4">
+          <span className="inline-flex shrink-0 items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-bold text-ink-600 dark:text-ink-300">
+            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
             Live
           </span>
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -right-6 top-0 h-full w-6 bg-gradient-to-r from-panel-2 to-transparent"
+            className="pointer-events-none absolute -right-6 top-0 hidden h-full w-6 bg-gradient-to-r from-panel-2 to-transparent sm:block"
           />
         </div>
 
-        {/* Dedicated flex-1 scrolling viewport with soft left & right gradient masks */}
-        <div className="min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_28px,black_calc(100%-28px),transparent)]">
+        {/* Mobile (<= 640px): horizontally scrollable snap strip with shrink-0 actor address and truncated middle label */}
+        <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-x-auto scroll-px-3 snap-x snap-proximity px-3 sm:hidden">
+          {items.length === 0 ? (
+            <div className="min-w-0 truncate text-xs text-fg-subtle">
+              Listening for live Uniswap v4 trades &amp; launches on Ink…
+            </div>
+          ) : (
+            items.map((it, idx) => (
+              <span
+                key={it.id}
+                className="inline-flex max-w-full shrink-0 snap-start items-center gap-1.5 text-xs text-fg-muted"
+              >
+                <Link
+                  href={`/profile/${it.actorAddress}`}
+                  className="shrink-0 whitespace-nowrap font-mono font-medium text-fg transition hover:text-ink-600 hover:underline dark:hover:text-ink-300"
+                >
+                  {it.actor}
+                </Link>
+                <Link href={it.href} className="min-w-0 truncate transition hover:text-fg">
+                  {it.action === "bought" && (
+                    <>
+                      <span className="font-semibold text-emerald-600 dark:text-emerald-400">bought</span>{" "}
+                      <span className="font-mono text-fg">{it.amountText}</span> of{" "}
+                      <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
+                    </>
+                  )}
+                  {it.action === "sold" && (
+                    <>
+                      <span className="font-semibold text-rose-600 dark:text-rose-400">sold</span>{" "}
+                      <span className="font-mono text-fg">{it.amountText}</span> of{" "}
+                      <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
+                    </>
+                  )}
+                  {it.action === "launched" && (
+                    <>
+                      <span className="font-semibold text-ink-600 dark:text-ink-300">launched</span>{" "}
+                      <span className="font-bold text-fg">{it.symbol}</span>
+                      {it.amountText && <span className="text-[11px] text-fg-subtle"> ({it.amountText})</span>}
+                    </>
+                  )}
+                  {it.action === "claimed" && (
+                    <>
+                      <span className="font-semibold text-ink-600 dark:text-ink-300">claimed</span>{" "}
+                      <span className="font-mono text-fg">{it.amountText}</span> in {it.symbol}
+                    </>
+                  )}
+                </Link>
+                {it.action === "bought" && it.delta && (
+                  <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                    {it.delta}
+                  </span>
+                )}
+                {idx < items.length - 1 && <span className="shrink-0 pl-1 text-fg-subtle/50">•</span>}
+              </span>
+            ))
+          )}
+        </div>
+
+        {/* Desktop (>= 640px): smooth infinite marquee with soft left & right gradient masks */}
+        <div className="hidden min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_28px,black_calc(100%-28px),transparent)] sm:block">
           {track.length === 0 ? (
             <div className="truncate pl-2 text-sm text-fg-subtle">
               Listening for live Uniswap v4 trades &amp; launches on Ink…
@@ -134,7 +192,7 @@ export function LiveActivityTicker() {
                 <span key={`${it.id}-${idx}`} className="inline-flex items-center gap-1.5 text-fg-muted">
                   <Link
                     href={`/profile/${it.actorAddress}`}
-                    className="font-mono font-medium text-fg transition hover:text-ink-600 hover:underline dark:hover:text-ink-300"
+                    className="shrink-0 font-mono font-medium text-fg transition hover:text-ink-600 hover:underline dark:hover:text-ink-300"
                   >
                     {it.actor}
                   </Link>

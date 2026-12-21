@@ -41,7 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Header />
           <LiveActivityTicker />
           <NetworkBanner />
-          <main className="mx-auto w-full max-w-7xl 2xl:max-w-[1440px] px-4 pb-20 pt-4 sm:px-6">{children}</main>
+          <main className="mx-auto w-full max-w-7xl 2xl:max-w-[1440px] overflow-x-clip px-4 pb-20 pt-4 sm:px-6">{children}</main>
           <footer className="border-t border-line py-8 text-center text-xs sm:text-sm text-fg-subtle">
             <span className="inline-flex items-center justify-center gap-1.5 align-middle">
               <InktusLogo size={18} />

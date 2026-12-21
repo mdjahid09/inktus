@@ -210,7 +210,7 @@ export default function ExplorePage() {
         <div
           role="tablist"
           aria-label="Token discovery tabs"
-          className="no-scrollbar -mb-px flex items-center gap-5 overflow-x-auto sm:gap-7"
+          className="no-scrollbar -mx-4 -mb-px flex flex-nowrap items-center gap-5 overflow-x-auto scroll-px-3 snap-x snap-proximity px-3 sm:mx-0 sm:px-0 sm:scroll-px-0 sm:gap-7"
         >
           {TABS.map((tab) => {
             const active = activeTab === tab.id;
@@ -221,7 +221,7 @@ export default function ExplorePage() {
                 type="button"
                 aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative shrink-0 pb-3.5 text-[15px] sm:text-base transition cursor-pointer ${
+                className={`relative shrink-0 snap-start whitespace-nowrap pb-3.5 text-[15px] sm:text-base transition cursor-pointer ${
                   active ? "font-bold text-fg" : "font-medium text-fg-muted hover:text-fg"
                 }`}
               >
@@ -239,7 +239,7 @@ export default function ExplorePage() {
 
         {/* Right controls: Search + Any pair dropdown + List/Grid toggle */}
         <div className="flex flex-wrap items-center gap-2.5 pb-2.5 lg:flex-nowrap">
-          <div className="relative min-w-[180px] flex-1 sm:w-64 sm:flex-none">
+          <div className="relative min-w-0 flex-1 sm:min-w-[180px] sm:w-64 sm:flex-none">
             <input
               className="input h-10 rounded-full pl-10 pr-3.5 text-sm"
               placeholder="Search tokens..."

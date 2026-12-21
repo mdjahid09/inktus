@@ -69,6 +69,7 @@
 html {
   scroll-behavior: smooth;
   font-size: 15.5px;
+  overflow-x: clip;
 }
 
 @media (min-width: 640px) {
@@ -102,6 +103,7 @@ body {
     radial-gradient(900px 460px at 94% -4%, var(--ink-glow-2), transparent 58%);
   color: var(--text-primary);
   min-height: 100vh;
+  overflow-x: clip;
   transition: background-color 200ms ease, color 200ms ease;
 }
 
