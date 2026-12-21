@@ -74,19 +74,27 @@ export function TokenSelectModal({ open, title, selectedId, options, onSelect, o
       );
     });
 
-    const sortOptions = (arr: TokenSelectOption[]) =>
-      [...arr].sort((a, b) => {
-        if (!!a.disabled !== !!b.disabled) return a.disabled ? 1 : -1;
-        const ba = a.balance ?? 0n;
-        const bb = b.balance ?? 0n;
-        if (ba > 0n !== bb > 0n) return ba > 0n ? -1 : 1;
-        if (ba !== bb) return bb > ba ? 1 : -1;
-        return a.asset.symbol.localeCompare(b.asset.symbol);
-      });
+    const sortOptions = (arr: TokenSelectOption[], preserveOrder = false) =>
+      arr
+        .map((opt, idx) => ({ opt, idx }))
+        .sort((x, y) => {
+          const a = x.opt;
+          const b = y.opt;
+          if (!!a.disabled !== !!b.disabled) return a.disabled ? 1 : -1;
+          const ba = a.balance ?? 0n;
+          const bb = b.balance ?? 0n;
+          if (ba > 0n !== bb > 0n) return ba > 0n ? -1 : 1;
+          if (!preserveOrder) {
+            if (ba !== bb) return bb > ba ? 1 : -1;
+            return a.asset.symbol.localeCompare(b.asset.symbol);
+          }
+          return x.idx - y.idx;
+        })
+        .map((x) => x.opt);
 
     return {
-      quotes: sortOptions(matched.filter((o) => o.asset.kind === "quote")),
-      tokens: sortOptions(matched.filter((o) => o.asset.kind === "token")),
+      quotes: sortOptions(matched.filter((o) => o.asset.kind === "quote"), true),
+      tokens: sortOptions(matched.filter((o) => o.asset.kind === "token"), false),
     };
   }, [options, query]);
 
@@ -151,7 +159,7 @@ export function TokenSelectModal({ open, title, selectedId, options, onSelect, o
               {quotes.length > 0 && (
                 <div>
                   <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                    Quote Assets
+                    Quote &amp; Stock Assets
                   </div>
                   <div className="space-y-0.5">
                     {quotes.map((opt) => (

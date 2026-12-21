@@ -1,0 +1,234 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getAddress, isAddress, zeroAddress, type Address, type Hex } from "viem";
+import { inkMainnetV4Deployment } from "@/contracts/v4/inkMainnetDeployment";
+import {
+  EXTERNAL_SWAP_CHAIN_ID,
+  LIFI_DIAMOND_INK,
+  type ExternalSwapQuote,
+} from "@/lib/externalSwap";
+
+export const dynamic = "force-dynamic";
+
+const PREVIEW_FROM_ADDRESS: Address = "0x000000000000000000000000000000000000dEaD";
+const INK_MAINNET_ID = EXTERNAL_SWAP_CHAIN_ID;
+const CACHE_TTL_MS = 8_000;
+const MAX_CACHE_ENTRIES = 250;
+
+const ALLOWED_INK_MAINNET_QUOTES = new Set<string>(
+  Object.values(inkMainnetV4Deployment.quoteTokens).map((a) => a.toLowerCase()),
+);
+
+interface LifiQuoteRaw {
+  tool?: string;
+  toolDetails?: { name?: string };
+  estimate?: {
+    toAmount?: string;
+    toAmountMin?: string;
+    fromAmountUSD?: string;
+    toAmountUSD?: string;
+    approvalAddress?: string;
+    feeCosts?: Array<{ percentage?: string; included?: boolean }>;
+  };
+  transactionRequest?: {
+    to?: string;
+    data?: string;
+    value?: string;
+    chainId?: number | string;
+    gasLimit?: string;
+  };
+  message?: string;
+}
+
+const quoteCache = new Map<string, { data: ExternalSwapQuote; at: number }>();
+
+function pruneCache() {
+  if (quoteCache.size <= MAX_CACHE_ENTRIES) return;
+  const now = Date.now();
+  for (const [k, v] of quoteCache) {
+    if (now - v.at >= CACHE_TTL_MS) quoteCache.delete(k);
+  }
+  while (quoteCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = quoteCache.keys().next().value;
+    if (oldest) quoteCache.delete(oldest);
+    else break;
+  }
+}
+
+export async function GET(req: NextRequest) {
+  const sp = req.nextUrl.searchParams;
+  const chainId = Number(sp.get("chainId") ?? String(INK_MAINNET_ID));
+  const rawFrom = (sp.get("fromToken") ?? "").trim();
+  const rawTo = (sp.get("toToken") ?? "").trim();
+  const rawAmount = (sp.get("fromAmount") ?? "").trim();
+  const rawSlippage = Number(sp.get("slippage") ?? "0.01");
+  const rawUser = (sp.get("fromAddress") ?? "").trim();
+  const fresh = sp.get("fresh") === "1";
+
+  if (chainId !== INK_MAINNET_ID) {
+    return NextResponse.json(
+      { error: "External quote routing is only available on Ink Mainnet (57073).", code: "UNSUPPORTED_CHAIN" },
+      { status: 400 },
+    );
+  }
+
+  if (!isAddress(rawFrom) || !isAddress(rawTo)) {
+    return NextResponse.json({ error: "Invalid token address.", code: "INVALID_TOKEN" }, { status: 400 });
+  }
+
+  const fromLower = rawFrom.toLowerCase();
+  const toLower = rawTo.toLowerCase();
+  if (fromLower === toLower) {
+    return NextResponse.json({ error: "Input and output tokens must differ.", code: "SAME_TOKEN" }, { status: 400 });
+  }
+
+  if (!ALLOWED_INK_MAINNET_QUOTES.has(fromLower) || !ALLOWED_INK_MAINNET_QUOTES.has(toLower)) {
+    return NextResponse.json(
+      { error: "Only allowlisted Ink Mainnet quote/stock assets are supported by this route.", code: "TOKEN_NOT_ALLOWLISTED" },
+      { status: 400 },
+    );
+  }
+
+  let amountBig: bigint;
+  try {
+    amountBig = BigInt(rawAmount);
+    if (amountBig <= 0n) throw new Error("non-positive");
+  } catch {
+    return NextResponse.json({ error: "Invalid swap amount.", code: "INVALID_AMOUNT" }, { status: 400 });
+  }
+
+  const slippage = Number.isFinite(rawSlippage) ? Math.min(0.15, Math.max(0.001, rawSlippage)) : 0.01;
+  const hasRealUser = isAddress(rawUser) && rawUser.toLowerCase() !== zeroAddress;
+  const fromAddress: Address = hasRealUser ? getAddress(rawUser) : PREVIEW_FROM_ADDRESS;
+  const fromToken = getAddress(rawFrom);
+  const toToken = getAddress(rawTo);
+
+  const cacheKey = `${fromLower}:${toLower}:${amountBig.toString()}:${slippage.toFixed(4)}:${fromAddress.toLowerCase()}`;
+  const hit = quoteCache.get(cacheKey);
+  if (!fresh && hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    return NextResponse.json(hit.data, { headers: { "Cache-Control": "no-store" } });
+  }
+
+  const params = new URLSearchParams({
+    fromChain: String(INK_MAINNET_ID),
+    toChain: String(INK_MAINNET_ID),
+    fromToken,
+    toToken,
+    fromAmount: amountBig.toString(),
+    fromAddress,
+    slippage: slippage.toString(),
+  });
+
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const apiKey = process.env.LIFI_API_KEY?.trim();
+  if (apiKey) headers["x-lifi-api-key"] = apiKey;
+
+  let upstreamRes: Response;
+  try {
+    upstreamRes = await fetch(`https://li.quest/v1/quote?${params.toString()}`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(12_000),
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "Quote provider timed out. Try again or swap directly on Uniswap.", code: "UPSTREAM_TIMEOUT" },
+      { status: 504 },
+    );
+  }
+
+  let body: LifiQuoteRaw;
+  try {
+    body = (await upstreamRes.json()) as LifiQuoteRaw;
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid response from quote provider.", code: "UPSTREAM_INVALID" },
+      { status: 502 },
+    );
+  }
+
+  if (upstreamRes.status === 429) {
+    return NextResponse.json(
+      { error: "Quote rate limit reached. Try again shortly or swap directly on Uniswap.", code: "RATE_LIMITED" },
+      { status: 429 },
+    );
+  }
+
+  if (!upstreamRes.ok || !body.estimate || !body.transactionRequest) {
+    return NextResponse.json(
+      { error: body.message || "No route found for this amount.", code: "NO_ROUTE" },
+      { status: upstreamRes.status === 404 ? 404 : 502 },
+    );
+  }
+
+  const txToRaw = body.transactionRequest.to ?? "";
+  const txDataRaw = body.transactionRequest.data ?? "";
+  const txChainId = body.transactionRequest.chainId !== undefined ? Number(body.transactionRequest.chainId) : INK_MAINNET_ID;
+  const approvalRaw = body.estimate.approvalAddress ?? "";
+
+  // Strict router & approval target verification against official verified LiFiDiamond on Ink Mainnet.
+  if (
+    !isAddress(txToRaw) ||
+    txToRaw.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase() ||
+    txChainId !== INK_MAINNET_ID ||
+    !txDataRaw.startsWith("0x") ||
+    txDataRaw.length <= 10
+  ) {
+    return NextResponse.json(
+      { error: "Router address verification failed.", code: "UNVERIFIED_ROUTER" },
+      { status: 502 },
+    );
+  }
+
+  const isNativeIn = fromLower === zeroAddress;
+  if (!isNativeIn) {
+    if (!isAddress(approvalRaw) || approvalRaw.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase()) {
+      return NextResponse.json(
+        { error: "Approval target verification failed.", code: "UNVERIFIED_APPROVAL" },
+        { status: 502 },
+      );
+    }
+  }
+
+  const toAmount = body.estimate.toAmount ?? "0";
+  const toAmountMin = body.estimate.toAmountMin ?? toAmount;
+  try {
+    if (BigInt(toAmount) <= 0n || BigInt(toAmountMin) < 0n) {
+      return NextResponse.json({ error: "Zero output quote returned.", code: "NO_ROUTE" }, { status: 404 });
+    }
+  } catch {
+    return NextResponse.json({ error: "Malformed quote amount returned.", code: "UPSTREAM_INVALID" }, { status: 502 });
+  }
+
+  const rawFeeSum = (body.estimate.feeCosts ?? []).reduce((sum, f) => {
+    const p = Number(f.percentage ?? 0);
+    return Number.isFinite(p) && p > 0 ? sum + p : sum;
+  }, 0);
+  const feePct = Math.round(rawFeeSum * 10_000) / 100; // e.g. 0.0025 -> 0.25 (%)
+
+  const payload: ExternalSwapQuote = {
+    provider: "lifi",
+    tool: body.tool ?? "lifi",
+    toolName: body.toolDetails?.name || body.tool || "LI.FI",
+    fromToken,
+    toToken,
+    fromAmount: amountBig.toString(),
+    toAmount,
+    toAmountMin,
+    fromAmountUSD: body.estimate.fromAmountUSD ?? null,
+    toAmountUSD: body.estimate.toAmountUSD ?? null,
+    feePct,
+    approvalAddress: LIFI_DIAMOND_INK,
+    isPreview: !hasRealUser,
+    tx: {
+      to: LIFI_DIAMOND_INK,
+      data: txDataRaw as Hex,
+      value: body.transactionRequest.value ?? "0x0",
+      gasLimit: body.transactionRequest.gasLimit,
+    },
+  };
+
+  pruneCache();
+  quoteCache.set(cacheKey, { data: payload, at: Date.now() });
+
+  return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
+}

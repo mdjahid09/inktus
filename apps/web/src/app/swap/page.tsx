@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   useAccount,
   useBalance,
   useReadContract,
   useReadContracts,
+  useSendTransaction,
   useSwitchChain,
   useWriteContract,
 } from "wagmi";
@@ -47,6 +50,15 @@ import {
   formatUsd,
 } from "@/lib/format";
 import { getChain } from "@/lib/chains";
+import {
+  buildUniswapSwapUrl,
+  EXTERNAL_SWAP_CHAIN_ID,
+  ExternalSwapFetchError,
+  fetchExternalSwapQuote,
+  formatUsdString,
+  LIFI_DIAMOND_INK,
+  type ExternalSwapQuote,
+} from "@/lib/externalSwap";
 import { decodeMetadata } from "@/lib/metadata";
 import { isStableQuoteSymbol, previewHookTax } from "@/lib/v4";
 
@@ -57,14 +69,24 @@ const ETH_GAS_BUFFER = parseEther("0.0002");
 type SwapRoute =
   | { kind: "direct-buy"; token: V4TokenInfo; quote: SwapAsset }
   | { kind: "direct-sell"; token: V4TokenInfo; quote: SwapAsset }
-  | { kind: "two-hop"; sellToken: V4TokenInfo; buyToken: V4TokenInfo; viaQuote: SwapAsset };
+  | { kind: "two-hop"; sellToken: V4TokenInfo; buyToken: V4TokenInfo; viaQuote: SwapAsset }
+  | { kind: "external-aggregator"; from: SwapAsset; to: SwapAsset }
+  | { kind: "external-fallback"; from: SwapAsset; to: SwapAsset };
 
 function resolveRoute(
   pay: SwapAsset | undefined,
   receive: SwapAsset | undefined,
   assetById: Map<string, SwapAsset>,
+  chainId: number,
 ): SwapRoute | null {
   if (!pay || !receive || pay.id === receive.id) return null;
+
+  if (pay.kind === "quote" && receive.kind === "quote") {
+    if (chainId === EXTERNAL_SWAP_CHAIN_ID) {
+      return { kind: "external-aggregator", from: pay, to: receive };
+    }
+    return { kind: "external-fallback", from: pay, to: receive };
+  }
 
   if (pay.kind === "quote" && receive.kind === "token" && receive.tokenInfo) {
     if (receive.tokenInfo.quoteCurrency.toLowerCase() === pay.id) {
@@ -112,6 +134,7 @@ function SwapContent() {
   const { openConnectModal } = useConnectModal();
   const { switchChainAsync } = useSwitchChain();
   const { writeContractAsync } = useWriteContract();
+  const { sendTransactionAsync } = useSendTransaction();
   const runTx = useTxToast(chainId);
 
   // Build unified SwapAsset catalog: native ETH + allowlisted quotes + all launched Inktus tokens
@@ -182,12 +205,19 @@ function SwapContent() {
     };
   }, [slippageOpen]);
 
-  // Initialize default pair (or respect ?from=...&to=... query params) once tokens hydrate
+  // Initialize default pair (or respect ?from=...&to=... query params) once assets hydrate
   useEffect(() => {
     if (initializedRef.current || allAssets.length === 0) return;
 
     const fromParam = searchParams.get("from")?.toLowerCase();
     const toParam = searchParams.get("to")?.toLowerCase();
+    const defaultCounterQuote = (excludeId: string) => {
+      const quotes = allAssets.filter((a) => a.kind === "quote" && a.id !== excludeId);
+      if (excludeId === zeroAddress) {
+        return quotes.find((q) => q.symbol === "USDC")?.id ?? quotes[0]?.id ?? "";
+      }
+      return quotes.find((q) => q.isNative)?.id ?? quotes[0]?.id ?? "";
+    };
 
     if (fromParam && assetById.has(fromParam)) {
       setPayId(fromParam);
@@ -202,6 +232,17 @@ function SwapContent() {
         initializedRef.current = true;
         return;
       }
+      const pairedTok = tokens.find((t) => t.quoteCurrency.toLowerCase() === fromParam);
+      if (pairedTok) {
+        setReceiveId(pairedTok.token.toLowerCase());
+        initializedRef.current = true;
+        return;
+      }
+      if (!tokensLoading) {
+        setReceiveId(defaultCounterQuote(fromParam));
+        initializedRef.current = true;
+        return;
+      }
     }
 
     if (tokens.length > 0) {
@@ -209,16 +250,28 @@ function SwapContent() {
       setPayId(firstEthToken.quoteCurrency.toLowerCase());
       setReceiveId(firstEthToken.token.toLowerCase());
       initializedRef.current = true;
+      return;
     }
-  }, [allAssets, assetById, tokens, searchParams]);
+
+    if (!tokensLoading) {
+      setPayId(zeroAddress);
+      setReceiveId(defaultCounterQuote(zeroAddress));
+      initializedRef.current = true;
+    }
+  }, [allAssets, assetById, tokens, tokensLoading, searchParams]);
 
   const payAsset = assetById.get(payId) ?? assetById.get(zeroAddress);
   const receiveAsset = receiveId ? assetById.get(receiveId) : undefined;
 
   const route = useMemo(
-    () => resolveRoute(payAsset, receiveAsset, assetById),
-    [payAsset, receiveAsset, assetById],
+    () => resolveRoute(payAsset, receiveAsset, assetById, chainId),
+    [payAsset, receiveAsset, assetById, chainId],
   );
+
+  const isExternalRoute = route?.kind === "external-aggregator";
+  const isExternalFallback = route?.kind === "external-fallback";
+  const isV4Route =
+    route?.kind === "direct-buy" || route?.kind === "direct-sell" || route?.kind === "two-hop";
 
   // Balances: native ETH + batched ERC-20 multicall for all quotes & launched tokens
   const { data: ethBalance, refetch: refetchEth } = useBalance({
@@ -257,14 +310,19 @@ function SwapContent() {
   const payBalance = payAsset ? balanceById.get(payAsset.id) : undefined;
   const receiveBalance = receiveAsset ? balanceById.get(receiveAsset.id) : undefined;
 
-  // Allowance for payAsset (when ERC-20) and intermediate quote (when 2-hop ERC-20)
+  // Allowance for payAsset (when ERC-20) — dynamically targets LiFiDiamond for external swaps or InktusSwapRouter for v4
+  const approvalSpender = isExternalRoute ? LIFI_DIAMOND_INK : v4?.swapRouter;
+
   const { data: payAllowance, refetch: refetchPayAllowance } = useReadContract({
     address: payAsset && !payAsset.isNative ? payAsset.address : undefined,
     abi: inktusTokenAbi,
     functionName: "allowance",
-    args: address && v4 ? [address, v4.swapRouter] : undefined,
+    args: address && approvalSpender ? [address, approvalSpender] : undefined,
     chainId,
-    query: { enabled: !!address && !!v4 && !!payAsset && !payAsset.isNative, refetchInterval: 5_000 },
+    query: {
+      enabled: !!address && !!approvalSpender && !!payAsset && !payAsset.isNative && !isExternalFallback,
+      refetchInterval: 5_000,
+    },
   });
 
   const viaErc20Quote =
@@ -279,7 +337,7 @@ function SwapContent() {
     query: { enabled: !!address && !!v4 && !!viaErc20Quote, refetchInterval: 5_000 },
   });
 
-  // Parse input amount & live V4Quoter simulation (1-hop or 2-hop)
+  // Parse input amount & live quote (V4Quoter for Inktus tokens; /api/swap-quote LI.FI proxy for quote/stock pairs)
   const parsedIn = useMemo(
     () => safeParseUnits(amountInText, payAsset?.decimals ?? 18),
     [amountInText, payAsset?.decimals],
@@ -288,7 +346,7 @@ function SwapContent() {
   const inputStale = debouncedIn !== (parsedIn ?? 0n);
 
   const hop1Config = useMemo(() => {
-    if (!route) return undefined;
+    if (!route || !isV4Route) return undefined;
     if (route.kind === "direct-buy") {
       return { poolKey: route.token.poolKey, zeroForOne: !route.token.tokenIsCurrency0 };
     }
@@ -296,7 +354,7 @@ function SwapContent() {
       return { poolKey: route.token.poolKey, zeroForOne: route.token.tokenIsCurrency0 };
     }
     return { poolKey: route.sellToken.poolKey, zeroForOne: route.sellToken.tokenIsCurrency0 };
-  }, [route]);
+  }, [route, isV4Route]);
 
   const quote1 = useV4Quote({
     chainId,
@@ -304,7 +362,7 @@ function SwapContent() {
     poolKey: hop1Config?.poolKey,
     zeroForOne: hop1Config?.zeroForOne ?? false,
     amountIn: debouncedIn,
-    enabled: !!route && debouncedIn > 0n,
+    enabled: isV4Route && debouncedIn > 0n,
   });
 
   const hop1Out = quote1.data?.amountOut;
@@ -318,22 +376,97 @@ function SwapContent() {
     enabled: route?.kind === "two-hop" && (hop1Out ?? 0n) > 0n && !quote1.isFetching,
   });
 
-  const finalAmountOut = route?.kind === "two-hop" ? quote2.data?.amountOut : hop1Out;
+  const extQuoteQuery = useQuery<ExternalSwapQuote, ExternalSwapFetchError>({
+    queryKey: [
+      "lifi-swap-quote",
+      chainId,
+      payAsset?.id,
+      receiveAsset?.id,
+      debouncedIn.toString(),
+      slippageBps,
+      address?.toLowerCase() ?? "preview",
+    ],
+    enabled:
+      isExternalRoute &&
+      chainId === EXTERNAL_SWAP_CHAIN_ID &&
+      !!payAsset &&
+      !!receiveAsset &&
+      debouncedIn > 0n,
+    queryFn: ({ signal }) =>
+      fetchExternalSwapQuote(
+        {
+          chainId,
+          fromToken: payAsset!.address,
+          toToken: receiveAsset!.address,
+          fromAmount: debouncedIn,
+          slippageBps,
+          fromAddress: address,
+        },
+        signal,
+      ),
+    staleTime: 6_000,
+    refetchInterval: 12_000,
+    retry: 0,
+  });
+
+  const extAmountOut = useMemo(() => {
+    if (!isExternalRoute || extQuoteQuery.isError || !extQuoteQuery.data) return undefined;
+    try {
+      return BigInt(extQuoteQuery.data.toAmount);
+    } catch {
+      return undefined;
+    }
+  }, [isExternalRoute, extQuoteQuery.isError, extQuoteQuery.data]);
+
+  const finalAmountOut = isExternalRoute
+    ? extAmountOut
+    : route?.kind === "two-hop"
+      ? quote2.data?.amountOut
+      : hop1Out;
+
+  const isInitialQuoting =
+    debouncedIn > 0n &&
+    (inputStale ||
+      (isExternalRoute
+        ? extQuoteQuery.isPending
+        : isV4Route && (quote1.isPending || (route?.kind === "two-hop" && quote2.isPending))));
+
   const isQuoting =
     debouncedIn > 0n &&
-    (inputStale || quote1.isFetching || (route?.kind === "two-hop" && quote2.isFetching));
-  const quoteError = (route?.kind === "two-hop" ? quote1.error ?? quote2.error : quote1.error) as {
-    shortMessage?: string;
-  } | null;
+    (inputStale ||
+      (isExternalRoute
+        ? extQuoteQuery.isFetching
+        : isV4Route && (quote1.isFetching || (route?.kind === "two-hop" && quote2.isFetching))));
+
+  const v4QuoteError = isV4Route
+    ? ((route?.kind === "two-hop" ? quote1.error ?? quote2.error : quote1.error) as {
+        shortMessage?: string;
+      } | null)
+    : null;
+  const extQuoteError = isExternalRoute && extQuoteQuery.isError ? extQuoteQuery.error : null;
 
   const minFinalOut = useMemo(() => {
+    if (isExternalRoute && extQuoteQuery.data && !extQuoteQuery.isError) {
+      try {
+        return BigInt(extQuoteQuery.data.toAmountMin);
+      } catch {
+        // fallback below
+      }
+    }
     if (finalAmountOut === undefined) return 0n;
     return (finalAmountOut * (BPS - BigInt(slippageBps))) / BPS;
-  }, [finalAmountOut, slippageBps]);
+  }, [isExternalRoute, extQuoteQuery.data, extQuoteQuery.isError, finalAmountOut, slippageBps]);
 
-  // Tax breakdown & exchange rate calculation
+  // Tax/fee breakdown & exchange rate calculation
   const breakdown = useMemo(() => {
-    if (!route || !payAsset || !receiveAsset || finalAmountOut === undefined || debouncedIn === 0n) {
+    if (
+      !route ||
+      route.kind === "external-fallback" ||
+      !payAsset ||
+      !receiveAsset ||
+      finalAmountOut === undefined ||
+      debouncedIn === 0n
+    ) {
       return null;
     }
 
@@ -345,7 +478,10 @@ function SwapContent() {
     let taxSummary = "0% (Tax-free)";
     let taxQuoteText: string | null = null;
 
-    if (route.kind === "direct-buy") {
+    if (route.kind === "external-aggregator") {
+      const feePct = extQuoteQuery.data?.feePct ?? 0.25;
+      taxSummary = `${feePct}% (LI.FI · 0% Inktus)`;
+    } else if (route.kind === "direct-buy") {
       const totalBps = route.token.totalFeeBps;
       if (totalBps > 0) {
         const t = previewHookTax(debouncedIn, route.token.taxBps, route.token.protocolBaseFeeBps);
@@ -392,31 +528,45 @@ function SwapContent() {
     }
 
     return { rateForward, rateInverse, taxSummary, taxQuoteText };
-  }, [route, payAsset, receiveAsset, finalAmountOut, debouncedIn, hop1Out]);
+  }, [route, payAsset, receiveAsset, finalAmountOut, debouncedIn, hop1Out, extQuoteQuery.data]);
 
   // Token selector options for "You pay" vs "You receive"
   const selectorOptions = useMemo<TokenSelectOption[]>(() => {
+    const quoteCount = allAssets.filter((a) => a.kind === "quote").length;
+
     if (selectorSide === "pay") {
       return allAssets.map((asset) => {
-        const hasAnyPool =
+        const hasV4Pool =
           asset.kind === "token" ||
           tokens.some((t) => t.quoteCurrency.toLowerCase() === asset.id);
+        const canRouteExternally = asset.kind === "quote" && quoteCount >= 2;
+        const enabled = hasV4Pool || canRouteExternally;
+
+        let routeHint: string;
+        if (asset.tokenInfo) {
+          routeHint = `${asset.tokenInfo.quoteSymbol} pool`;
+        } else if (chainId === EXTERNAL_SWAP_CHAIN_ID) {
+          routeHint = hasV4Pool ? "Direct v4 / LI.FI" : "via LI.FI";
+        } else {
+          routeHint = hasV4Pool ? "Direct v4" : "Uniswap ↗";
+        }
+
         return {
           asset,
           balance: balanceById.get(asset.id),
-          disabled: !hasAnyPool,
-          disabledReason: hasAnyPool ? undefined : "No pools yet",
-          routeHint: asset.tokenInfo ? `${asset.tokenInfo.quoteSymbol} pool` : "Quote asset",
+          disabled: !enabled,
+          disabledReason: enabled ? undefined : "No pools yet",
+          routeHint,
         };
       });
     }
 
-    // "You receive": enable all assets routable from current `payAsset` (direct 1-tx or same-quote 2-step)
+    // "You receive": enable all assets routable from current `payAsset` (LI.FI for quotes on Ink Mainnet, Direct v4 / 2-step for Inktus tokens)
     return allAssets.map((asset) => {
       if (payAsset && asset.id === payAsset.id) {
         return { asset, balance: balanceById.get(asset.id), disabled: true, disabledReason: "Selected" };
       }
-      const r = resolveRoute(payAsset, asset, assetById);
+      const r = resolveRoute(payAsset, asset, assetById, chainId);
       if (!r) {
         const reqPair =
           asset.kind === "token" && asset.tokenInfo
@@ -426,28 +576,44 @@ function SwapContent() {
               : "No direct pool";
         return { asset, balance: balanceById.get(asset.id), disabled: true, disabledReason: reqPair };
       }
+      const routeHint =
+        r.kind === "external-aggregator"
+          ? "via LI.FI"
+          : r.kind === "external-fallback"
+            ? "Uniswap ↗"
+            : r.kind === "two-hop"
+              ? `via ${r.viaQuote.symbol}`
+              : "Direct v4";
       return {
         asset,
         balance: balanceById.get(asset.id),
-        routeHint: r.kind === "two-hop" ? `via ${r.viaQuote.symbol}` : "Direct v4",
+        routeHint,
       };
     });
-  }, [selectorSide, allAssets, tokens, balanceById, payAsset, assetById]);
+  }, [selectorSide, allAssets, tokens, balanceById, payAsset, assetById, chainId]);
 
   const handleSelectPay = useCallback(
     (asset: SwapAsset) => {
       setPayId(asset.id);
       setAmountInText("");
       // Keep current receive if routable; otherwise auto-pick the natural paired asset
-      if (receiveAsset && resolveRoute(asset, receiveAsset, assetById)) return;
+      if (receiveAsset && resolveRoute(asset, receiveAsset, assetById, chainId)) return;
       if (asset.kind === "token" && asset.tokenInfo) {
         setReceiveId(asset.tokenInfo.quoteCurrency.toLowerCase());
       } else {
         const matchTok = tokens.find((t) => t.quoteCurrency.toLowerCase() === asset.id);
-        setReceiveId(matchTok ? matchTok.token.toLowerCase() : "");
+        if (matchTok) {
+          setReceiveId(matchTok.token.toLowerCase());
+          return;
+        }
+        const otherQuotes = allAssets.filter((a) => a.kind === "quote" && a.id !== asset.id);
+        const fallbackQuote = asset.isNative
+          ? otherQuotes.find((q) => q.symbol === "USDC") ?? otherQuotes[0]
+          : otherQuotes.find((q) => q.isNative) ?? otherQuotes[0];
+        setReceiveId(fallbackQuote?.id ?? "");
       }
     },
-    [receiveAsset, assetById, tokens],
+    [receiveAsset, assetById, chainId, tokens, allAssets],
   );
 
   const handleSelectReceive = useCallback((asset: SwapAsset) => {
@@ -496,10 +662,19 @@ function SwapContent() {
     void refetchTokens();
   }, [refetchEth, refetchErc20Bals, refetchPayAllowance, refetchViaAllowance, refetchTokens]);
 
-  // Execute direct 1-tx or 2-step swap through InktusSwapRouter
+  // Execute swap: LI.FI aggregator for quote/stock pairs on Ink Mainnet, or InktusSwapRouter for Inktus tokens
   async function executeSwap() {
     if (!isConnected || !address) return openConnectModal?.();
-    if (!v4 || !route || !payAsset || !receiveAsset || !parsedIn || parsedIn === 0n || finalAmountOut === undefined) {
+    if (
+      !v4 ||
+      !route ||
+      route.kind === "external-fallback" ||
+      !payAsset ||
+      !receiveAsset ||
+      !parsedIn ||
+      parsedIn === 0n ||
+      finalAmountOut === undefined
+    ) {
       return;
     }
 
@@ -507,6 +682,93 @@ function SwapContent() {
       if (walletChainId !== chainId) {
         setStepLabel("Switching network…");
         await switchChainAsync({ chainId });
+      }
+
+      // Quote-to-quote multi-DEX swap via verified LiFiDiamond on Ink Mainnet (57073)
+      if (route.kind === "external-aggregator") {
+        if (chainId !== EXTERNAL_SWAP_CHAIN_ID) return;
+
+        // 1. Approve ERC-20 input strictly to verified LiFiDiamond if allowance is insufficient
+        if (!payAsset.isNative && (payAllowance ?? 0n) < parsedIn) {
+          if (
+            extQuoteQuery.data &&
+            extQuoteQuery.data.approvalAddress.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase()
+          ) {
+            toast.error("Approval target verification failed. Swap cancelled.");
+            return;
+          }
+          setStepLabel(`Approving ${payAsset.symbol}…`);
+          const appReceipt = await runTx(`Approve ${payAsset.symbol}`, () =>
+            writeContractAsync({
+              address: payAsset.address,
+              abi: inktusTokenAbi,
+              functionName: "approve",
+              args: [LIFI_DIAMOND_INK, parsedIn],
+              chainId,
+            }),
+          );
+          if (appReceipt?.status !== "success") return;
+          await refetchPayAllowance();
+        }
+
+        // 2. Always fetch fresh calldata bound to the connected wallet address before signing
+        setStepLabel("Refreshing route…");
+        let freshQuote: ExternalSwapQuote;
+        try {
+          freshQuote = await fetchExternalSwapQuote({
+            chainId,
+            fromToken: payAsset.address,
+            toToken: receiveAsset.address,
+            fromAmount: parsedIn,
+            slippageBps,
+            fromAddress: address,
+            fresh: true,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Failed to refresh swap quote.";
+          toast.error(msg);
+          return;
+        }
+
+        // 3. Client-side defense-in-depth router, approval, token, and value checks
+        let txValue: bigint;
+        try {
+          txValue = BigInt(freshQuote.tx.value || "0");
+        } catch {
+          toast.error("Invalid transaction value returned by quote provider.");
+          return;
+        }
+
+        const expectedValue = payAsset.isNative ? parsedIn : 0n;
+        if (
+          freshQuote.tx.to.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase() ||
+          freshQuote.approvalAddress.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase() ||
+          freshQuote.fromToken.toLowerCase() !== payAsset.address.toLowerCase() ||
+          freshQuote.toToken.toLowerCase() !== receiveAsset.address.toLowerCase() ||
+          freshQuote.fromAmount !== parsedIn.toString() ||
+          !freshQuote.tx.data.startsWith("0x") ||
+          freshQuote.tx.data.length <= 10 ||
+          txValue !== expectedValue
+        ) {
+          toast.error("Router verification failed. Swap cancelled for safety.");
+          return;
+        }
+
+        setStepLabel(`Swapping ${payAsset.symbol} → ${receiveAsset.symbol}…`);
+        const receipt = await runTx(`Swap ${payAsset.symbol} → ${receiveAsset.symbol}`, () =>
+          sendTransactionAsync({
+            to: LIFI_DIAMOND_INK,
+            data: freshQuote.tx.data,
+            value: txValue,
+            chainId,
+          }),
+        );
+
+        if (receipt?.status === "success") {
+          setAmountInText("");
+          refreshAllBalances();
+        }
+        return;
       }
 
       // Approve input ERC-20 for InktusSwapRouter if needed
@@ -695,7 +957,10 @@ function SwapContent() {
   let ctaLabel = "Swap";
   let ctaDisabled = pending;
 
-  if (!isConnected) {
+  if (isExternalFallback) {
+    ctaLabel = "Available on Ink Mainnet / Uniswap";
+    ctaDisabled = true;
+  } else if (!isConnected) {
     ctaLabel = "Connect wallet";
     ctaDisabled = false;
   } else if (wrongNetwork || (walletChainId !== undefined && walletChainId !== chainId)) {
@@ -719,8 +984,8 @@ function SwapContent() {
   } else if (insufficient) {
     ctaLabel = `Insufficient ${payAsset.symbol}`;
     ctaDisabled = true;
-  } else if (isQuoting || finalAmountOut === undefined) {
-    ctaLabel = quoteError ? "Quote unavailable" : "Fetching quote…";
+  } else if (isInitialQuoting || finalAmountOut === undefined) {
+    ctaLabel = v4QuoteError || extQuoteError ? "Quote unavailable" : "Fetching quote…";
     ctaDisabled = true;
   } else if (needsPayApproval) {
     ctaLabel = `Approve ${payAsset.kind === "token" ? `$${payAsset.symbol}` : payAsset.symbol} & Swap`;
@@ -741,21 +1006,36 @@ function SwapContent() {
 
   const payUsdNote =
     parsedIn && parsedIn > 0n
-      ? payAsset?.isNative && liveEthUsd !== null
-        ? formatUsd(parsedIn, liveEthUsd)
-        : payAsset && isStableQuoteSymbol(payAsset.symbol)
-          ? formatUsd(parsedIn, 1, payAsset.decimals)
-          : null
+      ? isExternalRoute && extQuoteQuery.data && !extQuoteQuery.isError && extQuoteQuery.data.fromAmountUSD
+        ? formatUsdString(extQuoteQuery.data.fromAmountUSD)
+        : payAsset?.isNative && liveEthUsd !== null
+          ? formatUsd(parsedIn, liveEthUsd)
+          : payAsset && isStableQuoteSymbol(payAsset.symbol)
+            ? formatUsd(parsedIn, 1, payAsset.decimals)
+            : null
       : null;
 
   const receiveUsdNote =
     finalAmountOut && finalAmountOut > 0n
-      ? receiveAsset?.isNative && liveEthUsd !== null
-        ? formatUsd(finalAmountOut, liveEthUsd)
-        : receiveAsset && isStableQuoteSymbol(receiveAsset.symbol)
-          ? formatUsd(finalAmountOut, 1, receiveAsset.decimals)
-          : null
+      ? isExternalRoute && extQuoteQuery.data && !extQuoteQuery.isError && extQuoteQuery.data.toAmountUSD
+        ? formatUsdString(extQuoteQuery.data.toAmountUSD)
+        : receiveAsset?.isNative && liveEthUsd !== null
+          ? formatUsd(finalAmountOut, liveEthUsd)
+          : receiveAsset && isStableQuoteSymbol(receiveAsset.symbol)
+            ? formatUsd(finalAmountOut, 1, receiveAsset.decimals)
+            : null
       : null;
+
+  const uniswapFallbackUrl =
+    payAsset && receiveAsset ? buildUniswapSwapUrl(payAsset, receiveAsset) : null;
+
+  const routerBadgeLabel = isExternalRoute
+    ? extQuoteQuery.data && !extQuoteQuery.isError
+      ? `LI.FI · ${extQuoteQuery.data.toolName}`
+      : "LI.FI Multi-DEX"
+    : isExternalFallback
+      ? "Uniswap"
+      : "Uniswap v4";
 
   return (
     <div className="mx-auto flex w-full max-w-[468px] flex-col gap-4 py-4 sm:py-8">
@@ -766,7 +1046,7 @@ function SwapContent() {
           <div className="flex items-center gap-2">
             <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-fg">Swap</h1>
             <span className="rounded-full border border-line bg-panel-2 px-2 py-0.5 font-mono text-[11px] font-semibold text-fg-subtle">
-              Uniswap v4
+              {routerBadgeLabel}
             </span>
           </div>
 
@@ -936,7 +1216,28 @@ function SwapContent() {
         </div>
 
         {/* Compact Route & Breakdown Row */}
-        {route && payAsset && receiveAsset && (
+        {route && route.kind === "external-fallback" && payAsset && receiveAsset && uniswapFallbackUrl && (
+          <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-line/70 bg-panel-2/45 px-3.5 py-3 text-xs">
+            <p className="text-fg-muted">
+              In-app multi-DEX routing for quote &amp; stock pairs runs on{" "}
+              <span className="font-semibold text-fg">Ink Mainnet</span>. Swap{" "}
+              <span className="font-mono font-semibold text-fg">
+                {payAsset.symbol} → {receiveAsset.symbol}
+              </span>{" "}
+              externally on Uniswap or switch to Ink Mainnet.
+            </p>
+            <a
+              href={uniswapFallbackUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-2 text-xs font-semibold text-ink-600 transition hover:border-ink-500/60 dark:text-ink-300"
+            >
+              Swap on Uniswap ↗
+            </a>
+          </div>
+        )}
+
+        {route && route.kind !== "external-fallback" && payAsset && receiveAsset && (
           <div className="mt-3 space-y-1.5 rounded-xl border border-line/70 bg-panel-2/45 px-3.5 py-3 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-fg-muted">Rate</span>
@@ -965,26 +1266,36 @@ function SwapContent() {
             <div className="flex items-center justify-between gap-2">
               <span className="text-fg-muted">Route</span>
               <span className="font-mono font-medium text-fg">
-                {route.kind === "two-hop"
-                  ? `${payAsset.symbol} → ${route.viaQuote.symbol} → ${receiveAsset.symbol}`
-                  : `${payAsset.symbol} → ${receiveAsset.symbol} · Direct v4`}
+                {route.kind === "external-aggregator"
+                  ? `${payAsset.symbol} → ${receiveAsset.symbol} · ${
+                      extQuoteQuery.data && !extQuoteQuery.isError
+                        ? `LI.FI (${extQuoteQuery.data.toolName})`
+                        : "via LI.FI"
+                    }`
+                  : route.kind === "two-hop"
+                    ? `${payAsset.symbol} → ${route.viaQuote.symbol} → ${receiveAsset.symbol}`
+                    : `${payAsset.symbol} → ${receiveAsset.symbol} · Direct v4`}
               </span>
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-fg-muted">Swap fee</span>
+              <span className="text-fg-muted">
+                {route.kind === "external-aggregator" ? "Aggregator fee" : "Swap fee"}
+              </span>
               <span className="font-mono text-fg-muted">
                 {breakdown
                   ? breakdown.taxQuoteText
                     ? `${breakdown.taxQuoteText} · ${breakdown.taxSummary}`
                     : breakdown.taxSummary
-                  : route.kind === "direct-buy" || route.kind === "direct-sell"
-                    ? route.token.totalFeeBps > 0
-                      ? route.token.taxBps === 0
-                        ? `${formatTaxBps(route.token.protocolBaseFeeBps)} protocol fee`
-                        : `${formatTaxBps(route.token.totalFeeBps)} (${route.quote.symbol})`
-                      : "0% (Tax-free)"
-                    : "Per-pool swap fee"}
+                  : route.kind === "external-aggregator"
+                    ? "0.25% (LI.FI · 0% Inktus)"
+                    : route.kind === "direct-buy" || route.kind === "direct-sell"
+                      ? route.token.totalFeeBps > 0
+                        ? route.token.taxBps === 0
+                          ? `${formatTaxBps(route.token.protocolBaseFeeBps)} protocol fee`
+                          : `${formatTaxBps(route.token.totalFeeBps)} (${route.quote.symbol})`
+                        : "0% (Tax-free)"
+                      : "Per-pool swap fee"}
               </span>
             </div>
 
@@ -1010,8 +1321,33 @@ function SwapContent() {
               </div>
             )}
 
-            {quoteError && !inputStale && (
-              <p className="pt-1 text-down">{quoteError.shortMessage ?? "Quote unavailable for this amount."}</p>
+            {v4QuoteError && !inputStale && (
+              <p className="pt-1 text-down">{v4QuoteError.shortMessage ?? "Quote unavailable for this amount."}</p>
+            )}
+
+            {extQuoteError && !inputStale && (
+              <div className="space-y-2 border-t border-line/60 pt-2">
+                <p className="text-down">{extQuoteError.message}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void extQuoteQuery.refetch()}
+                    className="inline-flex items-center rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
+                  >
+                    Retry quote
+                  </button>
+                  {uniswapFallbackUrl && (
+                    <a
+                      href={uniswapFallbackUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs font-semibold text-ink-600 transition hover:border-ink-500/60 dark:text-ink-300"
+                    >
+                      Swap on Uniswap ↗
+                    </a>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -1032,9 +1368,10 @@ function SwapContent() {
           {ctaLabel}
         </button>
 
-        {needsPayApproval && !pending && (
+        {needsPayApproval && !pending && !isExternalFallback && (
           <p className="mt-2.5 text-center text-xs text-fg-subtle">
-            Requires a one-time ERC-20 approval for <span className="font-mono">InktusSwapRouter</span> before swapping.
+            Requires a one-time ERC-20 approval for{" "}
+            <span className="font-mono">{isExternalRoute ? "LiFiDiamond" : "InktusSwapRouter"}</span> before swapping.
           </p>
         )}
       </div>
