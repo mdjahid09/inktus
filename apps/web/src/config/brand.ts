@@ -2,9 +2,9 @@ export const BRAND = {
   name: "Inktus",
   badge: "L2",
   ticker: "$INKTUS",
-  tagline: "Direct Uniswap v4 token launches on Ink. Permanent liquidity, optional creator tax.",
+  tagline: "Perpetuals, Spot & AI Trading Terminal on Ink L2.",
   description:
-    "Launch and trade tokens directly on Uniswap v4 pools on Ink L2 with permanently locked liquidity, multi-pair support, and optional 80/20 creator taxes.",
+    "Trade perpetuals up to 50x, spot crypto & tokenized equities, live Ink DEX markets, and AI trading insights on Ink L2.",
   themeStorageKey: "inktus-theme",
   watchlistStorageKey: "inktus-watchlist",
   fallbackEthUsd: 3200,

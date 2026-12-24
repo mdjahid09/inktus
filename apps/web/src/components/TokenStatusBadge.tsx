@@ -25,7 +25,7 @@ export function TokenStatusBadge({ address, size = "sm" }: Props) {
   return (
     <span
       title="Verified official token contract"
-      className={`inline-flex shrink-0 items-center rounded-full border border-ink-500/30 bg-[#7C3AED] font-bold leading-none text-white shadow-xs dark:border-ink-400/40 dark:bg-[#9D4EDD] ${pill}`}
+      className={`inline-flex shrink-0 items-center rounded-full border border-[#BC8AFF]/40 bg-gradient-to-r from-[#8F3BFF] to-[#6D28D9] font-bold leading-none text-white shadow-[0_0_12px_rgba(143,59,255,0.45)] ${pill}`}
     >
       <svg
         width={icon}

@@ -1,468 +1,587 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { formatEther } from "viem";
-import { useTokens, type V4TokenInfo } from "@/hooks/useTokens";
-import { useTradeLogs } from "@/hooks/useTradeLogs";
-import { useWatchlist } from "@/hooks/useWatchlist";
-import { useEthPrice } from "@/hooks/useEthPrice";
-import { TrendingCarousel, type TrendingItem } from "@/components/TrendingCarousel";
-import { TokenCard, TokenListRow, type TokenBadge } from "@/components/TokenCard";
+import { useMemo, useState } from "react";
 import { PairLogo } from "@/components/PairLogo";
-import { QuickBuyModal } from "@/components/QuickBuyModal";
-import { isHiddenToken } from "@/config/tokenBadges";
-import { getPairLogoMeta } from "@/contracts/v4Config";
-import { DEFAULT_CHAIN_ID, getChain } from "@/lib/chains";
+import { useDexTokens } from "@/hooks/useDexTokens";
+import { computePricePrecision } from "@/lib/dexTokens";
+import { shortAddress } from "@/lib/format";
+import {
+  fmtCompactUsd,
+  fmtPrice,
+  PERP_MARKETS,
+  SPOT_MARKETS,
+} from "@/lib/showcaseMarkets";
 
-type ExploreTab = "mcap" | "volume" | "new" | "active" | "taxfree" | "live";
+type MarketsTab = "perp" | "spot" | "dex";
 
-const TABS: { id: ExploreTab; label: string }[] = [
-  { id: "mcap", label: "Market cap" },
-  { id: "volume", label: "Volume" },
-  { id: "new", label: "New" },
-  { id: "active", label: "Active" },
-  { id: "taxfree", label: "Tax-free" },
-  { id: "live", label: "Live" },
-];
-
-export default function ExplorePage() {
-  const { tokens, isLoading, v4, chainId, error, refetch } = useTokens();
-  const { isWatched, toggleWatchlist } = useWatchlist();
-  const ethUsd = useEthPrice();
-
-  const [activeTab, setActiveTab] = useState<ExploreTab>("mcap");
+export default function MarketsHomePage() {
+  const [tab, setTab] = useState<MarketsTab>("perp");
   const [search, setSearch] = useState("");
-  const [pair, setPair] = useState<string>("any");
-  const [pairOpen, setPairOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-  const [quickBuyToken, setQuickBuyToken] = useState<V4TokenInfo | null>(null);
-  const pairMenuRef = useRef<HTMLDivElement>(null);
+  const { pairs: dexPairs, source: dexSource, isLive: dexIsLive, isFetching: dexFetching, refetch: refetchDex } =
+    useDexTokens();
 
-  const pairOptions = useMemo(
-    () => [
-      { id: "any", label: "Any pair" },
-      ...(v4?.quoteCurrencies.map((q) => ({ id: q.id, label: q.symbol })) ?? [
-        { id: "ETH", label: "ETH" },
-        { id: "wNVDAx", label: "wNVDAx" },
-      ]),
-    ],
-    [v4],
+  const totalPerpVol = useMemo(
+    () => PERP_MARKETS.reduce((acc, m) => acc + m.volume24hUsd, 0),
+    [],
+  );
+  const totalOpenInterest = useMemo(
+    () => PERP_MARKETS.reduce((acc, m) => acc + m.openInterestUsd, 0),
+    [],
+  );
+  const totalDexLiquidity = useMemo(
+    () => dexPairs.reduce((acc, p) => acc + p.liquidityUsd, 0),
+    [dexPairs],
   );
 
-  useEffect(() => {
-    if (!pairOpen) return;
-    const onOutside = (e: MouseEvent) => {
-      if (pairMenuRef.current && !pairMenuRef.current.contains(e.target as Node)) setPairOpen(false);
-    };
-    window.addEventListener("mousedown", onOutside);
-    return () => window.removeEventListener("mousedown", onOutside);
-  }, [pairOpen]);
+  const q = search.trim().toLowerCase();
 
-  // 24h Uniswap v4 swap logs for volume, activity timestamps, 24h % change, and real sparklines
-  const { data: tradesData, refetch: refetchTrades } = useTradeLogs({
-    chainId,
-    v4,
-    tokens,
-    lookbackSeconds: 86_400,
-    refetchInterval: 5_000,
-  });
+  const filteredPerps = useMemo(() => {
+    if (!q) return PERP_MARKETS;
+    return PERP_MARKETS.filter(
+      (m) =>
+        m.pair.toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q),
+    );
+  }, [q]);
 
-  const { volume, tradeCounts, lastTradeAt, sparklines, change24h } = useMemo(() => {
-    const volMap = new Map<string, bigint>();
-    const countMap = new Map<string, number>();
-    const lastMap = new Map<string, number>();
-    const priceMap = new Map<string, number[]>();
-    const firstPriceMap = new Map<string, bigint>();
+  const filteredSpot = useMemo(() => {
+    if (!q) return SPOT_MARKETS;
+    return SPOT_MARKETS.filter(
+      (m) =>
+        m.pair.toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q),
+    );
+  }, [q]);
 
-    for (const t of tradesData?.trades ?? []) {
-      const k = t.token.toLowerCase();
-      volMap.set(k, (volMap.get(k) ?? 0n) + t.quoteAmount);
-      countMap.set(k, (countMap.get(k) ?? 0) + 1);
-      lastMap.set(k, Math.max(lastMap.get(k) ?? 0, t.timestamp));
-      if (!firstPriceMap.has(k)) firstPriceMap.set(k, t.price);
-      const arr = priceMap.get(k) ?? [];
-      arr.push(Number(formatEther(t.price)));
-      priceMap.set(k, arr);
-    }
+  const filteredDex = useMemo(() => {
+    if (!q) return dexPairs;
+    return dexPairs.filter(
+      (p) =>
+        p.pair.toLowerCase().includes(q) ||
+        p.baseName.toLowerCase().includes(q) ||
+        p.dexName.toLowerCase().includes(q) ||
+        p.pairAddress.toLowerCase().includes(q) ||
+        p.baseAddress.toLowerCase().includes(q),
+    );
+  }, [dexPairs, q]);
 
-    const changeMap = new Map<string, number>();
-    for (const tok of tokens) {
-      const k = tok.token.toLowerCase();
-      const first = firstPriceMap.get(k);
-      if (first && first > 0n) {
-        const pct = Number(((tok.price - first) * 10_000n) / first) / 100;
-        changeMap.set(k, pct);
-      } else if (tok.initialPrice > 0 && tok.price > 0n) {
-        const cur = Number(formatEther(tok.price));
-        const pct = ((cur - tok.initialPrice) / tok.initialPrice) * 100;
-        changeMap.set(k, Number.isFinite(pct) && Math.abs(pct) < 100_000 ? pct : 0);
-      } else {
-        changeMap.set(k, 0);
-      }
-    }
-
-    return {
-      volume: volMap,
-      tradeCounts: countMap,
-      lastTradeAt: lastMap,
-      sparklines: priceMap,
-      change24h: changeMap,
-    };
-  }, [tradesData, tokens]);
-
-  // Filter out addresses listed in HIDDEN_TOKENS (strictly by lowercase contract address)
-  const visibleTokens = useMemo(
-    () => tokens.filter((t) => !isHiddenToken(t.token)),
-    [tokens],
-  );
-
-  // Trending carousel items strictly from live v4 chain data
-  const trendingItems = useMemo<TrendingItem[]>(() => {
-    const ranked = [...visibleTokens].sort((a, b) => {
-      const ca = tradeCounts.get(a.token.toLowerCase()) ?? 0;
-      const cb = tradeCounts.get(b.token.toLowerCase()) ?? 0;
-      if (cb !== ca) return cb - ca;
-      const va = volume.get(a.token.toLowerCase()) ?? 0n;
-      const vb = volume.get(b.token.toLowerCase()) ?? 0n;
-      if (vb !== va) return vb > va ? 1 : -1;
-      if (b.marketCap !== a.marketCap) return b.marketCap > a.marketCap ? 1 : -1;
-      return b.launchedAt - a.launchedAt;
-    });
-
-    return ranked.slice(0, 12).map((info, idx) => ({
-      info,
-      rank: idx + 1,
-      change24h: change24h.get(info.token.toLowerCase()) ?? 0,
-    }));
-  }, [visibleTokens, volume, tradeCounts, change24h]);
-
-  const topTrendingAddr = trendingItems[0]?.info.token.toLowerCase() ?? "";
-  const nowSec = Math.floor(Date.now() / 1000);
-
-  const getBadges = (t: V4TokenInfo): TokenBadge[] => {
-    const out: TokenBadge[] = [];
-    const k = t.token.toLowerCase();
-    const vol = volume.get(k) ?? 0n;
-
-    if (k === topTrendingAddr) out.push({ label: "🔥 Top #1", tone: "top" });
-    else if (vol > 0n && (tradeCounts.get(k) ?? 0) >= 2) {
-      out.push({ label: "📈 Trending", tone: "trending" });
-    } else if (nowSec - t.launchedAt < 86_400) {
-      out.push({ label: "New", tone: "new" });
-    }
-    return out;
-  };
-
-  const getSparkline = (t: V4TokenInfo): number[] => {
-    const pts = sparklines.get(t.token.toLowerCase());
-    if (!pts || pts.length < 2) return [];
-    return pts.slice(-24);
-  };
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    let list = visibleTokens.filter((t) => {
-      const matchesPair = pair === "any" || t.quoteSymbol.toLowerCase() === pair.toLowerCase();
-      if (!matchesPair) return false;
-      if (activeTab === "taxfree" && t.taxBps > 0) return false;
-      if (!q) return true;
-      return (
-        t.name.toLowerCase().includes(q) ||
-        t.symbol.toLowerCase().includes(q) ||
-        t.token.toLowerCase() === q ||
-        t.quoteSymbol.toLowerCase().includes(q)
-      );
-    });
-
-    const vol = (t: V4TokenInfo) => volume.get(t.token.toLowerCase()) ?? 0n;
-    const last = (t: V4TokenInfo) => lastTradeAt.get(t.token.toLowerCase()) ?? 0;
-    const count = (t: V4TokenInfo) => tradeCounts.get(t.token.toLowerCase()) ?? 0;
-    const sorted = [...list];
-
-    if (activeTab === "mcap") {
-      sorted.sort((a, b) => (b.marketCap === a.marketCap ? b.launchedAt - a.launchedAt : b.marketCap > a.marketCap ? 1 : -1));
-    } else if (activeTab === "volume") {
-      sorted.sort((a, b) => (vol(b) === vol(a) ? (b.marketCap > a.marketCap ? 1 : -1) : vol(b) > vol(a) ? 1 : -1));
-    } else if (activeTab === "new" || activeTab === "taxfree") {
-      sorted.sort((a, b) => b.launchedAt - a.launchedAt);
-    } else if (activeTab === "active" || activeTab === "live") {
-      sorted.sort((a, b) => {
-        const diff = last(b) - last(a);
-        if (diff !== 0) return diff;
-        const cDiff = count(b) - count(a);
-        if (cDiff !== 0) return cDiff;
-        return b.launchedAt - a.launchedAt;
-      });
-    }
-    return sorted;
-  }, [visibleTokens, search, pair, activeTab, volume, lastTradeAt, tradeCounts]);
-
-  const currentPairLabel = pairOptions.find((p) => p.id === pair)?.label ?? "Any pair";
+  const dexSourceLabel =
+    dexSource === "geckoterminal"
+      ? "GeckoTerminal Live"
+      : dexSource === "dexscreener"
+        ? "DexScreener Live"
+        : "Ink DEX Snapshot";
 
   return (
-    <div className="space-y-6">
-      {/* Minimal Trending Horizontal Carousel */}
-      <TrendingCarousel items={trendingItems} ethUsd={ethUsd} loading={isLoading} />
-
-      {/* Clean Underline Tab Bar & Right-Side Controls */}
-      <section className="flex flex-col gap-3 border-b border-line lg:flex-row lg:items-end lg:justify-between">
+    <div className="space-y-6 pb-8">
+      {/* Cinematic Terminal Hero Spotlight */}
+      <section className="relative overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/65 p-5 sm:p-7 backdrop-blur-md shadow-[0_8px_40px_rgba(4,1,10,0.6)]">
         <div
-          role="tablist"
-          aria-label="Token discovery tabs"
-          className="no-scrollbar -mx-4 -mb-px flex flex-nowrap items-center gap-5 overflow-x-auto scroll-px-3 snap-x snap-proximity px-3 sm:mx-0 sm:px-0 sm:scroll-px-0 sm:gap-7"
-        >
-          {TABS.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                type="button"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative shrink-0 snap-start whitespace-nowrap pb-3.5 text-[15px] sm:text-base transition cursor-pointer ${
-                  active ? "font-bold text-fg" : "font-medium text-fg-muted hover:text-fg"
-                }`}
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-[#8F3BFF]/18 blur-[90px]"
+        />
+        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-2xl space-y-3">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#8F3BFF]/35 bg-[#8F3BFF]/15 px-3 py-1 text-xs font-semibold text-[#D4B3FF]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#10B981] shadow-[0_0_8px_rgba(16,185,129,0.9)]" />
+              Ink L2 Trading Terminal · Perps · Spot · AI Agent
+            </div>
+            <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+              Perpetuals, Spot &amp; Live Ink DEX Markets
+            </h1>
+            <p className="text-sm sm:text-base text-[#9D8BB5]">
+              Trade up to 50x perpetuals, tokenized equities, and live Ink DEX liquidity with an integrated AI market copilot.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <Link
+                href="/perp"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#7B2CBF] to-[#5A189A] px-5 text-sm font-bold text-white shadow-[0_0_22px_rgba(123,44,191,0.45)] transition hover:brightness-110"
               >
-                {tab.label}
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full bg-ink-500 dark:bg-ink-400"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Right controls: Search + Any pair dropdown + List/Grid toggle */}
-        <div className="flex flex-wrap items-center gap-2.5 pb-2.5 lg:flex-nowrap">
-          <div className="relative min-w-0 flex-1 sm:min-w-[180px] sm:w-64 sm:flex-none">
-            <input
-              className="input h-10 rounded-full pl-10 pr-3.5 text-sm"
-              placeholder="Search tokens..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            <svg
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-subtle"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <circle cx="11" cy="11" r="8" />
-              <path d="m21 21-4.3-4.3" />
-            </svg>
+                Trade Perpetuals
+              </Link>
+              <Link
+                href="/spot"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-[#2D194E] bg-[#150A27]/85 px-5 text-sm font-semibold text-white transition hover:border-[#8F3BFF]/60 hover:bg-[#1B0B30]"
+              >
+                Spot Terminal
+              </Link>
+              <Link
+                href="/agent"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-[#8F3BFF]/35 bg-[#8F3BFF]/15 px-5 text-sm font-semibold text-[#E8D9FF] transition hover:border-[#8F3BFF]/70 hover:bg-[#8F3BFF]/25"
+              >
+                Ask Inktus Agent →
+              </Link>
+            </div>
           </div>
 
-          {/* Any pair dropdown pill (All / ETH / wNVDAx) */}
-          <div ref={pairMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setPairOpen((v) => !v)}
-              aria-haspopup="listbox"
-              aria-expanded={pairOpen}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-panel px-4 text-sm font-medium text-fg transition hover:border-ink-500/60 cursor-pointer"
-            >
-              {pair !== "any" && (() => {
-                const m = getPairLogoMeta(currentPairLabel);
-                return m.logo ? <PairLogo logo={m.logo} symbol={currentPairLabel} padded={m.padded} size={18} /> : null;
-              })()}
-              <span>{currentPairLabel}</span>
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                className={`text-fg-subtle transition-transform ${pairOpen ? "rotate-180" : ""}`}
-              >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
-
-            {pairOpen && (
-              <div
-                role="listbox"
-                className="absolute right-0 z-30 mt-1.5 w-44 overflow-hidden rounded-xl border border-line bg-panel p-1 shadow-xl"
-              >
-                {pairOptions.map((opt) => {
-                  const m = opt.id !== "any" ? getPairLogoMeta(opt.label) : {};
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="option"
-                      aria-selected={pair === opt.id}
-                      onClick={() => {
-                        setPair(opt.id);
-                        setPairOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition cursor-pointer ${
-                        pair === opt.id
-                          ? "bg-ink-500/12 font-semibold text-ink-600 dark:bg-ink-400/18 dark:text-ink-200"
-                          : "text-fg-muted hover:bg-panel-2 hover:text-fg"
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        {m.logo && <PairLogo logo={m.logo} symbol={opt.label} padded={m.padded} size={18} />}
-                        <span>{opt.label}</span>
-                      </span>
-                      {pair === opt.id && <span className="text-ink-500 dark:text-ink-400">✓</span>}
-                    </button>
-                  );
-                })}
+          {/* Right KPI Tiles */}
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3 lg:w-[410px] shrink-0">
+            <div className="rounded-xl border border-[#261542] bg-[#150A27]/80 p-3.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#64557A]">
+                24h Perp Vol
               </div>
-            )}
-          </div>
-
-          {/* List / Grid view toggle */}
-          <div className="flex h-10 items-center rounded-full border border-line bg-panel p-0.5">
-            <button
-              type="button"
-              onClick={() => setViewMode("list")}
-              aria-label="List view"
-              title="List view"
-              className={`grid h-8 w-9 place-items-center rounded-full transition cursor-pointer ${
-                viewMode === "list"
-                  ? "bg-ink-500 text-white dark:bg-ink-400"
-                  : "text-fg-subtle hover:text-fg"
-              }`}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <line x1="4" y1="6" x2="20" y2="6" />
-                <line x1="4" y1="12" x2="20" y2="12" />
-                <line x1="4" y1="18" x2="20" y2="18" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("grid")}
-              aria-label="Grid view"
-              title="Grid view"
-              className={`grid h-8 w-9 place-items-center rounded-full transition cursor-pointer ${
-                viewMode === "grid"
-                  ? "bg-ink-500 text-white dark:bg-ink-400"
-                  : "text-fg-subtle hover:text-fg"
-              }`}
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <rect x="3" y="3" width="7" height="7" rx="1.2" />
-                <rect x="14" y="3" width="7" height="7" rx="1.2" />
-                <rect x="3" y="14" width="7" height="7" rx="1.2" />
-                <rect x="14" y="14" width="7" height="7" rx="1.2" />
-              </svg>
-            </button>
+              <div className="mt-1 font-mono text-base sm:text-lg font-extrabold text-white">
+                {fmtCompactUsd(totalPerpVol)}
+              </div>
+              <div className="mt-0.5 text-[11px] font-semibold text-[#10B981]">Up to 50x</div>
+            </div>
+            <div className="rounded-xl border border-[#261542] bg-[#150A27]/80 p-3.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#64557A]">
+                Open Interest
+              </div>
+              <div className="mt-1 font-mono text-base sm:text-lg font-extrabold text-white">
+                {fmtCompactUsd(totalOpenInterest)}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[#9D8BB5]">{PERP_MARKETS.length} markets</div>
+            </div>
+            <div className="rounded-xl border border-[#261542] bg-[#150A27]/80 p-3.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#64557A]">
+                Ink DEX TVL
+              </div>
+              <div className="mt-1 font-mono text-base sm:text-lg font-extrabold text-white">
+                {fmtCompactUsd(totalDexLiquidity)}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#D4B3FF]">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    dexIsLive ? "bg-[#10B981]" : "bg-[#8F3BFF]"
+                  }`}
+                />
+                {dexPairs.length} pools
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Token Grid or List */}
-      {!v4 ? (
-        <Empty
-          title="Uniswap v4 not configured on this network"
-          body={`Switch your wallet to ${getChain(DEFAULT_CHAIN_ID).name} to explore live v4 pools.`}
-        />
-      ) : error ? (
-        <Empty title="Could not load pools" body={(error as { shortMessage?: string }).shortMessage ?? error.message} />
-      ) : isLoading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="card h-64 animate-pulse" />
-          ))}
+      {/* Featured Perpetual Markets Cards (Perp First) */}
+      <section aria-label="Featured perpetual markets" className="space-y-3">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+            Top Perpetual Markets
+          </h2>
+          <Link
+            href="/perp"
+            className="text-xs sm:text-sm font-semibold text-[#BC8AFF] transition hover:text-white"
+          >
+            Open Perp Terminal →
+          </Link>
         </div>
-      ) : filtered.length === 0 ? (
-        <Empty
-          title={tokens.length === 0 ? "No tokens launched yet" : "No tokens match your filter"}
-          body={
-            tokens.length === 0
-              ? "Be the first to launch a Direct Uniswap v4 token on Inktus."
-              : "Try a different tab, quote pair, name, ticker, or contract address."
-          }
-          cta={tokens.length === 0 ? { href: "/launch", label: "Launch First Token" } : undefined}
-        />
-      ) : viewMode === "grid" ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((t) => (
-            <TokenCard
-              key={t.token}
-              info={t}
-              volume24h={volume.get(t.token.toLowerCase()) ?? 0n}
-              sparklinePoints={getSparkline(t)}
-              badges={getBadges(t)}
-              ethUsd={ethUsd}
-              watched={isWatched(t.token)}
-              onToggleWatch={() => toggleWatchlist(t.token, { label: `$${t.symbol}` })}
-              onQuickBuy={() => setQuickBuyToken(t)}
-            />
-          ))}
+
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          {PERP_MARKETS.slice(0, 4).map((m) => {
+            const up = m.change24h >= 0;
+            return (
+              <Link
+                key={m.id}
+                href={`/perp?market=${encodeURIComponent(m.id)}`}
+                className="group flex flex-col justify-between gap-3 rounded-2xl border border-[#261542] bg-[#120722]/60 p-4 backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-[#8F3BFF]/50 hover:shadow-[0_4px_25px_rgba(143,59,255,0.14)]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={30} />
+                    <div className="min-w-0">
+                      <div className="truncate font-display text-base font-extrabold text-white transition group-hover:text-[#D4B3FF]">
+                        {m.pair}
+                      </div>
+                      <div className="truncate text-[11px] text-[#64557A]">{m.name}</div>
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-md border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#D4B3FF]">
+                    {m.maxLeverage}x
+                  </span>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-mono text-lg font-extrabold text-white">
+                    ${fmtPrice(m.markPrice, m.priceDecimals)}
+                  </span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-xs font-bold ${
+                      up
+                        ? "border border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                        : "border border-[#F43F5E]/30 bg-[#F43F5E]/15 text-[#F43F5E]"
+                    }`}
+                  >
+                    {up ? "+" : ""}
+                    {m.change24h.toFixed(2)}%
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-[#261542]/80 pt-2.5 font-mono text-[11px] text-[#9D8BB5]">
+                  <span>Vol {fmtCompactUsd(m.volume24hUsd)}</span>
+                  <span className={m.fundingRate8h >= 0 ? "text-[#10B981]" : "text-[#F43F5E]"}>
+                    FR {m.fundingRate8h >= 0 ? "+" : ""}
+                    {m.fundingRate8h.toFixed(4)}%
+                  </span>
+                </div>
+              </Link>
+            );
+          })}
         </div>
-      ) : (
-        <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm sm:text-base">
-              <thead className="bg-panel-2/70 text-xs font-semibold uppercase tracking-wider text-fg-subtle">
-                <tr>
-                  <th className="px-4 py-3">Token</th>
-                  <th className="px-4 py-3">Price</th>
-                  <th className="hidden px-4 py-3 sm:table-cell">Market Cap</th>
-                  <th className="hidden px-4 py-3 md:table-cell">24h Volume</th>
-                  <th className="hidden px-4 py-3 lg:table-cell">Trend</th>
-                  <th className="px-4 py-3">Pool</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((t) => (
-                  <TokenListRow
-                    key={t.token}
-                    info={t}
-                    volume24h={volume.get(t.token.toLowerCase()) ?? 0n}
-                    sparklinePoints={getSparkline(t)}
-                    badges={getBadges(t)}
-                    ethUsd={ethUsd}
-                    watched={isWatched(t.token)}
-                    onToggleWatch={() => toggleWatchlist(t.token, { label: `$${t.symbol}` })}
-                    onQuickBuy={() => setQuickBuyToken(t)}
-                  />
-                ))}
-              </tbody>
-            </table>
+      </section>
+
+      {/* Unified Markets Table: Perpetuals | Spot | Ink DEX (Live) */}
+      <section className="space-y-3">
+        <div className="flex flex-col gap-3 border-b border-[#23143B] lg:flex-row lg:items-end lg:justify-between">
+          <div
+            role="tablist"
+            aria-label="Market categories"
+            className="no-scrollbar -mx-4 -mb-px flex flex-nowrap items-center gap-6 overflow-x-auto scroll-px-3 snap-x snap-proximity px-3 sm:mx-0 sm:px-0"
+          >
+            {(
+              [
+                { id: "perp", label: "Perpetuals", count: PERP_MARKETS.length },
+                { id: "spot", label: "Spot", count: SPOT_MARKETS.length },
+                { id: "dex", label: "Ink DEX (Live)", count: dexPairs.length },
+              ] as const
+            ).map((t) => {
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  role="tab"
+                  type="button"
+                  aria-selected={active}
+                  onClick={() => setTab(t.id)}
+                  className={`relative flex shrink-0 snap-start items-center gap-2 whitespace-nowrap pb-3.5 text-[15px] sm:text-base transition cursor-pointer ${
+                    active ? "font-bold text-white" : "font-medium text-[#9D8BB5] hover:text-white"
+                  }`}
+                >
+                  <span>{t.label}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                      active
+                        ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-[#D4B3FF]"
+                        : "bg-[#150A27] text-[#64557A]"
+                    }`}
+                  >
+                    {t.count}
+                  </span>
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full bg-[#8F3BFF] shadow-[0_0_12px_rgba(143,59,255,0.8)]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pb-2.5">
+            {tab === "dex" && (
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#2D194E] bg-[#150A27]/90 px-3 py-1.5 text-xs">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    dexIsLive
+                      ? "bg-[#10B981] shadow-[0_0_8px_rgba(16,185,129,0.85)]"
+                      : "bg-[#8F3BFF]"
+                  }`}
+                />
+                <span className="font-semibold text-[#D4B3FF]">{dexSourceLabel}</span>
+                <button
+                  type="button"
+                  onClick={() => void refetchDex()}
+                  disabled={dexFetching}
+                  className="ml-1 text-[#9D8BB5] transition hover:text-white disabled:opacity-50 cursor-pointer"
+                  title="Refresh Ink DEX feed"
+                >
+                  {dexFetching ? "Syncing…" : "Refresh"}
+                </button>
+              </div>
+            )}
+
+            <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
+              <input
+                className="input h-10 rounded-full border-[#2D194E] bg-[#150A27] pl-10 pr-3.5 text-sm text-white placeholder:text-[#64557A] focus:border-[#8F3BFF]"
+                placeholder={
+                  tab === "dex" ? "Search pair, DEX, or address..." : "Search markets..."
+                }
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <svg
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64557A]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+            </div>
           </div>
         </div>
-      )}
 
-      {/* Quick Buy Modal */}
-      {quickBuyToken && v4 && (
-        <QuickBuyModal
-          info={quickBuyToken}
-          v4={v4}
-          chainId={chainId}
-          onClose={() => setQuickBuyToken(null)}
-          onSuccess={() => {
-            void refetch();
-            void refetchTrades();
-          }}
-        />
-      )}
-    </div>
-  );
-}
+        {/* Table Surface */}
+        <div className="overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/60 backdrop-blur-sm">
+          <div className="overflow-x-auto">
+            {tab === "perp" && (
+              <table className="w-full min-w-[720px] text-left text-sm">
+                <thead className="border-b border-[#261542] bg-[#150A27]/70 text-xs font-semibold uppercase tracking-wider text-[#64557A]">
+                  <tr>
+                    <th className="px-4 py-3">Market</th>
+                    <th className="px-4 py-3 text-right">Mark Price</th>
+                    <th className="px-4 py-3 text-right">24h Change</th>
+                    <th className="px-4 py-3 text-right">8h Funding</th>
+                    <th className="px-4 py-3 text-right">Open Interest</th>
+                    <th className="px-4 py-3 text-right">24h Volume</th>
+                    <th className="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#261542]/70 font-mono">
+                  {filteredPerps.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center font-sans text-sm text-[#64557A]">
+                        No perpetual markets match &ldquo;{search}&rdquo;.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPerps.map((m) => {
+                      const up = m.change24h >= 0;
+                      return (
+                        <tr key={m.id} className="transition hover:bg-[#150A27]/70">
+                          <td className="px-4 py-3.5 font-sans">
+                            <Link
+                              href={`/perp?market=${encodeURIComponent(m.id)}`}
+                              className="flex items-center gap-3"
+                            >
+                              <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={32} />
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-white hover:text-[#D4B3FF]">{m.pair}</span>
+                                  <span className="rounded border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#D4B3FF]">
+                                    {m.maxLeverage}x
+                                  </span>
+                                </div>
+                                <div className="text-xs text-[#64557A]">{m.name}</div>
+                              </div>
+                            </Link>
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-bold text-white">
+                            ${fmtPrice(m.markPrice, m.priceDecimals)}
+                          </td>
+                          <td
+                            className={`px-4 py-3.5 text-right font-bold ${
+                              up ? "text-[#10B981]" : "text-[#F43F5E]"
+                            }`}
+                          >
+                            {up ? "+" : ""}
+                            {m.change24h.toFixed(2)}%
+                          </td>
+                          <td
+                            className={`px-4 py-3.5 text-right text-xs font-semibold ${
+                              m.fundingRate8h >= 0 ? "text-[#10B981]" : "text-[#F43F5E]"
+                            }`}
+                          >
+                            {m.fundingRate8h >= 0 ? "+" : ""}
+                            {m.fundingRate8h.toFixed(4)}%
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                            {fmtCompactUsd(m.openInterestUsd)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                            {fmtCompactUsd(m.volume24hUsd)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-sans">
+                            <Link
+                              href={`/perp?market=${encodeURIComponent(m.id)}`}
+                              className="btn-primary px-4 py-1.5 text-xs"
+                            >
+                              Trade
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            )}
 
-function Empty({ title, body, cta }: { title: string; body: string; cta?: { href: string; label: string } }) {
-  return (
-    <div className="card flex flex-col items-center gap-2.5 px-6 py-16 text-center">
-      <div className="text-lg font-bold text-fg">{title}</div>
-      <div className="max-w-md text-sm text-fg-muted">{body}</div>
-      {cta && (
-        <Link href={cta.href} className="btn-primary mt-2">
-          {cta.label}
-        </Link>
-      )}
+            {tab === "spot" && (
+              <table className="w-full min-w-[680px] text-left text-sm">
+                <thead className="border-b border-[#261542] bg-[#150A27]/70 text-xs font-semibold uppercase tracking-wider text-[#64557A]">
+                  <tr>
+                    <th className="px-4 py-3">Market</th>
+                    <th className="px-4 py-3 text-right">Price</th>
+                    <th className="px-4 py-3 text-right">24h Change</th>
+                    <th className="px-4 py-3 text-right">24h High / Low</th>
+                    <th className="px-4 py-3 text-right">24h Volume</th>
+                    <th className="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#261542]/70 font-mono">
+                  {filteredSpot.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center font-sans text-sm text-[#64557A]">
+                        No spot markets match &ldquo;{search}&rdquo;.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredSpot.map((m) => {
+                      const up = m.change24h >= 0;
+                      return (
+                        <tr key={m.id} className="transition hover:bg-[#150A27]/70">
+                          <td className="px-4 py-3.5 font-sans">
+                            <Link
+                              href={`/spot?market=${encodeURIComponent(m.id)}`}
+                              className="flex items-center gap-3"
+                            >
+                              <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={32} />
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-white hover:text-[#D4B3FF]">{m.pair}</span>
+                                  <span className="rounded border border-[#2D194E] bg-[#150A27] px-1.5 py-0.5 text-[10px] font-semibold text-[#9D8BB5]">
+                                    {m.category}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-[#64557A]">{m.name}</div>
+                              </div>
+                            </Link>
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-bold text-white">
+                            ${fmtPrice(m.price, m.priceDecimals)}
+                          </td>
+                          <td
+                            className={`px-4 py-3.5 text-right font-bold ${
+                              up ? "text-[#10B981]" : "text-[#F43F5E]"
+                            }`}
+                          >
+                            {up ? "+" : ""}
+                            {m.change24h.toFixed(2)}%
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-xs text-[#9D8BB5]">
+                            ${fmtPrice(m.high24h, m.priceDecimals)} / ${fmtPrice(m.low24h, m.priceDecimals)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                            {fmtCompactUsd(m.volume24hUsd)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-sans">
+                            <Link
+                              href={`/spot?market=${encodeURIComponent(m.id)}`}
+                              className="btn-primary px-4 py-1.5 text-xs"
+                            >
+                              Trade
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            )}
+
+            {tab === "dex" && (
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead className="border-b border-[#261542] bg-[#150A27]/70 text-xs font-semibold uppercase tracking-wider text-[#64557A]">
+                  <tr>
+                    <th className="px-4 py-3">Ink DEX Pair (Read-Only)</th>
+                    <th className="px-4 py-3">DEX</th>
+                    <th className="px-4 py-3 text-right">Price (USD)</th>
+                    <th className="px-4 py-3 text-right">24h Change</th>
+                    <th className="px-4 py-3 text-right">24h Volume</th>
+                    <th className="px-4 py-3 text-right">Liquidity</th>
+                    <th className="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#261542]/70 font-mono">
+                  {filteredDex.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center font-sans text-sm text-[#64557A]">
+                        No Ink DEX pairs match &ldquo;{search}&rdquo;.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredDex.map((p) => {
+                      const up = p.change24h >= 0;
+                      const { priceDecimals } = computePricePrecision(p.priceUsd);
+                      return (
+                        <tr key={p.id} className="transition hover:bg-[#150A27]/70">
+                          <td className="px-4 py-3.5 font-sans">
+                            <div className="flex items-center gap-3">
+                              <PairLogo
+                                logo={p.logo}
+                                symbol={p.baseSymbol}
+                                padded={p.logoPadded}
+                                size={32}
+                              />
+                              <div className="min-w-0">
+                                <Link
+                                  href={`/spot?market=${encodeURIComponent(p.id)}`}
+                                  className="font-bold text-white hover:text-[#D4B3FF]"
+                                >
+                                  {p.pair}
+                                </Link>
+                                <div className="flex items-center gap-2 text-xs text-[#64557A]">
+                                  <span className="truncate">{p.baseName}</span>
+                                  <span>·</span>
+                                  <a
+                                    href={p.explorerUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="font-mono hover:text-[#BC8AFF] hover:underline"
+                                  >
+                                    {shortAddress(p.pairAddress, 4)} ↗
+                                  </a>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 font-sans">
+                            <span className="inline-flex items-center rounded-full border border-[#8F3BFF]/35 bg-[#8F3BFF]/15 px-2.5 py-0.5 text-xs font-semibold text-[#D4B3FF]">
+                              {p.dexName}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-bold text-white">
+                            ${fmtPrice(p.priceUsd, priceDecimals)}
+                          </td>
+                          <td
+                            className={`px-4 py-3.5 text-right font-bold ${
+                              up ? "text-[#10B981]" : "text-[#F43F5E]"
+                            }`}
+                          >
+                            {up ? "+" : ""}
+                            {p.change24h.toFixed(2)}%
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                            {fmtCompactUsd(p.volume24hUsd)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                            {fmtCompactUsd(p.liquidityUsd)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-sans">
+                            <div className="inline-flex items-center gap-1.5">
+                              <Link
+                                href={`/spot?market=${encodeURIComponent(p.id)}`}
+                                className="btn-primary px-3.5 py-1.5 text-xs"
+                              >
+                                Chart
+                              </Link>
+                              <Link
+                                href="/swap"
+                                className="rounded-xl border border-[#2D194E] bg-[#150A27] px-3 py-1.5 text-xs font-semibold text-[#9D8BB5] transition hover:border-[#8F3BFF]/60 hover:text-white"
+                              >
+                                Swap
+                              </Link>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

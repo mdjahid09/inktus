@@ -2,242 +2,154 @@
 
 import Link from "next/link";
 import { useMemo } from "react";
-import { findQuoteCurrency } from "@/contracts/v4Config";
-import { useTokens } from "@/hooks/useTokens";
-import { useTradeLogs } from "@/hooks/useTradeLogs";
-import { formatQuoteUnits, shortAddress } from "@/lib/format";
+import { useDexTokens } from "@/hooks/useDexTokens";
+import { computePricePrecision } from "@/lib/dexTokens";
+import { fmtPrice, PERP_MARKETS, SPOT_MARKETS } from "@/lib/showcaseMarkets";
 
-interface TickerItem {
+interface MarketTickerItem {
   id: string;
   href: string;
-  actor: string;
-  actorAddress: string;
-  action: "bought" | "sold" | "launched" | "claimed";
-  amountText?: string;
-  symbol: string;
-  delta?: string;
+  label: string;
+  tag: "PERP" | "SPOT" | "DEX";
+  priceText: string;
+  change24h: number;
+  subLabel?: string;
 }
 
 export function LiveActivityTicker() {
-  const { tokens, chainId, v4 } = useTokens();
-  const { data: tradesData } = useTradeLogs({
-    chainId,
-    v4,
-    tokens,
-    lookbackSeconds: 86_400,
-    refetchInterval: 4_000,
-  });
+  const { pairs: dexPairs } = useDexTokens();
 
-  const items = useMemo<TickerItem[]>(() => {
-    const symbolMap = new Map<string, string>();
-    for (const t of tokens) symbolMap.set(t.token.toLowerCase(), `$${t.symbol}`);
+  const items = useMemo<MarketTickerItem[]>(() => {
+    const out: MarketTickerItem[] = [];
 
-    const live: { ts: number; item: TickerItem }[] = [];
-
-    const lastPrice = new Map<string, bigint>();
-    for (const tr of tradesData?.trades ?? []) {
-      const key = tr.token.toLowerCase();
-      const prev = lastPrice.get(key);
-      let delta: string | undefined;
-      if (prev && prev > 0n && tr.isBuy) {
-        const pct = Number(((tr.price - prev) * 1000n) / prev) / 10;
-        if (pct > 0.1) delta = `+${pct.toFixed(pct >= 10 ? 0 : 1)}%`;
-      }
-      lastPrice.set(key, tr.price);
-
-      live.push({
-        ts: tr.timestamp,
-        item: {
-          id: tr.id,
-          href: `/token/${tr.token}`,
-          actor: shortAddress(tr.trader, 4),
-          actorAddress: tr.trader,
-          action: tr.isBuy ? "bought" : "sold",
-          amountText: `${formatQuoteUnits(tr.quoteAmount, tr.quoteDecimals, 4)} ${tr.quoteSymbol}`,
-          symbol: symbolMap.get(key) ?? shortAddress(tr.token, 3),
-          delta,
-        },
+    for (const p of PERP_MARKETS) {
+      out.push({
+        id: `perp-${p.id}`,
+        href: `/perp?market=${encodeURIComponent(p.id)}`,
+        label: p.pair,
+        tag: "PERP",
+        priceText: `$${fmtPrice(p.markPrice, p.priceDecimals)}`,
+        change24h: p.change24h,
+        subLabel: `${p.maxLeverage}x`,
       });
     }
 
-    for (const t of tokens.slice(0, 12)) {
-      live.push({
-        ts: t.launchedAt,
-        item: {
-          id: `launch-${t.token}`,
-          href: `/token/${t.token}`,
-          actor: shortAddress(t.creator, 4),
-          actorAddress: t.creator,
-          action: "launched",
-          amountText: `${t.quoteSymbol} v4`,
-          symbol: `$${t.symbol}`,
-        },
+    for (const s of SPOT_MARKETS.slice(0, 4)) {
+      out.push({
+        id: `spot-${s.id}`,
+        href: `/spot?market=${encodeURIComponent(s.id)}`,
+        label: s.pair,
+        tag: "SPOT",
+        priceText: `$${fmtPrice(s.price, s.priceDecimals)}`,
+        change24h: s.change24h,
       });
     }
 
-    for (const fc of (tradesData?.feeClaims ?? []).slice(-6)) {
-      const quote = findQuoteCurrency(v4, fc.currency);
-      live.push({
-        ts: fc.timestamp,
-        item: {
-          id: fc.id,
-          href: `/profile/${fc.account}?tab=activity`,
-          actor: shortAddress(fc.account, 4),
-          actorAddress: fc.account,
-          action: "claimed",
-          amountText: `${formatQuoteUnits(fc.amount, quote.decimals, 5)} ${quote.symbol}`,
-          symbol: "fees",
-        },
+    for (const d of dexPairs.slice(0, 4)) {
+      const { priceDecimals } = computePricePrecision(d.priceUsd);
+      out.push({
+        id: `dex-${d.id}`,
+        href: `/spot?market=${encodeURIComponent(d.id)}`,
+        label: d.pair,
+        tag: "DEX",
+        priceText: `$${fmtPrice(d.priceUsd, priceDecimals)}`,
+        change24h: d.change24h,
+        subLabel: d.dexName,
       });
     }
 
-    live.sort((a, b) => b.ts - a.ts);
-    return live.slice(0, 18).map((x) => x.item);
-  }, [tokens, tradesData, v4]);
-
-  const base = useMemo(() => {
-    if (items.length === 0) return [];
-    const repeat = items.length < 6 ? Math.ceil(6 / items.length) : 1;
-    const out: TickerItem[] = [];
-    for (let r = 0; r < repeat; r++) {
-      for (const it of items) out.push({ ...it, id: `${it.id}-r${r}` });
-    }
     return out;
-  }, [items]);
+  }, [dexPairs]);
 
-  const track = base.length > 0 ? [...base, ...base] : [];
+  const track = useMemo(() => [...items, ...items], [items]);
 
   return (
-    <div className="overflow-x-clip border-b border-line bg-panel-2">
+    <div className="overflow-x-clip border-b border-[#23143B] bg-[#0E061B]/60 backdrop-blur-sm">
       <div className="mx-auto flex h-10 max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center px-3 sm:px-6">
-        {/* Fixed non-scrolling Live badge with desktop right-edge fade */}
-        <div className="relative z-10 flex h-full shrink-0 items-center bg-panel-2 pr-2.5 sm:pr-4">
-          <span className="inline-flex shrink-0 items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-bold text-ink-600 dark:text-ink-300">
-            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+        {/* Fixed non-scrolling Live Markets badge */}
+        <div className="relative z-10 flex h-full shrink-0 items-center bg-[#0E061B]/95 pr-2.5 sm:pr-4">
+          <span className="inline-flex shrink-0 items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-bold text-[#10B981]">
+            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#10B981] shadow-[0_0_10px_rgba(16,185,129,0.9)]" />
             Live
           </span>
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -right-6 top-0 hidden h-full w-6 bg-gradient-to-r from-panel-2 to-transparent sm:block"
+            className="pointer-events-none absolute -right-6 top-0 hidden h-full w-6 bg-gradient-to-r from-[#0E061B] to-transparent sm:block"
           />
         </div>
 
-        {/* Mobile (<= 640px): horizontally scrollable snap strip with shrink-0 actor address and truncated middle label */}
+        {/* Mobile (<= 640px): horizontal snap strip */}
         <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-x-auto scroll-px-3 snap-x snap-proximity px-3 sm:hidden">
-          {items.length === 0 ? (
-            <div className="min-w-0 truncate text-xs text-fg-subtle">
-              Listening for live Uniswap v4 trades &amp; launches on Ink…
-            </div>
-          ) : (
-            items.map((it, idx) => (
-              <span
-                key={it.id}
-                className="inline-flex max-w-full shrink-0 snap-start items-center gap-1.5 text-xs text-fg-muted"
-              >
+          {items.map((it, idx) => {
+            const up = it.change24h >= 0;
+            return (
+              <span key={it.id} className="inline-flex shrink-0 snap-start items-center gap-1.5 text-xs">
                 <Link
-                  href={`/profile/${it.actorAddress}`}
-                  className="shrink-0 whitespace-nowrap font-mono font-medium text-fg transition hover:text-ink-600 hover:underline dark:hover:text-ink-300"
+                  href={it.href}
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[#9D8BB5] transition hover:text-white"
                 >
-                  {it.actor}
-                </Link>
-                <Link href={it.href} className="min-w-0 truncate transition hover:text-fg">
-                  {it.action === "bought" && (
-                    <>
-                      <span className="font-semibold text-emerald-600 dark:text-emerald-400">bought</span>{" "}
-                      <span className="font-mono text-fg">{it.amountText}</span> of{" "}
-                      <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
-                    </>
-                  )}
-                  {it.action === "sold" && (
-                    <>
-                      <span className="font-semibold text-rose-600 dark:text-rose-400">sold</span>{" "}
-                      <span className="font-mono text-fg">{it.amountText}</span> of{" "}
-                      <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
-                    </>
-                  )}
-                  {it.action === "launched" && (
-                    <>
-                      <span className="font-semibold text-ink-600 dark:text-ink-300">launched</span>{" "}
-                      <span className="font-bold text-fg">{it.symbol}</span>
-                      {it.amountText && <span className="text-[11px] text-fg-subtle"> ({it.amountText})</span>}
-                    </>
-                  )}
-                  {it.action === "claimed" && (
-                    <>
-                      <span className="font-semibold text-ink-600 dark:text-ink-300">claimed</span>{" "}
-                      <span className="font-mono text-fg">{it.amountText}</span> in {it.symbol}
-                    </>
-                  )}
-                </Link>
-                {it.action === "bought" && it.delta && (
-                  <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                    {it.delta}
+                  <span className="font-bold text-white">{it.label}</span>
+                  <span className="font-mono font-semibold text-[#D4B3FF]">{it.priceText}</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                      up
+                        ? "border border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                        : "border border-[#F43F5E]/30 bg-[#F43F5E]/15 text-[#F43F5E]"
+                    }`}
+                  >
+                    {up ? "+" : ""}
+                    {it.change24h.toFixed(2)}%
                   </span>
-                )}
-                {idx < items.length - 1 && <span className="shrink-0 pl-1 text-fg-subtle/50">•</span>}
+                </Link>
+                {idx < items.length - 1 && <span className="pl-1 text-[#64557A]/60">•</span>}
               </span>
-            ))
-          )}
+            );
+          })}
         </div>
 
-        {/* Desktop (>= 640px): smooth infinite marquee with soft left & right gradient masks */}
+        {/* Desktop (>= 640px): infinite marquee with edge masks */}
         <div className="hidden min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_28px,black_calc(100%-28px),transparent)] sm:block">
-          {track.length === 0 ? (
-            <div className="truncate pl-2 text-sm text-fg-subtle">
-              Listening for live Uniswap v4 trades &amp; launches on Ink…
-            </div>
-          ) : (
-            <div className="animate-marquee items-center gap-6 pl-4 text-sm whitespace-nowrap">
-              {track.map((it, idx) => (
-                <span key={`${it.id}-${idx}`} className="inline-flex items-center gap-1.5 text-fg-muted">
+          <div className="animate-marquee items-center gap-6 pl-4 text-sm whitespace-nowrap">
+            {track.map((it, idx) => {
+              const up = it.change24h >= 0;
+              return (
+                <span key={`${it.id}-${idx}`} className="inline-flex items-center gap-2 text-[#9D8BB5]">
                   <Link
-                    href={`/profile/${it.actorAddress}`}
-                    className="shrink-0 font-mono font-medium text-fg transition hover:text-ink-600 hover:underline dark:hover:text-ink-300"
+                    href={it.href}
+                    className="inline-flex items-center gap-2 transition hover:text-white"
                   >
-                    {it.actor}
-                  </Link>
-                  <Link href={it.href} className="inline-flex items-center gap-1.5 transition hover:text-fg">
-                    {it.action === "bought" && (
-                      <>
-                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">bought</span>
-                        <span className="font-mono text-fg">{it.amountText}</span>
-                        <span>of</span>
-                        <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
-                        {it.delta && (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                            {it.delta}
-                          </span>
-                        )}
-                      </>
-                    )}
-                    {it.action === "sold" && (
-                      <>
-                        <span className="font-semibold text-rose-600 dark:text-rose-400">sold</span>
-                        <span className="font-mono text-fg">{it.amountText}</span>
-                        <span>of</span>
-                        <span className="font-bold text-ink-600 dark:text-ink-300">{it.symbol}</span>
-                      </>
-                    )}
-                    {it.action === "launched" && (
-                      <>
-                        <span className="font-semibold text-ink-600 dark:text-ink-300">launched</span>
-                        <span className="font-bold text-fg">{it.symbol}</span>
-                        {it.amountText && <span className="text-xs text-fg-subtle">({it.amountText})</span>}
-                      </>
-                    )}
-                    {it.action === "claimed" && (
-                      <>
-                        <span className="font-semibold text-ink-600 dark:text-ink-300">claimed</span>
-                        <span className="font-mono text-fg">{it.amountText}</span>
-                        <span>in {it.symbol}</span>
-                      </>
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                        it.tag === "PERP"
+                          ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-[#D4B3FF]"
+                          : it.tag === "DEX"
+                            ? "border border-[#2D194E] bg-[#150A27] text-[#9D8BB5]"
+                            : "border border-[#8F3BFF]/25 bg-[#1B0B30]/80 text-[#BC8AFF]"
+                      }`}
+                    >
+                      {it.tag}
+                    </span>
+                    <span className="font-bold text-white">{it.label}</span>
+                    <span className="font-mono font-semibold text-[#E8D9FF]">{it.priceText}</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                        up
+                          ? "border border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                          : "border border-[#F43F5E]/30 bg-[#F43F5E]/15 text-[#F43F5E]"
+                      }`}
+                    >
+                      {up ? "+" : ""}
+                      {it.change24h.toFixed(2)}%
+                    </span>
+                    {it.subLabel && (
+                      <span className="font-mono text-[11px] text-[#64557A]">{it.subLabel}</span>
                     )}
                   </Link>
-                  <span className="ml-3 text-fg-subtle/50">•</span>
+                  <span className="ml-2 text-[#64557A]/60">•</span>
                 </span>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

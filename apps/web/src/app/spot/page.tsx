@@ -1,0 +1,920 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { PairLogo } from "@/components/PairLogo";
+import { ShowcaseMarketChart } from "@/components/ShowcaseMarketChart";
+import { useDexTokens } from "@/hooks/useDexTokens";
+import { dexPairToSpotMarket, type ExtendedSpotMarket } from "@/lib/dexTokens";
+import { shortAddress } from "@/lib/format";
+import {
+  buildMockCandles,
+  buildMockOrderbook,
+  buildMockTrades,
+  fmtCompactUsd,
+  fmtPrice,
+  SPOT_MARKETS,
+  type MarketTimeframe,
+} from "@/lib/showcaseMarkets";
+
+interface SpotOrder {
+  id: string;
+  pair: string;
+  side: "buy" | "sell";
+  type: "limit" | "market";
+  price: number;
+  amount: number;
+  filledPct: number;
+  status: "Open" | "Filled" | "Cancelled";
+  time: string;
+}
+
+const INITIAL_OPEN_ORDERS: SpotOrder[] = [
+  {
+    id: "sp-101",
+    pair: "ETH / USDC",
+    side: "buy",
+    type: "limit",
+    price: 2595.0,
+    amount: 0.75,
+    filledPct: 0,
+    status: "Open",
+    time: "14:18:04",
+  },
+  {
+    id: "sp-102",
+    pair: "wNVDAx / USDC",
+    side: "sell",
+    type: "limit",
+    price: 149.5,
+    amount: 10,
+    filledPct: 30,
+    status: "Open",
+    time: "13:52:41",
+  },
+];
+
+const INITIAL_HISTORY: SpotOrder[] = [
+  {
+    id: "sp-98",
+    pair: "wSPYx / USDC",
+    side: "buy",
+    type: "market",
+    price: 737.9,
+    amount: 2.0,
+    filledPct: 100,
+    status: "Filled",
+    time: "12:41:19",
+  },
+  {
+    id: "sp-97",
+    pair: "ETH / USDC",
+    side: "sell",
+    type: "limit",
+    price: 2635.5,
+    amount: 0.5,
+    filledPct: 100,
+    status: "Filled",
+    time: "11:05:33",
+  },
+];
+
+export default function SpotPage() {
+  const [marketId, setMarketId] = useState<string>(SPOT_MARKETS[0].id);
+  const [pairMenuOpen, setPairMenuOpen] = useState(false);
+  const [pairFilter, setPairFilter] = useState<"all" | "spot" | "dex">("all");
+  const [pairSearch, setPairSearch] = useState("");
+  const [timeframe, setTimeframe] = useState<MarketTimeframe>("1H");
+  const [bookTab, setBookTab] = useState<"book" | "trades">("book");
+  const [bottomTab, setBottomTab] = useState<"open" | "history" | "balances">("open");
+
+  const [side, setSide] = useState<"buy" | "sell">("buy");
+  const [orderType, setOrderType] = useState<"limit" | "market">("limit");
+  const [priceInput, setPriceInput] = useState<string>(SPOT_MARKETS[0].price.toFixed(2));
+  const [amountInput, setAmountInput] = useState<string>("");
+
+  const [usdcBalance, setUsdcBalance] = useState<number>(14_820.5);
+  const [openOrders, setOpenOrders] = useState<SpotOrder[]>(INITIAL_OPEN_ORDERS);
+  const [history, setHistory] = useState<SpotOrder[]>(INITIAL_HISTORY);
+
+  const pairMenuRef = useRef<HTMLDivElement>(null);
+
+  const { pairs: dexPairs, isLive: dexIsLive, source: dexSource } = useDexTokens();
+
+  const dexSpotMarkets = useMemo<ExtendedSpotMarket[]>(
+    () => dexPairs.map(dexPairToSpotMarket),
+    [dexPairs],
+  );
+
+  const allMarkets = useMemo<ExtendedSpotMarket[]>(
+    () => [...SPOT_MARKETS, ...dexSpotMarkets],
+    [dexSpotMarkets],
+  );
+
+  // Honor `?market=<id>` deep-links from Home Markets hub & Live Ticker
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const requested = new URLSearchParams(window.location.search).get("market");
+    if (!requested) return;
+    const found = allMarkets.find((m) => m.id.toLowerCase() === requested.toLowerCase());
+    if (found) setMarketId(found.id);
+  }, [allMarkets]);
+
+  const market: ExtendedSpotMarket = useMemo(
+    () => allMarkets.find((m) => m.id === marketId) ?? SPOT_MARKETS[0],
+    [allMarkets, marketId],
+  );
+
+  // Sync default limit price when switching markets
+  useEffect(() => {
+    setPriceInput(market.price.toFixed(market.priceDecimals));
+    setAmountInput("");
+  }, [market.id, market.price, market.priceDecimals]);
+
+  useEffect(() => {
+    if (!pairMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (pairMenuRef.current && !pairMenuRef.current.contains(e.target as Node)) {
+        setPairMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPairMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [pairMenuOpen]);
+
+  const candles = useMemo(
+    () => buildMockCandles(market.seed, market.price, market.change24h, timeframe),
+    [market.seed, market.price, market.change24h, timeframe],
+  );
+  const orderbook = useMemo(
+    () => buildMockOrderbook(market.seed, market.price, market.tickSize, 9),
+    [market.seed, market.price, market.tickSize],
+  );
+  const recentTrades = useMemo(
+    () => buildMockTrades(market.seed, market.price, market.tickSize, 16),
+    [market.seed, market.price, market.tickSize],
+  );
+
+  const filteredMarkets = useMemo<ExtendedSpotMarket[]>(() => {
+    const baseList: ExtendedSpotMarket[] =
+      pairFilter === "spot"
+        ? SPOT_MARKETS
+        : pairFilter === "dex"
+          ? dexSpotMarkets
+          : allMarkets;
+    const q = pairSearch.trim().toLowerCase();
+    if (!q) return baseList;
+    return baseList.filter(
+      (m) =>
+        m.pair.toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q) ||
+        (m.dexPair?.dexName.toLowerCase().includes(q) ?? false) ||
+        (m.dexPair?.pairAddress.toLowerCase().includes(q) ?? false),
+    );
+  }, [allMarkets, dexSpotMarkets, pairFilter, pairSearch]);
+
+  const effectivePrice =
+    orderType === "market" ? market.price : Math.max(0, Number(priceInput) || 0);
+  const parsedAmount = Math.max(0, Number(amountInput) || 0);
+  const orderTotalUsd = effectivePrice * parsedAmount;
+  const estFeeUsd = orderTotalUsd * 0.0005; // 5 bps demo maker/taker fee
+
+  const availableDisplay =
+    side === "buy"
+      ? `${fmtPrice(usdcBalance, 2)} USDC`
+      : `${market.mockBaseBalance.toFixed(market.sizeDecimals)} ${market.base}`;
+
+  const applyPct = (pct: 25 | 50 | 75 | 100) => {
+    if (side === "buy") {
+      if (effectivePrice <= 0) return;
+      const spend = (usdcBalance * pct) / 100;
+      const qty = spend / effectivePrice;
+      setAmountInput(qty.toFixed(market.sizeDecimals));
+    } else {
+      const qty = (market.mockBaseBalance * pct) / 100;
+      setAmountInput(qty.toFixed(market.sizeDecimals));
+    }
+  };
+
+  const handleSubmitOrder = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (parsedAmount <= 0 || effectivePrice <= 0) {
+      toast.error("Enter a valid order price and size.");
+      return;
+    }
+    if (side === "buy" && orderTotalUsd > usdcBalance) {
+      toast.error("Insufficient simulated USDC balance.");
+      return;
+    }
+
+    const nowStr = new Date().toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+
+    const newOrder: SpotOrder = {
+      id: `sp-${Date.now().toString().slice(-5)}`,
+      pair: market.pair,
+      side,
+      type: orderType,
+      price: effectivePrice,
+      amount: parsedAmount,
+      filledPct: orderType === "market" ? 100 : 0,
+      status: orderType === "market" ? "Filled" : "Open",
+      time: nowStr,
+    };
+
+    if (orderType === "market") {
+      setHistory((prev) => [newOrder, ...prev]);
+      if (side === "buy") setUsdcBalance((b) => Math.max(0, b - orderTotalUsd));
+      else setUsdcBalance((b) => b + orderTotalUsd);
+      setBottomTab("history");
+      toast.success(
+        `Demo ${side.toUpperCase()} filled: ${parsedAmount.toFixed(market.sizeDecimals)} ${market.base} @ $${fmtPrice(effectivePrice, market.priceDecimals)}`,
+      );
+    } else {
+      setOpenOrders((prev) => [newOrder, ...prev]);
+      setBottomTab("open");
+      toast.success(
+        `Demo ${side.toUpperCase()} limit placed: ${parsedAmount.toFixed(market.sizeDecimals)} ${market.base} @ $${fmtPrice(effectivePrice, market.priceDecimals)}`,
+      );
+    }
+    setAmountInput("");
+  };
+
+  const cancelOrder = (id: string) => {
+    const found = openOrders.find((o) => o.id === id);
+    setOpenOrders((prev) => prev.filter((o) => o.id !== id));
+    if (found) {
+      setHistory((prev) => [{ ...found, status: "Cancelled" }, ...prev]);
+      toast.message(`Cancelled ${found.pair} limit order`);
+    }
+  };
+
+  const isUp = market.change24h >= 0;
+
+  return (
+    <div className="space-y-4 pb-6">
+      {/* Top Market Header & Price Stats Bar */}
+      <div className="rounded-2xl border border-[#261542] bg-[#120722]/60 px-4 py-3.5 backdrop-blur-sm sm:px-5">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+          {/* Pair Selector Dropdown */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div ref={pairMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setPairMenuOpen((v) => !v)}
+                aria-expanded={pairMenuOpen}
+                className="inline-flex items-center gap-2.5 rounded-xl border border-[#2D194E] bg-[#150A27]/90 px-3.5 py-2 text-left transition hover:border-[#8F3BFF]/60 cursor-pointer"
+              >
+                <PairLogo
+                  logo={market.logo}
+                  symbol={market.base}
+                  padded={market.logoPadded}
+                  size={26}
+                />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-display text-base font-extrabold text-white">{market.pair}</span>
+                    <span className="rounded-md border border-[#8F3BFF]/35 bg-[#8F3BFF]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#D4B3FF]">
+                      {market.isExternalDex && market.dexPair ? market.dexPair.dexName : "Spot"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#64557A]">{market.name}</div>
+                </div>
+                <ChevronDown />
+              </button>
+
+              {pairMenuOpen && (
+                <div className="absolute left-0 z-30 mt-2 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/95 shadow-[0_16px_48px_rgba(0,0,0,0.7)] backdrop-blur-xl">
+                  <div className="space-y-2 border-b border-[#261542] p-2.5">
+                    <input
+                      className="input h-9 rounded-xl px-3 text-xs"
+                      placeholder="Search spot or Ink DEX pairs..."
+                      value={pairSearch}
+                      onChange={(e) => setPairSearch(e.target.value)}
+                    />
+                    <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#2D194E] bg-[#150A27] p-0.5 text-[11px] font-semibold">
+                      {(
+                        [
+                          { id: "all", label: `All (${allMarkets.length})` },
+                          { id: "spot", label: `Spot (${SPOT_MARKETS.length})` },
+                          { id: "dex", label: `Ink DEX (${dexSpotMarkets.length})` },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setPairFilter(tab.id)}
+                          className={`rounded-lg py-1 transition cursor-pointer ${
+                            pairFilter === tab.id
+                              ? "bg-[#8F3BFF]/25 text-white border border-[#8F3BFF]/40"
+                              : "border border-transparent text-[#9D8BB5] hover:text-white"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="max-h-80 overflow-y-auto p-1.5">
+                    {filteredMarkets.length === 0 ? (
+                      <div className="px-3 py-6 text-center text-xs text-[#64557A]">
+                        No matching pairs found.
+                      </div>
+                    ) : (
+                      filteredMarkets.map((m) => {
+                        const active = m.id === market.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setMarketId(m.id);
+                              setPairMenuOpen(false);
+                              setPairSearch("");
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition cursor-pointer ${
+                              active
+                                ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white"
+                                : "border border-transparent hover:bg-[#150A27]"
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={22} />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-sm font-bold text-white">{m.pair}</span>
+                                  {m.isExternalDex && m.dexPair && (
+                                    <span className="shrink-0 rounded border border-[#8F3BFF]/30 bg-[#8F3BFF]/15 px-1 py-0.5 text-[9px] font-bold text-[#D4B3FF]">
+                                      {m.dexPair.dexName}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="truncate text-[11px] text-[#64557A]">
+                                  {m.isExternalDex && m.dexPair
+                                    ? `Liq ${fmtCompactUsd(m.dexPair.liquidityUsd)} · Vol ${fmtCompactUsd(m.dexPair.volume24hUsd)}`
+                                    : m.category}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right font-mono text-xs">
+                              <div className="font-bold text-white">${fmtPrice(m.price, m.priceDecimals)}</div>
+                              <div className={m.change24h >= 0 ? "text-[#10B981]" : "text-[#F43F5E]"}>
+                                {m.change24h >= 0 ? "+" : ""}
+                                {m.change24h.toFixed(2)}%
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#261542] bg-[#0D061A]/60 px-3 py-1.5 text-[10px] text-[#64557A]">
+                    <span>External DEX feed (read-only)</span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#D4B3FF]">
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          dexIsLive ? "bg-[#10B981]" : "bg-[#8F3BFF]"
+                        }`}
+                      />
+                      {dexSource === "geckoterminal"
+                        ? "GeckoTerminal"
+                        : dexSource === "dexscreener"
+                          ? "DexScreener"
+                          : "Cached"}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Live Last Price */}
+            <div className="pl-1">
+              <div className={`font-mono text-xl sm:text-2xl font-extrabold tracking-tight ${isUp ? "text-up" : "text-down"}`}>
+                ${fmtPrice(market.price, market.priceDecimals)}
+              </div>
+              <div className="font-mono text-[11px] text-fg-subtle">
+                Spread ${fmtPrice(orderbook.spread, market.priceDecimals)} ({orderbook.spreadPct.toFixed(2)}%)
+              </div>
+            </div>
+          </div>
+
+          {/* 24h Market Stats Strip */}
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4 xl:flex xl:items-center xl:gap-6">
+            <StatCell
+              label="24h Change"
+              value={`${isUp ? "+" : ""}${market.change24h.toFixed(2)}%`}
+              tone={isUp ? "up" : "down"}
+            />
+            {market.isExternalDex && market.dexPair ? (
+              <>
+                <StatCell label="Liquidity" value={fmtCompactUsd(market.dexPair.liquidityUsd)} />
+                <StatCell label="24h Volume" value={fmtCompactUsd(market.dexPair.volume24hUsd)} />
+                <div>
+                  <div className="text-[11px] font-medium text-[#64557A]">Pool ({market.dexPair.dexName})</div>
+                  <a
+                    href={market.dexPair.explorerUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-mono text-xs sm:text-sm font-bold text-[#BC8AFF] hover:underline"
+                  >
+                    {shortAddress(market.dexPair.pairAddress, 4)} ↗
+                  </a>
+                </div>
+              </>
+            ) : (
+              <>
+                <StatCell label="24h High" value={`$${fmtPrice(market.high24h, market.priceDecimals)}`} />
+                <StatCell label="24h Low" value={`$${fmtPrice(market.low24h, market.priceDecimals)}`} />
+                <StatCell label="24h Volume" value={fmtCompactUsd(market.volume24hUsd)} />
+              </>
+            )}
+            <div className="col-span-2 flex items-center gap-2 sm:col-span-4 xl:col-span-1">
+              <span className="rounded-full border border-[#8F3BFF]/35 bg-[#8F3BFF]/15 px-2.5 py-1 text-[11px] font-semibold text-[#D4B3FF]">
+                {market.isExternalDex ? "Read-Only DEX" : "Spot Terminal"}
+              </span>
+              <Link
+                href="/swap"
+                className="rounded-full border border-[#2D194E] bg-[#150A27] px-2.5 py-1 text-[11px] font-semibold text-[#9D8BB5] transition hover:border-[#8F3BFF]/60 hover:text-white"
+              >
+                Live Swap →
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main 3-Column Trading Grid: Chart (6) | Orderbook (3) | Buy/Sell Ticket (3) */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        {/* Left: Candlestick / Area Chart */}
+        <div className="xl:col-span-6">
+          <ShowcaseMarketChart
+            pair={market.pair}
+            candles={candles}
+            priceDecimals={market.priceDecimals}
+            timeframe={timeframe}
+            onTimeframeChange={setTimeframe}
+          />
+        </div>
+
+        {/* Middle: Bid/Ask Orderbook + Recent Trades */}
+        <div className="flex flex-col rounded-2xl border border-[#261542] bg-[#120722]/60 p-3.5 backdrop-blur-sm sm:p-4 xl:col-span-3">
+          <div className="mb-3 flex items-center justify-between border-b border-[#261542]/80 pb-2.5">
+            <div className="flex items-center gap-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setBookTab("book")}
+                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                  bookTab === "book"
+                    ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
+                    : "border border-transparent text-[#9D8BB5] hover:text-white"
+                }`}
+              >
+                Orderbook
+              </button>
+              <button
+                type="button"
+                onClick={() => setBookTab("trades")}
+                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                  bookTab === "trades"
+                    ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
+                    : "border border-transparent text-[#9D8BB5] hover:text-white"
+                }`}
+              >
+                Trades
+              </button>
+            </div>
+            <span className="font-mono text-[11px] text-[#64557A]">{market.quote}</span>
+          </div>
+
+          {bookTab === "book" ? (
+            <div className="flex flex-1 flex-col justify-between font-mono text-xs">
+              <div className="mb-1.5 grid grid-cols-3 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                <span>Price</span>
+                <span className="text-right">Size ({market.base})</span>
+                <span className="text-right">Total</span>
+              </div>
+
+              {/* Asks */}
+              <div className="space-y-0.5">
+                {orderbook.asks.map((lvl, idx) => (
+                  <button
+                    key={`ask-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setOrderType("limit");
+                      setPriceInput(lvl.price.toFixed(market.priceDecimals));
+                    }}
+                    title="Click to set limit price"
+                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left transition hover:bg-panel-2 cursor-pointer"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-0 bg-rose-500/12"
+                      style={{ width: `${lvl.depthPct}%` }}
+                    />
+                    <span className="relative z-10 font-semibold text-down">
+                      {fmtPrice(lvl.price, market.priceDecimals)}
+                    </span>
+                    <span className="relative z-10 text-right text-fg">
+                      {lvl.size.toFixed(market.sizeDecimals)}
+                    </span>
+                    <span className="relative z-10 text-right text-fg-subtle">
+                      {lvl.total.toFixed(2)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Mid Spread Bar */}
+              <div className="my-2 flex items-center justify-between rounded-lg border border-line/70 bg-panel-2/70 px-2.5 py-1.5">
+                <span className={`text-sm font-extrabold ${isUp ? "text-up" : "text-down"}`}>
+                  ${fmtPrice(market.price, market.priceDecimals)}
+                </span>
+                <span className="text-[11px] text-fg-subtle">
+                  Spread {orderbook.spreadPct.toFixed(2)}%
+                </span>
+              </div>
+
+              {/* Bids */}
+              <div className="space-y-0.5">
+                {orderbook.bids.map((lvl, idx) => (
+                  <button
+                    key={`bid-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setOrderType("limit");
+                      setPriceInput(lvl.price.toFixed(market.priceDecimals));
+                    }}
+                    title="Click to set limit price"
+                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left transition hover:bg-panel-2 cursor-pointer"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-0 bg-emerald-500/12"
+                      style={{ width: `${lvl.depthPct}%` }}
+                    />
+                    <span className="relative z-10 font-semibold text-up">
+                      {fmtPrice(lvl.price, market.priceDecimals)}
+                    </span>
+                    <span className="relative z-10 text-right text-fg">
+                      {lvl.size.toFixed(market.sizeDecimals)}
+                    </span>
+                    <span className="relative z-10 text-right text-fg-subtle">
+                      {lvl.total.toFixed(2)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="font-mono text-xs">
+              <div className="mb-1.5 grid grid-cols-3 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                <span>Price</span>
+                <span className="text-right">Size</span>
+                <span className="text-right">Time</span>
+              </div>
+              <div className="max-h-[340px] space-y-1 overflow-y-auto pr-0.5">
+                {recentTrades.map((t) => (
+                  <div key={t.id} className="grid grid-cols-3 items-center py-0.5">
+                    <span className={t.side === "buy" ? "font-semibold text-up" : "font-semibold text-down"}>
+                      {fmtPrice(t.price, market.priceDecimals)}
+                    </span>
+                    <span className="text-right text-fg">{t.size.toFixed(market.sizeDecimals)}</span>
+                    <span className="text-right text-fg-subtle">{t.time}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Buy / Sell Order Form */}
+        <form
+          onSubmit={handleSubmitOrder}
+          className="flex flex-col justify-between rounded-2xl border border-[#261542] bg-[#120722]/60 p-4 backdrop-blur-sm xl:col-span-3"
+        >
+          <div className="space-y-3.5">
+            {/* Buy / Sell Segmented Toggle */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#2D194E] bg-[#150A27] p-1">
+              <button
+                type="button"
+                onClick={() => setSide("buy")}
+                className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
+                  side === "buy"
+                    ? "bg-[#10B981] text-white shadow-[0_0_16px_rgba(16,185,129,0.35)]"
+                    : "text-[#9D8BB5] hover:text-white"
+                }`}
+              >
+                Buy {market.base}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSide("sell")}
+                className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
+                  side === "sell"
+                    ? "bg-[#F43F5E] text-white shadow-[0_0_16px_rgba(244,63,94,0.35)]"
+                    : "text-[#9D8BB5] hover:text-white"
+                }`}
+              >
+                Sell {market.base}
+              </button>
+            </div>
+
+            {/* Limit / Market Tabs */}
+            <div className="flex items-center justify-between border-b border-line/70 pb-2 text-xs font-semibold">
+              <div className="flex items-center gap-3">
+                {(["limit", "market"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setOrderType(t)}
+                    className={`capitalize transition cursor-pointer ${
+                      orderType === t
+                        ? "text-ink-600 dark:text-ink-300 font-bold"
+                        : "text-fg-subtle hover:text-fg"
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+              <span className="font-mono text-[11px] text-fg-subtle">Avail: {availableDisplay}</span>
+            </div>
+
+            {/* Price Input */}
+            <div>
+              <label className="mb-1 flex items-center justify-between text-xs font-medium text-fg-muted">
+                <span>Price ({market.quote})</span>
+                {orderType === "limit" && (
+                  <button
+                    type="button"
+                    onClick={() => setPriceInput(market.price.toFixed(market.priceDecimals))}
+                    className="font-mono text-[11px] font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
+                  >
+                    Mid
+                  </button>
+                )}
+              </label>
+              <div className="relative">
+                <input
+                  inputMode="decimal"
+                  disabled={orderType === "market"}
+                  value={orderType === "market" ? "Market Price" : priceInput}
+                  onChange={(e) => setPriceInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                  className="input h-10 pr-14 font-mono text-sm font-semibold disabled:opacity-70"
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs text-fg-subtle">
+                  {market.quote}
+                </span>
+              </div>
+            </div>
+
+            {/* Amount Input */}
+            <div>
+              <label className="mb-1 block text-xs font-medium text-fg-muted">
+                Amount ({market.base})
+              </label>
+              <div className="relative">
+                <input
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={amountInput}
+                  onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                  className="input h-10 pr-16 font-mono text-sm font-semibold"
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs text-fg-subtle">
+                  {market.base}
+                </span>
+              </div>
+            </div>
+
+            {/* Quick % Chips */}
+            <div className="grid grid-cols-4 gap-1.5">
+              {([25, 50, 75, 100] as const).map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => applyPct(pct)}
+                  className="rounded-lg border border-line bg-panel-2 py-1.5 font-mono text-xs font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
+                >
+                  {pct}%
+                </button>
+              ))}
+            </div>
+
+            {/* Summary Breakdown */}
+            <div className="space-y-1.5 rounded-xl border border-line/70 bg-panel-2/50 p-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-fg-muted">Order Total</span>
+                <span className="font-mono font-bold text-fg">${fmtPrice(orderTotalUsd, 2)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-fg-muted">Est. Fee (0.05%)</span>
+                <span className="font-mono text-fg-muted">${fmtPrice(estFeeUsd, 2)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-fg-muted">Settlement</span>
+                <span className="font-mono text-fg-subtle">Ink L2 (Simulated)</span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className={`mt-4 w-full rounded-xl py-3 text-sm font-bold text-white transition hover:brightness-110 cursor-pointer ${
+              side === "buy"
+                ? "bg-gradient-to-r from-[#10B981] to-[#059669] shadow-[0_0_18px_rgba(16,185,129,0.3)]"
+                : "bg-gradient-to-r from-[#F43F5E] to-[#E11D48] shadow-[0_0_18px_rgba(244,63,94,0.3)]"
+            }`}
+          >
+            {side === "buy" ? `Buy ${market.base}` : `Sell ${market.base}`} ({orderType === "market" ? "Market" : "Limit"})
+          </button>
+        </form>
+      </div>
+
+      {/* Bottom Orders & Balances Panel */}
+      <div className="overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/60 backdrop-blur-sm">
+        <div className="flex flex-wrap items-center gap-1 border-b border-[#261542] px-4 py-2.5">
+          {(
+            [
+              { id: "open", label: `Open Orders (${openOrders.length})` },
+              { id: "history", label: `Order History (${history.length})` },
+              { id: "balances", label: "Demo Balances" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setBottomTab(t.id)}
+              className={`rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                bottomTab === t.id
+                  ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
+                  : "border border-transparent text-[#9D8BB5] hover:text-white"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="overflow-x-auto">
+          {bottomTab === "balances" ? (
+            <table className="w-full min-w-[540px] text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-line/70 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                  <th className="px-4 py-2.5">Asset</th>
+                  <th className="px-3 py-2.5 text-right">Available</th>
+                  <th className="px-3 py-2.5 text-right">Est. Value (USD)</th>
+                  <th className="px-4 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line/60 font-mono">
+                <tr>
+                  <td className="px-4 py-2.5 font-sans font-bold text-fg">USDC</td>
+                  <td className="px-3 py-2.5 text-right text-fg">{fmtPrice(usdcBalance, 2)}</td>
+                  <td className="px-3 py-2.5 text-right text-fg-muted">${fmtPrice(usdcBalance, 2)}</td>
+                  <td className="px-4 py-2.5 text-right font-sans text-xs text-fg-subtle">Quote collateral</td>
+                </tr>
+                {SPOT_MARKETS.slice(0, 4).map((m) => (
+                  <tr key={m.id}>
+                    <td className="px-4 py-2.5 font-sans">
+                      <div className="flex items-center gap-2 font-bold text-fg">
+                        <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={20} />
+                        {m.base}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-fg">
+                      {m.mockBaseBalance.toFixed(m.sizeDecimals)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-fg-muted">
+                      ${fmtPrice(m.mockBaseBalance * m.price, 2)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-sans">
+                      <button
+                        type="button"
+                        onClick={() => setMarketId(m.id)}
+                        className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
+                      >
+                        Trade
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full min-w-[640px] text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-line/70 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                  <th className="px-4 py-2.5">Pair</th>
+                  <th className="px-3 py-2.5">Side / Type</th>
+                  <th className="px-3 py-2.5 text-right">Price</th>
+                  <th className="px-3 py-2.5 text-right">Amount</th>
+                  <th className="px-3 py-2.5 text-right">Total</th>
+                  <th className="px-3 py-2.5 text-right">Status</th>
+                  <th className="px-4 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line/60 font-mono">
+                {(bottomTab === "open" ? openOrders : history).length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center font-sans text-sm text-fg-subtle">
+                      No {bottomTab === "open" ? "open orders" : "order history"} yet.
+                    </td>
+                  </tr>
+                ) : (
+                  (bottomTab === "open" ? openOrders : history).map((o) => (
+                    <tr key={o.id} className="hover:bg-panel-2/60">
+                      <td className="px-4 py-2.5 font-sans font-bold text-fg">{o.pair}</td>
+                      <td className="px-3 py-2.5 font-sans">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[11px] font-bold uppercase ${
+                            o.side === "buy"
+                              ? "bg-emerald-500/12 text-up"
+                              : "bg-rose-500/12 text-down"
+                          }`}
+                        >
+                          {o.side}
+                        </span>
+                        <span className="ml-1.5 text-xs capitalize text-fg-subtle">{o.type}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-fg">${fmtPrice(o.price, 2)}</td>
+                      <td className="px-3 py-2.5 text-right text-fg">{o.amount}</td>
+                      <td className="px-3 py-2.5 text-right text-fg-muted">
+                        ${fmtPrice(o.price * o.amount, 2)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-sans text-xs text-fg-muted">
+                        {o.status}
+                        {o.status === "Open" && o.filledPct > 0 ? ` (${o.filledPct}%)` : ""}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-sans">
+                        {o.status === "Open" ? (
+                          <button
+                            type="button"
+                            onClick={() => cancelOrder(o.id)}
+                            className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-semibold text-fg-muted transition hover:border-rose-500/50 hover:text-down cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        ) : (
+                          <span className="font-mono text-xs text-fg-subtle">{o.time}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatCell({ label, value, tone }: { label: string; value: string; tone?: "up" | "down" }) {
+  return (
+    <div>
+      <div className="text-[11px] font-medium text-fg-subtle">{label}</div>
+      <div
+        className={`font-mono text-xs sm:text-sm font-bold ${
+          tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-fg"
+        }`}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function ChevronDown() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="text-fg-subtle"
+      aria-hidden="true"
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}

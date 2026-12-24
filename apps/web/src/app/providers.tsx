@@ -2,16 +2,15 @@
 
 import "@rainbow-me/rainbowkit/styles.css";
 import { useState, type ReactNode } from "react";
-import { RainbowKitProvider, darkTheme, lightTheme } from "@rainbow-me/rainbowkit";
+import { RainbowKitProvider, darkTheme } from "@rainbow-me/rainbowkit";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WagmiProvider } from "wagmi";
 import { Toaster } from "sonner";
 import { wagmiConfig } from "@/lib/wagmi";
-import { ThemeProvider, useTheme } from "@/components/ThemeProvider";
+import { ThemeProvider } from "@/components/ThemeProvider";
 import { WatchlistProvider } from "@/components/WatchlistProvider";
 
 function Web3Providers({ children }: { children: ReactNode }) {
-  const { theme } = useTheme();
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -19,20 +18,12 @@ function Web3Providers({ children }: { children: ReactNode }) {
       }),
   );
 
-  const rkTheme =
-    theme === "dark"
-      ? darkTheme({
-          accentColor: "#9D4EDD",
-          accentColorForeground: "#FFFFFF",
-          borderRadius: "large",
-          overlayBlur: "small",
-        })
-      : lightTheme({
-          accentColor: "#7C3AED",
-          accentColorForeground: "#FFFFFF",
-          borderRadius: "large",
-          overlayBlur: "small",
-        });
+  const rkTheme = darkTheme({
+    accentColor: "#8F3BFF",
+    accentColorForeground: "#FFFFFF",
+    borderRadius: "large",
+    overlayBlur: "small",
+  });
 
   return (
     <WagmiProvider config={wagmiConfig}>
@@ -40,7 +31,7 @@ function Web3Providers({ children }: { children: ReactNode }) {
         <RainbowKitProvider modalSize="compact" theme={rkTheme}>
           <WatchlistProvider>
             {children}
-            <Toaster theme={theme} position="bottom-right" richColors closeButton />
+            <Toaster theme="dark" position="bottom-right" richColors closeButton />
           </WatchlistProvider>
         </RainbowKitProvider>
       </QueryClientProvider>

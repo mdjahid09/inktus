@@ -3,16 +3,16 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --color-ink-50: #f5f0ff;
-  --color-ink-100: #ebe1ff;
-  --color-ink-200: #d9c4ff;
-  --color-ink-300: #bd98ff;
+  --color-ink-50: #f5efff;
+  --color-ink-100: #e8d9ff;
+  --color-ink-200: #d4b3ff;
+  --color-ink-300: #bc8aff;
   --color-ink-400: #9d4edd;
-  --color-ink-500: #7c3aed;
-  --color-ink-600: #6328d9;
-  --color-ink-700: #4f46e5;
-  --color-ink-800: #351b84;
-  --color-ink-900: #1e134b;
+  --color-ink-500: #8f3bff;
+  --color-ink-600: #7b2cbf;
+  --color-ink-700: #5a189a;
+  --color-ink-800: #3c106b;
+  --color-ink-900: #1b0b30;
 
   --color-surface: var(--bg-surface);
   --color-panel: var(--bg-panel);
@@ -22,46 +22,30 @@
   --color-fg-muted: var(--text-secondary);
   --color-fg-subtle: var(--text-muted);
 
-  --color-up: #16a34a;
-  --color-down: #e11d48;
+  --color-up: #10b981;
+  --color-down: #f43f5e;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
   --font-display: var(--font-nunito), "Nunito", ui-rounded, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-/* Light Mode — Crisp White & Pale Lilac-Gray */
-:root {
-  color-scheme: light;
-  --bg-surface: #f8f9fc;
-  --bg-panel: #ffffff;
-  --bg-panel-2: #f1effa;
-  --border-line: #e4e1f2;
-  --text-primary: #0f0f17;
-  --text-secondary: #4a4863;
-  --text-muted: #6c6a86;
-  --accent: #7c3aed;
-  --accent-strong: #4f46e5;
-  --ink-glow-1: rgba(124, 58, 237, 0.11);
-  --ink-glow-2: rgba(79, 70, 229, 0.08);
-  --card-shadow: 0 2px 14px rgba(15, 15, 23, 0.04), 0 1px 2px rgba(124, 58, 237, 0.05);
-}
-
-/* Dark Mode — Rich Midnight Ink & Obsidian-Indigo (No Pitch Black) */
+/* Inktus Cinematic Dark Poster Palette */
+:root,
 .dark {
   color-scheme: dark;
-  --bg-surface: #0b0a12;
-  --bg-panel: #171626;
-  --bg-panel-2: #1e1c33;
-  --border-line: #27253d;
-  --text-primary: #f1f1f6;
-  --text-secondary: #b5b3cc;
-  --text-muted: #8683a3;
-  --accent: #9d4edd;
-  --accent-strong: #7c3aed;
-  --ink-glow-1: rgba(157, 78, 221, 0.18);
-  --ink-glow-2: rgba(124, 58, 237, 0.11);
-  --card-shadow: 0 6px 24px rgba(7, 6, 14, 0.45), 0 0 0 1px rgba(157, 78, 221, 0.06);
-  --color-up: #22c55e;
+  --bg-surface: #0a0414;
+  --bg-panel: #120722;
+  --bg-panel-2: #150a27;
+  --border-line: #261542;
+  --text-primary: #ffffff;
+  --text-secondary: #9d8bb5;
+  --text-muted: #64557a;
+  --accent: #8f3bff;
+  --accent-strong: #7b2cbf;
+  --ink-glow-1: rgba(143, 59, 255, 0.22);
+  --ink-glow-2: rgba(90, 24, 154, 0.18);
+  --card-shadow: 0 8px 32px rgba(4, 1, 10, 0.55), 0 0 0 1px rgba(143, 59, 255, 0.08);
+  --color-up: #10b981;
   --color-down: #f43f5e;
 }
 
@@ -70,6 +54,7 @@ html {
   scroll-behavior: smooth;
   font-size: 15.5px;
   overflow-x: clip;
+  background-color: #0a0414;
 }
 
 @media (min-width: 640px) {
@@ -97,14 +82,23 @@ html {
 }
 
 body {
-  background-color: var(--bg-surface);
+  background-color: #0a0414;
   background-image:
-    radial-gradient(1100px 520px at 8% -12%, var(--ink-glow-1), transparent 62%),
-    radial-gradient(900px 460px at 94% -4%, var(--ink-glow-2), transparent 58%);
+    radial-gradient(ellipse 80% 55% at 12% -8%, rgba(27, 11, 48, 0.95), transparent 62%),
+    radial-gradient(ellipse 70% 50% at 92% 4%, rgba(143, 59, 255, 0.16), transparent 58%),
+    radial-gradient(ellipse 65% 45% at 50% 108%, rgba(20, 7, 36, 0.95), transparent 62%);
+  background-attachment: fixed;
   color: var(--text-primary);
   min-height: 100vh;
   overflow-x: clip;
-  transition: background-color 200ms ease, color 200ms ease;
+}
+
+/* Subtle geometric micro-grid overlay (opacity 0.03) */
+.ink-micro-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 36px 36px;
 }
 
 @layer base {
@@ -143,7 +137,7 @@ body {
   display: none;
 }
 
-/* Custom high-contrast violet range slider for Light & Dark modes */
+/* Custom neon violet range slider */
 .ink-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -158,68 +152,47 @@ body {
   width: 20px;
   height: 20px;
   border-radius: 9999px;
-  background: #7c3aed;
-  border: 2.5px solid #ffffff;
-  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.4);
+  background: #8f3bff;
+  border: 2.5px solid #120722;
+  box-shadow: 0 0 14px rgba(143, 59, 255, 0.7);
   cursor: pointer;
   transition: transform 120ms ease, background-color 120ms ease;
 }
 
 .ink-slider::-webkit-slider-thumb:hover {
   transform: scale(1.08);
-  background: #6d28d9;
-}
-
-.dark .ink-slider::-webkit-slider-thumb {
-  background: #9d4edd;
-  border-color: #171626;
-  box-shadow: 0 2px 10px rgba(157, 78, 221, 0.5);
-}
-
-.dark .ink-slider::-webkit-slider-thumb:hover {
-  background: #bd98ff;
+  background: #bc8aff;
 }
 
 .ink-slider::-moz-range-thumb {
   width: 20px;
   height: 20px;
   border-radius: 9999px;
-  background: #7c3aed;
-  border: 2.5px solid #ffffff;
-  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.4);
+  background: #8f3bff;
+  border: 2.5px solid #120722;
+  box-shadow: 0 0 14px rgba(143, 59, 255, 0.7);
   cursor: pointer;
 }
 
-.dark .ink-slider::-moz-range-thumb {
-  background: #9d4edd;
-  border-color: #171626;
-  box-shadow: 0 2px 10px rgba(157, 78, 221, 0.5);
-}
-
-/* Organic fluid ink border wrapper for featured/hero elements */
+/* Organic fluid ink border wrapper for featured elements */
 .ink-fluid-shell {
   position: relative;
   border-radius: 1.5rem;
   padding: 1.5px;
-  background: linear-gradient(135deg, #7c3aed 0%, #9d4edd 42%, #4f46e5 78%, rgba(124, 58, 237, 0.35) 100%);
-  box-shadow: 0 12px 40px -12px rgba(124, 58, 237, 0.28);
-}
-
-.dark .ink-fluid-shell {
-  background: linear-gradient(135deg, #9d4edd 0%, #7c3aed 45%, #4f46e5 82%, rgba(157, 78, 221, 0.3) 100%);
-  box-shadow: 0 16px 48px -12px rgba(157, 78, 221, 0.35);
+  background: linear-gradient(135deg, #8f3bff 0%, #7b2cbf 45%, #5a189a 82%, rgba(143, 59, 255, 0.35) 100%);
+  box-shadow: 0 16px 48px -12px rgba(143, 59, 255, 0.35);
 }
 
 @utility card {
   border-radius: 1rem;
-  border: 1px solid var(--border-line);
-  background-color: color-mix(in srgb, var(--bg-panel) 92%, transparent);
+  border: 1px solid #261542;
+  background-color: rgba(18, 7, 34, 0.62);
   box-shadow: var(--card-shadow);
   backdrop-filter: blur(12px);
 }
 
 @utility input {
-  @apply w-full rounded-xl border border-line bg-panel-2 px-3.5 py-2.5 text-sm sm:text-base text-fg placeholder:text-fg-subtle outline-none transition focus:border-ink-500 focus:ring-2 focus:ring-ink-500/25;
+  @apply w-full rounded-xl border border-[#2D194E] bg-[#150A27] px-3.5 py-2.5 text-sm sm:text-base text-white placeholder:text-[#64557A] outline-none transition focus:border-[#8F3BFF] focus:ring-2 focus:ring-[#8F3BFF]/25;
 }
 
 @utility btn {
@@ -227,21 +200,21 @@ body {
 }
 
 @utility btn-primary {
-  @apply btn bg-gradient-to-r from-ink-500 to-ink-700 text-white hover:from-ink-400 hover:to-ink-500 shadow-md shadow-ink-500/25;
+  @apply btn bg-gradient-to-r from-[#7B2CBF] to-[#5A189A] text-white hover:brightness-110 shadow-[0_0_20px_rgba(123,44,191,0.4)];
 }
 
 @utility btn-ghost {
-  @apply btn border border-line bg-panel-2 text-fg hover:border-ink-500/60 hover:bg-panel;
+  @apply btn border border-[#2D194E] bg-[#150A27]/80 text-white hover:border-[#8F3BFF]/60 hover:bg-[#1B0B30];
 }
 
 @utility chip {
-  @apply inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel px-3.5 py-2 text-xs sm:text-sm font-semibold text-fg-muted transition cursor-pointer hover:border-ink-500/60 hover:text-fg;
+  @apply inline-flex items-center gap-1.5 rounded-xl border border-[#261542] bg-[#120722]/70 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#9D8BB5] transition cursor-pointer hover:border-[#8F3BFF]/50 hover:text-white;
 }
 
 @utility chip-active {
-  @apply border-ink-500 bg-ink-500/12 text-ink-600 dark:border-ink-400 dark:bg-ink-400/15 dark:text-ink-200;
+  @apply border-[#8F3BFF]/50 bg-[#8F3BFF]/20 text-white shadow-[0_0_15px_rgba(143,59,255,0.2)];
 }
 
 @utility label {
-  @apply mb-1.5 block text-xs sm:text-sm font-semibold uppercase tracking-wide text-fg-muted;
+  @apply mb-1.5 block text-xs sm:text-sm font-semibold uppercase tracking-wide text-[#9D8BB5];
 }

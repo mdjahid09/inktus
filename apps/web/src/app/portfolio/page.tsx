@@ -497,8 +497,8 @@ function PortfolioContent() {
             </button>
           )}
           {isConnected ? (
-            <Link href="/launch" className="btn-primary h-10 px-4">
-              + Launch Token
+            <Link href="/perp" className="btn-primary h-10 px-4">
+              Trade Perps
             </Link>
           ) : (
             <button type="button" onClick={openConnectModal} className="btn-primary h-10 px-4">
@@ -963,12 +963,12 @@ function PortfolioContent() {
         )
       ) : createdTokens.length === 0 ? (
         <div className="card flex flex-col items-center gap-2 px-6 py-14 text-center">
-          <div className="font-semibold text-fg">You haven&apos;t launched a token yet</div>
+          <div className="font-semibold text-fg">No created pools found for this wallet</div>
           <p className="max-w-sm text-sm text-fg-muted">
-            Deploy a Direct Uniswap v4 pool with permanently locked LP on Ink in one transaction.
+            Trade perpetuals, spot pairs, and live Ink DEX tokens directly inside the Inktus terminal.
           </p>
-          <Link href="/launch" className="btn-primary mt-2">
-            Launch a Token
+          <Link href="/perp" className="btn-primary mt-2">
+            Open Perp Terminal
           </Link>
         </div>
       ) : (

@@ -2,12 +2,20 @@ import { isOfficialToken, OFFICIAL_TOKENS } from "@/lib/officialTokens";
 
 export { isOfficialToken, OFFICIAL_TOKENS };
 
-/** Optional set of token contract addresses (lowercase) hidden from Explore and Trending lists. */
+/** Token contract addresses (lowercase) hidden from Explore, Trending, and Live Activity surfaces. */
 export const HIDDEN_TOKENS = new Set<string>([
-  // Add lowercase token contract addresses here to hide them from Explore & Trending.
+  "0x8d71dc88f9766552aced6f41bb9b81b84c2c011e",
+  "0xa1358dae45bca269dbbb152b1e003d646bab0eac",
 ]);
 
 export type TokenBadgeStatus = "official" | null;
+
+export interface TokenVisibilityCandidate {
+  token?: string | null;
+  address?: string | null;
+  name?: string | null;
+  symbol?: string | null;
+}
 
 function normalizeAddress(address: string | undefined | null): string {
   return address ? address.trim().toLowerCase() : "";
@@ -18,6 +26,19 @@ export function getTokenBadgeStatus(address: string | undefined | null): TokenBa
   return isOfficialToken(address) ? "official" : null;
 }
 
-export function isHiddenToken(address: string | undefined | null): boolean {
-  return HIDDEN_TOKENS.has(normalizeAddress(address));
+/**
+ * Returns true if a token should be hidden from discovery UIs:
+ * matches explicit `HIDDEN_TOKENS` addresses OR any token named "Inktus" / symbol "$INKTUS".
+ */
+export function isHiddenToken(input: string | TokenVisibilityCandidate | undefined | null): boolean {
+  if (!input) return false;
+  if (typeof input === "string") {
+    return HIDDEN_TOKENS.has(normalizeAddress(input));
+  }
+  const addr = normalizeAddress(input.token ?? input.address);
+  if (addr && HIDDEN_TOKENS.has(addr)) return true;
+
+  const normName = (input.name ?? "").trim().replace(/^\$/, "").toLowerCase();
+  const normSymbol = (input.symbol ?? "").trim().replace(/^\$/, "").toLowerCase();
+  return normName === "inktus" || normSymbol === "inktus" || normName.includes("inktus");
 }

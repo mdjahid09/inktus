@@ -78,10 +78,10 @@ export function PriceChart({
     if (!el) return;
 
     const isDark = theme === "dark";
-    const textColor = isDark ? "#B0AEC6" : "#4A4863";
-    const gridColor = isDark ? "rgba(39, 37, 61, 0.7)" : "rgba(228, 225, 242, 0.85)";
-    const borderColor = isDark ? "#27253D" : "#E4E1F2";
-    const accent = isDark ? "#9D4EDD" : "#7C3AED";
+    const textColor = isDark ? "#9D8BB5" : "#4A4863";
+    const gridColor = isDark ? "rgba(38, 21, 66, 0.7)" : "rgba(228, 225, 242, 0.85)";
+    const borderColor = isDark ? "#261542" : "#E4E1F2";
+    const accent = isDark ? "#8F3BFF" : "#7C3AED";
 
     const chart = createChart(el, {
       autoSize: true,

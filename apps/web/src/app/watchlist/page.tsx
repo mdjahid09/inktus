@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatEther } from "viem";
+import { isHiddenToken } from "@/config/tokenBadges";
 import { useTokens, type V4TokenInfo } from "@/hooks/useTokens";
 import { useTradeLogs } from "@/hooks/useTradeLogs";
 import { useWatchlist } from "@/hooks/useWatchlist";
@@ -79,11 +80,14 @@ export default function WatchlistPage() {
   const { matchedTokens, missingAddresses } = useMemo(() => {
     if (!mounted) return { matchedTokens: [] as V4TokenInfo[], missingAddresses: [] as string[] };
     const tokenByAddr = new Map<string, V4TokenInfo>();
-    for (const t of tokens) tokenByAddr.set(t.token.toLowerCase(), t);
+    for (const t of tokens) {
+      if (!isHiddenToken(t)) tokenByAddr.set(t.token.toLowerCase(), t);
+    }
 
     const matched: V4TokenInfo[] = [];
     const missing: string[] = [];
     for (const entry of watchItems) {
+      if (isHiddenToken(entry.address)) continue;
       const found = tokenByAddr.get(entry.address);
       if (found) matched.push(found);
       else if (!tokensLoading) missing.push(entry.address);

@@ -1,0 +1,1013 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { PairLogo } from "@/components/PairLogo";
+import { ShowcaseMarketChart } from "@/components/ShowcaseMarketChart";
+import {
+  buildMockCandles,
+  buildMockOrderbook,
+  buildMockTrades,
+  fmtCompactUsd,
+  fmtPrice,
+  PERP_MARKETS,
+  type MarketTimeframe,
+  type PerpMarket,
+} from "@/lib/showcaseMarkets";
+
+interface PerpPosition {
+  id: string;
+  marketId: string;
+  pair: string;
+  side: "long" | "short";
+  marginMode: "cross" | "isolated";
+  leverage: number;
+  sizeBase: number;
+  entryPrice: number;
+  markPrice: number;
+  liqPrice: number;
+  marginUsd: number;
+}
+
+interface PerpOrder {
+  id: string;
+  pair: string;
+  side: "long" | "short";
+  type: "limit" | "market";
+  leverage: number;
+  price: number;
+  sizeBase: number;
+  marginUsd: number;
+  status: "Open" | "Filled" | "Cancelled";
+  time: string;
+}
+
+const INITIAL_POSITIONS: PerpPosition[] = [
+  {
+    id: "pos-1",
+    marketId: "eth-perp",
+    pair: "ETH-PERP",
+    side: "long",
+    marginMode: "cross",
+    leverage: 10,
+    sizeBase: 2.5,
+    entryPrice: 2598.4,
+    markPrice: 2643.1,
+    liqPrice: 2364.5,
+    marginUsd: 649.6,
+  },
+  {
+    id: "pos-2",
+    marketId: "nvda-perp",
+    pair: "NVDA-PERP",
+    side: "short",
+    marginMode: "isolated",
+    leverage: 5,
+    sizeBase: 35,
+    entryPrice: 143.9,
+    markPrice: 144.68,
+    liqPrice: 171.24,
+    marginUsd: 1007.3,
+  },
+];
+
+const INITIAL_PERP_ORDERS: PerpOrder[] = [
+  {
+    id: "po-1",
+    pair: "BTC-PERP",
+    side: "long",
+    type: "limit",
+    leverage: 15,
+    price: 89_850.0,
+    sizeBase: 0.12,
+    marginUsd: 718.8,
+    status: "Open",
+    time: "14:09:12",
+  },
+];
+
+const LEVERAGE_PRESETS = [1, 5, 10, 25, 50] as const;
+
+export default function PerpPage() {
+  const [marketId, setMarketId] = useState<string>(PERP_MARKETS[0].id);
+  const [pairMenuOpen, setPairMenuOpen] = useState(false);
+  const [timeframe, setTimeframe] = useState<MarketTimeframe>("15m");
+  const [bookTab, setBookTab] = useState<"book" | "trades">("book");
+  const [bottomTab, setBottomTab] = useState<"positions" | "orders" | "history">("positions");
+
+  const [side, setSide] = useState<"long" | "short">("long");
+  const [marginMode, setMarginMode] = useState<"cross" | "isolated">("cross");
+  const [orderType, setOrderType] = useState<"market" | "limit">("market");
+  const [leverage, setLeverage] = useState<number>(10);
+  const [limitPriceInput, setLimitPriceInput] = useState<string>(PERP_MARKETS[0].markPrice.toFixed(2));
+  const [marginInput, setMarginInput] = useState<string>("500");
+  const [tpInput, setTpInput] = useState<string>("");
+  const [slInput, setSlInput] = useState<string>("");
+  const [showTpSl, setShowTpSl] = useState(false);
+
+  const [collateralUsd, setCollateralUsd] = useState<number>(24_850.0);
+  const [positions, setPositions] = useState<PerpPosition[]>(INITIAL_POSITIONS);
+  const [openOrders, setOpenOrders] = useState<PerpOrder[]>(INITIAL_PERP_ORDERS);
+  const [history, setHistory] = useState<PerpOrder[]>([]);
+  const [fundingCountdown, setFundingCountdown] = useState<string>("00:41:28");
+
+  const pairMenuRef = useRef<HTMLDivElement>(null);
+
+  const market: PerpMarket = useMemo(
+    () => PERP_MARKETS.find((m) => m.id === marketId) ?? PERP_MARKETS[0],
+    [marketId],
+  );
+
+  // Honor `?market=<id>` deep-links from Home Markets hub & Live Ticker
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const requested = new URLSearchParams(window.location.search).get("market");
+    if (!requested) return;
+    const found = PERP_MARKETS.find((m) => m.id.toLowerCase() === requested.toLowerCase());
+    if (found) setMarketId(found.id);
+  }, []);
+
+  // Sync limit price & clamp leverage when market switches
+  useEffect(() => {
+    setLimitPriceInput(market.markPrice.toFixed(market.priceDecimals));
+    setLeverage((prev) => Math.min(prev, market.maxLeverage));
+  }, [market.id, market.markPrice, market.priceDecimals, market.maxLeverage]);
+
+  // Smooth client-side funding countdown timer (avoids SSR mismatch)
+  useEffect(() => {
+    let remaining = 41 * 60 + 28;
+    const id = setInterval(() => {
+      remaining = remaining > 0 ? remaining - 1 : 3600;
+      const h = String(Math.floor(remaining / 3600)).padStart(2, "0");
+      const m = String(Math.floor((remaining % 3600) / 60)).padStart(2, "0");
+      const s = String(remaining % 60).padStart(2, "0");
+      setFundingCountdown(`${h}:${m}:${s}`);
+    }, 1_000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!pairMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (pairMenuRef.current && !pairMenuRef.current.contains(e.target as Node)) {
+        setPairMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPairMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [pairMenuOpen]);
+
+  const candles = useMemo(
+    () => buildMockCandles(market.seed, market.markPrice, market.change24h, timeframe),
+    [market.seed, market.markPrice, market.change24h, timeframe],
+  );
+  const orderbook = useMemo(
+    () => buildMockOrderbook(market.seed, market.markPrice, market.tickSize, 9),
+    [market.seed, market.markPrice, market.tickSize],
+  );
+  const recentTrades = useMemo(
+    () => buildMockTrades(market.seed, market.markPrice, market.tickSize, 16),
+    [market.seed, market.markPrice, market.tickSize],
+  );
+
+  const entryPrice =
+    orderType === "market" ? market.markPrice : Math.max(0, Number(limitPriceInput) || 0);
+  const parsedMargin = Math.max(0, Number(marginInput) || 0);
+  const notionalUsd = parsedMargin * leverage;
+  const sizeBase = entryPrice > 0 ? notionalUsd / entryPrice : 0;
+  const estFeeUsd = notionalUsd * 0.00035; // 3.5 bps perp taker fee
+
+  // Approximate isolated/cross liquidation price (with 0.5% maintenance margin buffer)
+  const estLiqPrice = useMemo(() => {
+    if (entryPrice <= 0 || leverage <= 0) return 0;
+    const maint = 0.005;
+    const delta = 1 / leverage - maint;
+    if (side === "long") return Math.max(0, entryPrice * (1 - Math.max(0.01, delta)));
+    return entryPrice * (1 + Math.max(0.01, delta));
+  }, [entryPrice, leverage, side]);
+
+  const handleSizeUsdChange = (rawNotional: string) => {
+    const clean = rawNotional.replace(/[^0-9.]/g, "");
+    const n = Number(clean);
+    if (!clean) {
+      setMarginInput("");
+      return;
+    }
+    if (Number.isFinite(n) && leverage > 0) {
+      setMarginInput((n / leverage).toFixed(2));
+    }
+  };
+
+  const applyMarginPct = (pct: 10 | 25 | 50 | 100) => {
+    setMarginInput(((collateralUsd * pct) / 100).toFixed(2));
+  };
+
+  const handleOpenPosition = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (parsedMargin <= 0 || entryPrice <= 0) {
+      toast.error("Enter a valid margin and price.");
+      return;
+    }
+    if (parsedMargin > collateralUsd) {
+      toast.error("Margin exceeds available demo collateral.");
+      return;
+    }
+
+    const nowStr = new Date().toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+
+    if (orderType === "market") {
+      const pos: PerpPosition = {
+        id: `pos-${Date.now().toString().slice(-5)}`,
+        marketId: market.id,
+        pair: market.pair,
+        side,
+        marginMode,
+        leverage,
+        sizeBase,
+        entryPrice,
+        markPrice: market.markPrice,
+        liqPrice: estLiqPrice,
+        marginUsd: parsedMargin,
+      };
+      setPositions((prev) => [pos, ...prev]);
+      setCollateralUsd((c) => Math.max(0, c - parsedMargin));
+      setHistory((prev) => [
+        {
+          id: `ph-${Date.now().toString().slice(-5)}`,
+          pair: market.pair,
+          side,
+          type: "market",
+          leverage,
+          price: entryPrice,
+          sizeBase,
+          marginUsd: parsedMargin,
+          status: "Filled",
+          time: nowStr,
+        },
+        ...prev,
+      ]);
+      setBottomTab("positions");
+      toast.success(
+        `Opened ${side.toUpperCase()} ${leverage}x ${market.pair} (${fmtCompactUsd(notionalUsd)})`,
+      );
+    } else {
+      const ord: PerpOrder = {
+        id: `po-${Date.now().toString().slice(-5)}`,
+        pair: market.pair,
+        side,
+        type: "limit",
+        leverage,
+        price: entryPrice,
+        sizeBase,
+        marginUsd: parsedMargin,
+        status: "Open",
+        time: nowStr,
+      };
+      setOpenOrders((prev) => [ord, ...prev]);
+      setBottomTab("orders");
+      toast.success(
+        `Placed ${side.toUpperCase()} ${leverage}x limit on ${market.pair} @ $${fmtPrice(entryPrice, market.priceDecimals)}`,
+      );
+    }
+  };
+
+  const closePosition = (pos: PerpPosition) => {
+    const pnl =
+      pos.side === "long"
+        ? (pos.markPrice - pos.entryPrice) * pos.sizeBase
+        : (pos.entryPrice - pos.markPrice) * pos.sizeBase;
+    setPositions((prev) => prev.filter((p) => p.id !== pos.id));
+    setCollateralUsd((c) => Math.max(0, c + pos.marginUsd + pnl));
+    setHistory((prev) => [
+      {
+        id: `close-${Date.now().toString().slice(-5)}`,
+        pair: pos.pair,
+        side: pos.side === "long" ? "short" : "long",
+        type: "market",
+        leverage: pos.leverage,
+        price: pos.markPrice,
+        sizeBase: pos.sizeBase,
+        marginUsd: pos.marginUsd,
+        status: "Filled",
+        time: new Date().toLocaleTimeString("en-US", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }),
+      },
+      ...prev,
+    ]);
+    toast.success(
+      `Closed ${pos.pair} (${pnl >= 0 ? "+" : "-"}$${fmtPrice(Math.abs(pnl), 2)} demo PnL)`,
+    );
+  };
+
+  const cancelOrder = (id: string) => {
+    const found = openOrders.find((o) => o.id === id);
+    setOpenOrders((prev) => prev.filter((o) => o.id !== id));
+    if (found) {
+      setHistory((prev) => [{ ...found, status: "Cancelled" }, ...prev]);
+      toast.message(`Cancelled ${found.pair} limit order`);
+    }
+  };
+
+  const isUp = market.change24h >= 0;
+  const leverageFillPct = ((leverage - 1) / Math.max(1, market.maxLeverage - 1)) * 100;
+
+  return (
+    <div className="space-y-4 pb-6">
+      {/* Top Perp Market Stats Bar */}
+      <div className="rounded-2xl border border-[#261542] bg-[#120722]/60 px-4 py-3.5 backdrop-blur-sm sm:px-5">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+          {/* Pair Selector */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div ref={pairMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setPairMenuOpen((v) => !v)}
+                aria-expanded={pairMenuOpen}
+                className="inline-flex items-center gap-2.5 rounded-xl border border-[#2D194E] bg-[#150A27]/90 px-3.5 py-2 text-left transition hover:border-[#8F3BFF]/60 cursor-pointer"
+              >
+                <PairLogo
+                  logo={market.logo}
+                  symbol={market.base}
+                  padded={market.logoPadded}
+                  size={26}
+                />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-display text-base font-extrabold text-white">{market.pair}</span>
+                    <span className="rounded-md border border-[#8F3BFF]/35 bg-[#8F3BFF]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#D4B3FF]">
+                      {market.maxLeverage}x
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#64557A]">{market.name}</div>
+                </div>
+                <ChevronDown />
+              </button>
+
+              {pairMenuOpen && (
+                <div className="absolute left-0 z-30 mt-2 w-80 overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/95 p-1.5 shadow-[0_16px_48px_rgba(0,0,0,0.7)] backdrop-blur-xl">
+                  {PERP_MARKETS.map((m) => {
+                    const active = m.id === market.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setMarketId(m.id);
+                          setPairMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition cursor-pointer ${
+                          active
+                            ? "bg-ink-500/12 text-ink-600 dark:bg-ink-400/18 dark:text-white"
+                            : "hover:bg-panel-2"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={22} />
+                          <div>
+                            <div className="flex items-center gap-1.5 text-sm font-bold text-fg">
+                              <span>{m.pair}</span>
+                              <span className="rounded bg-panel-2 px-1 py-0.5 font-mono text-[10px] text-fg-subtle">
+                                {m.maxLeverage}x
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-fg-subtle">{m.category}</div>
+                          </div>
+                        </div>
+                        <div className="text-right font-mono text-xs">
+                          <div className="font-bold text-fg">${fmtPrice(m.markPrice, m.priceDecimals)}</div>
+                          <div className={m.change24h >= 0 ? "text-up" : "text-down"}>
+                            {m.change24h >= 0 ? "+" : ""}
+                            {m.change24h.toFixed(2)}%
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="pl-1">
+              <div className={`font-mono text-xl sm:text-2xl font-extrabold tracking-tight ${isUp ? "text-up" : "text-down"}`}>
+                ${fmtPrice(market.markPrice, market.priceDecimals)}
+              </div>
+              <div className="font-mono text-[11px] text-fg-subtle">
+                Index ${fmtPrice(market.indexPrice, market.priceDecimals)}
+              </div>
+            </div>
+          </div>
+
+          {/* Perp Metrics Strip */}
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3 xl:flex xl:items-center xl:gap-6">
+            <StatCell
+              label="24h Change"
+              value={`${isUp ? "+" : ""}${market.change24h.toFixed(2)}%`}
+              tone={isUp ? "up" : "down"}
+            />
+            <StatCell
+              label="Funding / Countdown"
+              value={`${market.fundingRate8h >= 0 ? "+" : ""}${market.fundingRate8h.toFixed(4)}% · ${fundingCountdown}`}
+              tone={market.fundingRate8h >= 0 ? "up" : "down"}
+            />
+            <StatCell label="Open Interest" value={fmtCompactUsd(market.openInterestUsd)} />
+            <StatCell label="24h Volume" value={fmtCompactUsd(market.volume24hUsd)} />
+            <div className="flex items-center">
+              <span className="rounded-full border border-ink-500/30 bg-ink-500/10 px-2.5 py-1 text-[11px] font-semibold text-ink-600 dark:border-ink-400/35 dark:bg-ink-400/15 dark:text-ink-300">
+                Showcase UI
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main 3-Column Perp Grid: Chart (6) | Orderbook (3) | Long/Short Ticket (3) */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        {/* Chart */}
+        <div className="xl:col-span-6">
+          <ShowcaseMarketChart
+            pair={market.pair}
+            candles={candles}
+            priceDecimals={market.priceDecimals}
+            timeframe={timeframe}
+            onTimeframeChange={setTimeframe}
+            markPrice={market.markPrice}
+          />
+        </div>
+
+        {/* Orderbook / Trades */}
+        <div className="flex flex-col rounded-2xl border border-[#261542] bg-[#120722]/60 p-3.5 backdrop-blur-sm sm:p-4 xl:col-span-3">
+          <div className="mb-3 flex items-center justify-between border-b border-[#261542]/80 pb-2.5">
+            <div className="flex items-center gap-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setBookTab("book")}
+                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                  bookTab === "book"
+                    ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
+                    : "border border-transparent text-[#9D8BB5] hover:text-white"
+                }`}
+              >
+                Orderbook
+              </button>
+              <button
+                type="button"
+                onClick={() => setBookTab("trades")}
+                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                  bookTab === "trades"
+                    ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
+                    : "border border-transparent text-[#9D8BB5] hover:text-white"
+                }`}
+              >
+                Trades
+              </button>
+            </div>
+            <span className="font-mono text-[11px] text-[#64557A]">USDC</span>
+          </div>
+
+          {bookTab === "book" ? (
+            <div className="flex flex-1 flex-col justify-between font-mono text-xs">
+              <div className="mb-1.5 grid grid-cols-3 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                <span>Price</span>
+                <span className="text-right">Size</span>
+                <span className="text-right">Total</span>
+              </div>
+
+              <div className="space-y-0.5">
+                {orderbook.asks.map((lvl, idx) => (
+                  <button
+                    key={`p-ask-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setOrderType("limit");
+                      setLimitPriceInput(lvl.price.toFixed(market.priceDecimals));
+                    }}
+                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left transition hover:bg-panel-2 cursor-pointer"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-0 bg-rose-500/12"
+                      style={{ width: `${lvl.depthPct}%` }}
+                    />
+                    <span className="relative z-10 font-semibold text-down">
+                      {fmtPrice(lvl.price, market.priceDecimals)}
+                    </span>
+                    <span className="relative z-10 text-right text-fg">
+                      {lvl.size.toFixed(market.sizeDecimals)}
+                    </span>
+                    <span className="relative z-10 text-right text-fg-subtle">{lvl.total.toFixed(2)}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="my-2 flex items-center justify-between rounded-lg border border-line/70 bg-panel-2/70 px-2.5 py-1.5">
+                <span className={`text-sm font-extrabold ${isUp ? "text-up" : "text-down"}`}>
+                  ${fmtPrice(market.markPrice, market.priceDecimals)}
+                </span>
+                <span className="text-[11px] text-fg-subtle">Mark</span>
+              </div>
+
+              <div className="space-y-0.5">
+                {orderbook.bids.map((lvl, idx) => (
+                  <button
+                    key={`p-bid-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setOrderType("limit");
+                      setLimitPriceInput(lvl.price.toFixed(market.priceDecimals));
+                    }}
+                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left transition hover:bg-panel-2 cursor-pointer"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-0 bg-emerald-500/12"
+                      style={{ width: `${lvl.depthPct}%` }}
+                    />
+                    <span className="relative z-10 font-semibold text-up">
+                      {fmtPrice(lvl.price, market.priceDecimals)}
+                    </span>
+                    <span className="relative z-10 text-right text-fg">
+                      {lvl.size.toFixed(market.sizeDecimals)}
+                    </span>
+                    <span className="relative z-10 text-right text-fg-subtle">{lvl.total.toFixed(2)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="font-mono text-xs">
+              <div className="mb-1.5 grid grid-cols-3 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                <span>Price</span>
+                <span className="text-right">Size</span>
+                <span className="text-right">Time</span>
+              </div>
+              <div className="max-h-[340px] space-y-1 overflow-y-auto pr-0.5">
+                {recentTrades.map((t) => (
+                  <div key={t.id} className="grid grid-cols-3 items-center py-0.5">
+                    <span className={t.side === "buy" ? "font-semibold text-up" : "font-semibold text-down"}>
+                      {fmtPrice(t.price, market.priceDecimals)}
+                    </span>
+                    <span className="text-right text-fg">{t.size.toFixed(market.sizeDecimals)}</span>
+                    <span className="text-right text-fg-subtle">{t.time}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Perpetuals Order Form */}
+        <form
+          onSubmit={handleOpenPosition}
+          className="flex flex-col justify-between rounded-2xl border border-[#261542] bg-[#120722]/60 p-4 backdrop-blur-sm xl:col-span-3"
+        >
+          <div className="space-y-3.5">
+            {/* Long / Short Toggle */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#2D194E] bg-[#150A27] p-1">
+              <button
+                type="button"
+                onClick={() => setSide("long")}
+                className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
+                  side === "long"
+                    ? "bg-[#10B981] text-white shadow-[0_0_16px_rgba(16,185,129,0.35)]"
+                    : "text-[#9D8BB5] hover:text-white"
+                }`}
+              >
+                Long
+              </button>
+              <button
+                type="button"
+                onClick={() => setSide("short")}
+                className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
+                  side === "short"
+                    ? "bg-[#F43F5E] text-white shadow-[0_0_16px_rgba(244,63,94,0.35)]"
+                    : "text-[#9D8BB5] hover:text-white"
+                }`}
+              >
+                Short
+              </button>
+            </div>
+
+            {/* Cross / Isolated + Market / Limit */}
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+              <div className="inline-flex rounded-lg border border-line bg-panel-2 p-0.5">
+                {(["cross", "isolated"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMarginMode(m)}
+                    className={`rounded-md px-2 py-0.5 capitalize transition cursor-pointer ${
+                      marginMode === m
+                        ? "bg-panel text-fg shadow-xs"
+                        : "text-fg-subtle hover:text-fg"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2.5">
+                {(["market", "limit"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setOrderType(t)}
+                    className={`capitalize transition cursor-pointer ${
+                      orderType === t
+                        ? "font-bold text-ink-600 dark:text-ink-300"
+                        : "text-fg-subtle hover:text-fg"
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Leverage Slider 1x - 50x */}
+            <div className="rounded-xl border border-line/70 bg-panel-2/50 p-3 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-fg-muted">Leverage</span>
+                <span className="rounded-md bg-ink-500/15 px-2 py-0.5 font-mono text-xs font-extrabold text-ink-600 dark:bg-ink-400/20 dark:text-ink-200">
+                  {leverage}x
+                </span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={market.maxLeverage}
+                step={1}
+                value={leverage}
+                onChange={(e) => setLeverage(Number(e.target.value))}
+                aria-label="Position leverage"
+                className="ink-slider w-full"
+                style={{
+                  background: `linear-gradient(to right, #8F3BFF 0%, #5A189A ${leverageFillPct}%, #261542 ${leverageFillPct}%, #261542 100%)`,
+                }}
+              />
+              <div className="grid grid-cols-5 gap-1">
+                {LEVERAGE_PRESETS.filter((p) => p <= market.maxLeverage).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setLeverage(preset)}
+                    className={`rounded-md border py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
+                      leverage === preset
+                        ? "border-[#8F3BFF] bg-[#8F3BFF] text-white shadow-[0_0_12px_rgba(143,59,255,0.4)]"
+                        : "border-[#2D194E] bg-[#150A27] text-[#9D8BB5] hover:border-[#8F3BFF]/60 hover:text-white"
+                    }`}
+                  >
+                    {preset}x
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Limit Price (if Limit) */}
+            {orderType === "limit" && (
+              <div>
+                <label className="mb-1 flex items-center justify-between text-xs font-medium text-fg-muted">
+                  <span>Limit Price (USDC)</span>
+                  <button
+                    type="button"
+                    onClick={() => setLimitPriceInput(market.markPrice.toFixed(market.priceDecimals))}
+                    className="font-mono text-[11px] font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
+                  >
+                    Mark
+                  </button>
+                </label>
+                <input
+                  inputMode="decimal"
+                  value={limitPriceInput}
+                  onChange={(e) => setLimitPriceInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                  className="input h-10 font-mono text-sm font-semibold"
+                />
+              </div>
+            )}
+
+            {/* Margin & Position Size Inputs */}
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-fg-muted">Margin (USDC)</label>
+                <input
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={marginInput}
+                  onChange={(e) => setMarginInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                  className="input h-10 font-mono text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-fg-muted">Size (USD)</label>
+                <input
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={notionalUsd > 0 ? notionalUsd.toFixed(0) : ""}
+                  onChange={(e) => handleSizeUsdChange(e.target.value)}
+                  className="input h-10 font-mono text-sm font-semibold"
+                />
+              </div>
+            </div>
+
+            {/* Quick Collateral % */}
+            <div className="flex items-center justify-between gap-1.5">
+              {([10, 25, 50, 100] as const).map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => applyMarginPct(pct)}
+                  className="flex-1 rounded-lg border border-line bg-panel-2 py-1 font-mono text-[11px] font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
+                >
+                  {pct}%
+                </button>
+              ))}
+            </div>
+
+            {/* Optional TP / SL */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowTpSl((v) => !v)}
+                className="flex items-center gap-1.5 text-xs font-semibold text-fg-muted hover:text-fg cursor-pointer"
+              >
+                <span className={`inline-block h-3.5 w-3.5 rounded border text-center leading-3 text-[10px] ${showTpSl ? "border-ink-500 bg-ink-500 text-white" : "border-line bg-panel-2"}`}>
+                  {showTpSl ? "✓" : ""}
+                </span>
+                Take Profit / Stop Loss
+              </button>
+              {showTpSl && (
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <input
+                    inputMode="decimal"
+                    placeholder="TP Price"
+                    value={tpInput}
+                    onChange={(e) => setTpInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                    className="input h-9 font-mono text-xs"
+                  />
+                  <input
+                    inputMode="decimal"
+                    placeholder="SL Price"
+                    value={slInput}
+                    onChange={(e) => setSlInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                    className="input h-9 font-mono text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Position Summary */}
+            <div className="space-y-1.5 rounded-xl border border-line/70 bg-panel-2/50 p-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-fg-muted">Position Size</span>
+                <span className="font-mono font-bold text-fg">
+                  {sizeBase.toFixed(market.sizeDecimals)} {market.base}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-fg-muted">Est. Liq. Price</span>
+                <span className="font-mono font-semibold text-amber-600 dark:text-amber-300">
+                  {estLiqPrice > 0 ? `$${fmtPrice(estLiqPrice, market.priceDecimals)}` : "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-fg-muted">Avail. Collateral</span>
+                <span className="font-mono text-fg-muted">${fmtPrice(collateralUsd, 2)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-fg-muted">Est. Fee (0.035%)</span>
+                <span className="font-mono text-fg-subtle">${fmtPrice(estFeeUsd, 2)}</span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className={`mt-4 w-full rounded-xl py-3 text-sm font-bold text-white transition hover:brightness-110 cursor-pointer ${
+              side === "long"
+                ? "bg-gradient-to-r from-[#10B981] to-[#059669] shadow-[0_0_18px_rgba(16,185,129,0.3)]"
+                : "bg-gradient-to-r from-[#F43F5E] to-[#E11D48] shadow-[0_0_18px_rgba(244,63,94,0.3)]"
+            }`}
+          >
+            Open {side === "long" ? "Long" : "Short"} {leverage}x
+          </button>
+        </form>
+      </div>
+
+      {/* Bottom Open Positions / Open Orders / Trade History Panel */}
+      <div className="overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/60 backdrop-blur-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#261542] px-4 py-2.5">
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { id: "positions", label: `Open Positions (${positions.length})` },
+                { id: "orders", label: `Open Orders (${openOrders.length})` },
+                { id: "history", label: `Trade History (${history.length})` },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setBottomTab(t.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                  bottomTab === t.id
+                    ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
+                    : "border border-transparent text-[#9D8BB5] hover:text-white"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <span className="font-mono text-xs text-fg-subtle">
+            Demo Margin: <strong className="text-fg">${fmtPrice(collateralUsd, 2)} USDC</strong>
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          {bottomTab === "positions" ? (
+            <table className="w-full min-w-[780px] text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-line/70 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                  <th className="px-4 py-2.5">Market</th>
+                  <th className="px-3 py-2.5 text-right">Size</th>
+                  <th className="px-3 py-2.5 text-right">Margin</th>
+                  <th className="px-3 py-2.5 text-right">Entry Price</th>
+                  <th className="px-3 py-2.5 text-right">Mark Price</th>
+                  <th className="px-3 py-2.5 text-right">Liq. Price</th>
+                  <th className="px-3 py-2.5 text-right">Unrealized PnL</th>
+                  <th className="px-4 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line/60 font-mono">
+                {positions.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-8 text-center font-sans text-sm text-fg-subtle">
+                      No open positions. Use the order ticket above to simulate a Long or Short trade.
+                    </td>
+                  </tr>
+                ) : (
+                  positions.map((pos) => {
+                    const pnl =
+                      pos.side === "long"
+                        ? (pos.markPrice - pos.entryPrice) * pos.sizeBase
+                        : (pos.entryPrice - pos.markPrice) * pos.sizeBase;
+                    const roe = pos.marginUsd > 0 ? (pnl / pos.marginUsd) * 100 : 0;
+                    const profit = pnl >= 0;
+                    return (
+                      <tr key={pos.id} className="hover:bg-panel-2/60">
+                        <td className="px-4 py-3 font-sans">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-fg">{pos.pair}</span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                pos.side === "long"
+                                  ? "bg-emerald-500/12 text-up"
+                                  : "bg-rose-500/12 text-down"
+                              }`}
+                            >
+                              {pos.side} {pos.leverage}x
+                            </span>
+                            <span className="text-[11px] capitalize text-fg-subtle">{pos.marginMode}</span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 text-right text-fg">
+                          ${fmtPrice(pos.sizeBase * pos.markPrice, 2)}
+                        </td>
+                        <td className="px-3 py-3 text-right text-fg-muted">
+                          ${fmtPrice(pos.marginUsd, 2)}
+                        </td>
+                        <td className="px-3 py-3 text-right text-fg">${fmtPrice(pos.entryPrice, 2)}</td>
+                        <td className="px-3 py-3 text-right text-fg">${fmtPrice(pos.markPrice, 2)}</td>
+                        <td className="px-3 py-3 text-right text-amber-600 dark:text-amber-300">
+                          ${fmtPrice(pos.liqPrice, 2)}
+                        </td>
+                        <td className={`px-3 py-3 text-right font-bold ${profit ? "text-up" : "text-down"}`}>
+                          {profit ? "+" : "-"}${fmtPrice(Math.abs(pnl), 2)} ({profit ? "+" : ""}
+                          {roe.toFixed(1)}%)
+                        </td>
+                        <td className="px-4 py-3 text-right font-sans">
+                          <button
+                            type="button"
+                            onClick={() => closePosition(pos)}
+                            className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
+                          >
+                            Close
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full min-w-[660px] text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-line/70 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                  <th className="px-4 py-2.5">Market</th>
+                  <th className="px-3 py-2.5">Side / Leverage</th>
+                  <th className="px-3 py-2.5 text-right">Price</th>
+                  <th className="px-3 py-2.5 text-right">Margin</th>
+                  <th className="px-3 py-2.5 text-right">Status</th>
+                  <th className="px-4 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line/60 font-mono">
+                {(bottomTab === "orders" ? openOrders : history).length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center font-sans text-sm text-fg-subtle">
+                      No {bottomTab === "orders" ? "open limit orders" : "trade history"} yet.
+                    </td>
+                  </tr>
+                ) : (
+                  (bottomTab === "orders" ? openOrders : history).map((o) => (
+                    <tr key={o.id} className="hover:bg-panel-2/60">
+                      <td className="px-4 py-2.5 font-sans font-bold text-fg">{o.pair}</td>
+                      <td className="px-3 py-2.5 font-sans">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                            o.side === "long"
+                              ? "bg-emerald-500/12 text-up"
+                              : "bg-rose-500/12 text-down"
+                          }`}
+                        >
+                          {o.side} {o.leverage}x
+                        </span>
+                        <span className="ml-1.5 text-xs capitalize text-fg-subtle">{o.type}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-fg">${fmtPrice(o.price, 2)}</td>
+                      <td className="px-3 py-2.5 text-right text-fg-muted">${fmtPrice(o.marginUsd, 2)}</td>
+                      <td className="px-3 py-2.5 text-right font-sans text-xs text-fg-muted">{o.status}</td>
+                      <td className="px-4 py-2.5 text-right font-sans">
+                        {o.status === "Open" ? (
+                          <button
+                            type="button"
+                            onClick={() => cancelOrder(o.id)}
+                            className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-semibold text-fg-muted transition hover:border-rose-500/50 hover:text-down cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        ) : (
+                          <span className="font-mono text-xs text-fg-subtle">{o.time}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatCell({ label, value, tone }: { label: string; value: string; tone?: "up" | "down" }) {
+  return (
+    <div>
+      <div className="text-[11px] font-medium text-fg-subtle">{label}</div>
+      <div
+        className={`font-mono text-xs sm:text-sm font-bold ${
+          tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-fg"
+        }`}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function ChevronDown() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="text-fg-subtle"
+      aria-hidden="true"
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}

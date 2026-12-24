@@ -20,41 +20,31 @@ const ThemeContext = createContext<ThemeContextValue>({
 });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("dark");
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    document.documentElement.classList.add("dark");
     try {
-      const saved = localStorage.getItem(BRAND.themeStorageKey);
-      const initial: Theme =
-        saved === "light" || saved === "dark"
-          ? saved
-          : document.documentElement.classList.contains("dark")
-            ? "dark"
-            : "light";
-      setThemeState(initial);
-      document.documentElement.classList.toggle("dark", initial === "dark");
+      localStorage.setItem(BRAND.themeStorageKey, "dark");
     } catch {
       /* ignore storage errors */
     }
     setMounted(true);
   }, []);
 
-  const setTheme = useCallback((next: Theme) => {
-    setThemeState(next);
-    document.documentElement.classList.toggle("dark", next === "dark");
-    try {
-      localStorage.setItem(BRAND.themeStorageKey, next);
-    } catch {
-      /* ignore */
-    }
+  const setTheme = useCallback((_next: Theme) => {
+    document.documentElement.classList.add("dark");
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme(theme === "dark" ? "light" : "dark");
-  }, [theme, setTheme]);
+    document.documentElement.classList.add("dark");
+  }, []);
 
-  return <ThemeContext.Provider value={{ theme, setTheme, toggleTheme, mounted }}>{children}</ThemeContext.Provider>;
+  return (
+    <ThemeContext.Provider value={{ theme: "dark", setTheme, toggleTheme, mounted }}>
+      {children}
+    </ThemeContext.Provider>
+  );
 }
 
 export function useTheme() {
