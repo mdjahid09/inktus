@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo } from "react";
+import { PairLogo } from "@/components/PairLogo";
 import { useDexTokens } from "@/hooks/useDexTokens";
 import { computePricePrecision } from "@/lib/dexTokens";
 import { fmtPrice, PERP_MARKETS, SPOT_MARKETS } from "@/lib/showcaseMarkets";
@@ -10,6 +11,9 @@ interface MarketTickerItem {
   id: string;
   href: string;
   label: string;
+  symbol: string;
+  logo?: string;
+  logoPadded?: boolean;
   tag: "PERP" | "SPOT" | "DEX";
   priceText: string;
   change24h: number;
@@ -25,8 +29,11 @@ export function LiveActivityTicker() {
     for (const p of PERP_MARKETS) {
       out.push({
         id: `perp-${p.id}`,
-        href: `/perp?market=${encodeURIComponent(p.id)}`,
+        href: `/perp?market=${encodeURIComponent(p.pair)}`,
         label: p.pair,
+        symbol: p.base,
+        logo: p.logo,
+        logoPadded: p.logoPadded,
         tag: "PERP",
         priceText: `$${fmtPrice(p.markPrice, p.priceDecimals)}`,
         change24h: p.change24h,
@@ -39,6 +46,9 @@ export function LiveActivityTicker() {
         id: `spot-${s.id}`,
         href: `/spot?market=${encodeURIComponent(s.id)}`,
         label: s.pair,
+        symbol: s.base,
+        logo: s.logo,
+        logoPadded: s.logoPadded,
         tag: "SPOT",
         priceText: `$${fmtPrice(s.price, s.priceDecimals)}`,
         change24h: s.change24h,
@@ -51,6 +61,9 @@ export function LiveActivityTicker() {
         id: `dex-${d.id}`,
         href: `/spot?market=${encodeURIComponent(d.id)}`,
         label: d.pair,
+        symbol: d.baseSymbol,
+        logo: d.logo,
+        logoPadded: d.logoPadded,
         tag: "DEX",
         priceText: `$${fmtPrice(d.priceUsd, priceDecimals)}`,
         change24h: d.change24h,
@@ -88,6 +101,7 @@ export function LiveActivityTicker() {
                   href={it.href}
                   className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[#A1A0AE] transition hover:text-white"
                 >
+                  <PairLogo logo={it.logo} symbol={it.symbol} padded={it.logoPadded} size={15} />
                   <span className="font-semibold text-white">{it.label}</span>
                   <span className="font-mono text-[#D4D3DC]">{it.priceText}</span>
                   <span className={`font-mono text-[11px] font-semibold ${up ? "text-emerald-400" : "text-rose-400"}`}>
@@ -109,9 +123,7 @@ export function LiveActivityTicker() {
               return (
                 <span key={`${it.id}-${idx}`} className="inline-flex items-center gap-2 text-[#A1A0AE]">
                   <Link href={it.href} className="inline-flex items-center gap-2 transition hover:text-white">
-                    <span className="rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#A1A0AE]">
-                      {it.tag}
-                    </span>
+                    <PairLogo logo={it.logo} symbol={it.symbol} padded={it.logoPadded} size={16} />
                     <span className="font-semibold text-white">{it.label}</span>
                     <span className="font-mono text-[#D4D3DC]">{it.priceText}</span>
                     <span className={`font-mono font-semibold ${up ? "text-emerald-400" : "text-rose-400"}`}>

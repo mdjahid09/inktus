@@ -118,12 +118,18 @@ export default function PerpPage() {
     [marketId],
   );
 
-  // Honor `?market=<id>` deep-links from Home Markets hub & Live Ticker
+  // Honor `?market=<id|pair|base>` deep-links (e.g. ?market=HYPE-PERP, ?market=ZEC-PERP, ?market=eth-perp)
   useEffect(() => {
     if (typeof window === "undefined") return;
     const requested = new URLSearchParams(window.location.search).get("market");
     if (!requested) return;
-    const found = PERP_MARKETS.find((m) => m.id.toLowerCase() === requested.toLowerCase());
+    const key = requested.trim().toLowerCase();
+    const found = PERP_MARKETS.find(
+      (m) =>
+        m.id.toLowerCase() === key ||
+        m.pair.toLowerCase() === key ||
+        m.base.toLowerCase() === key,
+    );
     if (found) setMarketId(found.id);
   }, []);
 

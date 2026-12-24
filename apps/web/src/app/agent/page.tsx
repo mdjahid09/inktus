@@ -1,15 +1,83 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { InktusLogo } from "@/components/InktusLogo";
+import { PairLogo } from "@/components/PairLogo";
+import { useDexTokens } from "@/hooks/useDexTokens";
+import { computePricePrecision, type DexTokenPair } from "@/lib/dexTokens";
+import {
+  fmtCompactUsd,
+  fmtPrice,
+  PERP_MARKETS,
+  SPOT_MARKETS,
+  type PerpMarket,
+} from "@/lib/showcaseMarkets";
 
-interface InsightRow {
-  label: string;
-  metric: string;
-  change?: string;
-  positive?: boolean;
-  note?: string;
+const QUICK_PROMPTS = [
+  "Build a 5x HYPE-PERP long setup",
+  "Scan live Ink DEX top pools",
+  "Compare BTC vs ZEC funding & momentum",
+  "Analyze ETH-PERP liquidation risk",
+  "Show me top spot gainers on Ink",
+] as const;
+
+interface TradeSetupData {
+  marketId: string;
+  pair: string;
+  base: string;
+  logo?: string;
+  logoPadded?: boolean;
+  href: string;
+  side: "long" | "short";
+  suggestedLeverage: number;
+  maxLeverage: number;
+  entryPrice: number;
+  entryZone: string;
+  tp1: number;
+  tp2: number;
+  stopLoss: number;
+  estLiqPrice: number;
+  riskReward: string;
+  fundingRate8h: number;
+  priceDecimals: number;
+  regimeNote: string;
+}
+
+interface SnapshotRow {
+  id: string;
+  pair: string;
+  symbol: string;
+  logo?: string;
+  logoPadded?: boolean;
+  badge: string;
+  priceText: string;
+  change24h: number;
+  volumeText: string;
+  secondaryMetricLabel: string;
+  secondaryMetricValue: string;
+  href: string;
+}
+
+interface MarketSnapshotData {
+  title: string;
+  subtitle?: string;
+  mode: "live-dex" | "perps" | "spot-gainers" | "btc-zec";
+  action?: { href: string; label: string };
+  staticRows?: SnapshotRow[];
+}
+
+interface RiskCalcPreset {
+  pair: string;
+  base: string;
+  side: "long" | "short";
+  entryPrice: number;
+  stopLoss: number;
+  defaultAccountUsd: number;
+  defaultRiskPct: number;
+  defaultLeverage: number;
+  maxLeverage: number;
+  priceDecimals: number;
 }
 
 interface ChatMessage {
@@ -17,203 +85,469 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   timestamp: string;
-  insights?: {
-    title: string;
-    rows: InsightRow[];
-    action?: { href: string; label: string };
-  };
+  toolSteps?: string[];
+  setup?: TradeSetupData;
+  snapshot?: MarketSnapshotData;
+  riskCalc?: RiskCalcPreset;
 }
 
-interface ThreadPreset {
+interface ThreadItem {
   id: string;
   title: string;
   subtitle: string;
   messages: ChatMessage[];
 }
 
-const SUGGESTED_PROMPTS = [
-  "Check perp funding rates",
-  "Show top gainers",
-  "Scan Ink DEX liquidity & top pairs",
-  "Compare wNVDAx vs ETH spot liquidity",
-  "Build a 5x ETH-PERP trade plan",
-  "Analyze trending Ink tokens",
-];
+function findPerp(symbolOrPair: string): PerpMarket {
+  const key = symbolOrPair.toLowerCase();
+  return (
+    PERP_MARKETS.find(
+      (m) =>
+        m.id.toLowerCase() === key ||
+        m.pair.toLowerCase() === key ||
+        m.base.toLowerCase() === key,
+    ) ?? PERP_MARKETS[0]
+  );
+}
 
-function buildMockAssistantReply(prompt: string): Omit<ChatMessage, "id" | "role" | "timestamp"> {
+function buildPerpSetup(
+  market: PerpMarket,
+  side: "long" | "short",
+  leverage: number,
+  regimeNote: string,
+): TradeSetupData {
+  const lev = Math.min(Math.max(1, leverage), market.maxLeverage);
+  const entry = market.markPrice;
+  const entryLow = entry * (side === "long" ? 0.988 : 0.996);
+  const entryHigh = entry * (side === "long" ? 1.004 : 1.012);
+  const stopDist = side === "long" ? 0.048 : 0.045;
+  const stopLoss = side === "long" ? entry * (1 - stopDist) : entry * (1 + stopDist);
+  const tp1 = side === "long" ? entry * (1 + stopDist * 1.65) : entry * (1 - stopDist * 1.65);
+  const tp2 = side === "long" ? entry * (1 + stopDist * 2.85) : entry * (1 - stopDist * 2.85);
+  const liqDelta = Math.max(0.015, 1 / lev - 0.005);
+  const estLiqPrice = side === "long" ? Math.max(0, entry * (1 - liqDelta)) : entry * (1 + liqDelta);
+
+  return {
+    marketId: market.id,
+    pair: market.pair,
+    base: market.base,
+    logo: market.logo,
+    logoPadded: market.logoPadded,
+    href: `/perp?market=${encodeURIComponent(market.pair)}`,
+    side,
+    suggestedLeverage: lev,
+    maxLeverage: market.maxLeverage,
+    entryPrice: entry,
+    entryZone: `$${fmtPrice(entryLow, market.priceDecimals)} – $${fmtPrice(entryHigh, market.priceDecimals)}`,
+    tp1,
+    tp2,
+    stopLoss,
+    estLiqPrice,
+    riskReward: "1 : 2.8",
+    fundingRate8h: market.fundingRate8h,
+    priceDecimals: market.priceDecimals,
+    regimeNote,
+  };
+}
+
+function extractRequestedLeverage(prompt: string, fallback: number): number {
+  const m = prompt.match(/(\d{1,2})\s*x/i);
+  if (!m) return fallback;
+  const parsed = Number(m[1]);
+  return Number.isFinite(parsed) && parsed >= 1 && parsed <= 50 ? parsed : fallback;
+}
+
+function getToolStepsForPrompt(prompt: string): string[] {
   const q = prompt.toLowerCase();
+  if (q.includes("dex") || q.includes("pool") || q.includes("liquidity")) {
+    return [
+      "Fetching Ink DEX pools…",
+      "Ranking liquidity & 24h volume…",
+      "Building live market snapshot…",
+    ];
+  }
+  if (q.includes("compare") || (q.includes("btc") && q.includes("zec"))) {
+    return [
+      "Fetching BTC-PERP & ZEC-PERP telemetry…",
+      "Checking funding rates…",
+      "Comparing momentum & open interest…",
+    ];
+  }
+  if (q.includes("liquidation") || q.includes("risk")) {
+    return [
+      "Reading ETH-PERP mark & volatility…",
+      "Checking funding rates…",
+      "Simulating margin & liquidation buffer…",
+    ];
+  }
+  if (q.includes("spot") || q.includes("gainer")) {
+    return [
+      "Scanning Ink Spot & xStocks pairs…",
+      "Fetching Ink DEX pools…",
+      "Ranking 24h top gainers…",
+    ];
+  }
+  return [
+    "Reading Ink perpetual orderbook…",
+    "Checking funding rates…",
+    "Building trade setup…",
+  ];
+}
 
-  if (q.includes("gainer") || q.includes("top")) {
+function buildCopilotResponse(
+  prompt: string,
+  liveDexPairs: DexTokenPair[],
+): Omit<ChatMessage, "id" | "role" | "timestamp"> {
+  const q = prompt.toLowerCase();
+  const toolSteps = getToolStepsForPrompt(prompt);
+
+  // 1. HYPE-PERP setup (or ZEC / BTC / SOL / ETH trade setup)
+  if (
+    q.includes("hype") ||
+    (q.includes("setup") && !q.includes("eth") && !q.includes("btc") && !q.includes("zec"))
+  ) {
+    const hype = findPerp("HYPE-PERP");
+    const lev = extractRequestedLeverage(prompt, 5);
+    const side = q.includes("short") ? "short" : "long";
+    const setup = buildPerpSetup(
+      hype,
+      side,
+      lev,
+      "Momentum breakout with strong $128.4M 24h volume and healthy OI expansion.",
+    );
     return {
-      content:
-        "Here are the strongest 24h movers across Ink spot and perpetual showcase markets. Momentum is led by SOL-PERP and tokenized AI equities (wPLTRx / wNVDAx) on tightening spreads.",
-      insights: {
-        title: "24h Top Gainers (Showcase)",
-        rows: [
-          { label: "SOL-PERP", metric: "$178.45", change: "+6.12%", positive: true, note: "$94.2M vol" },
-          { label: "wPLTRx / USDC", metric: "$205.35", change: "+5.71%", positive: true, note: "xStocks" },
-          { label: "ETH / USDC", metric: "$2,642.85", change: "+4.18%", positive: true, note: "$48.9M vol" },
-          { label: "wNVDAx / USDC", metric: "$144.62", change: "+3.42%", positive: true, note: "NVIDIA" },
-        ],
+      toolSteps,
+      content: `Structured a ${lev}x ${side.toUpperCase()} trade plan for ${hype.pair}. HYPE is up +${hype.change24h.toFixed(2)}% over 24h with $44.2M open interest and +${hype.fundingRate8h.toFixed(4)}% 8h funding — keeping stop invalidation cleanly below intraday structure preserves a 1:2.8 R:R while maintaining a wide liquidation buffer.`,
+      setup,
+      riskCalc: {
+        pair: hype.pair,
+        base: hype.base,
+        side,
+        entryPrice: hype.markPrice,
+        stopLoss: setup.stopLoss,
+        defaultAccountUsd: 10_000,
+        defaultRiskPct: 1,
+        defaultLeverage: lev,
+        maxLeverage: hype.maxLeverage,
+        priceDecimals: hype.priceDecimals,
+      },
+    };
+  }
+
+  // 2. Scan live Ink DEX top pools
+  if (q.includes("dex") || q.includes("pool") || q.includes("scan")) {
+    const topPool = liveDexPairs[0];
+    const totalLiq = liveDexPairs.reduce((acc, p) => acc + p.liquidityUsd, 0);
+    const totalVol = liveDexPairs.reduce((acc, p) => acc + p.volume24hUsd, 0);
+    return {
+      toolSteps,
+      content: topPool
+        ? `Scanned ${liveDexPairs.length} active Ink Mainnet DEX pools totaling ${fmtCompactUsd(totalLiq)} liquidity and ${fmtCompactUsd(totalVol)} 24h volume. ${topPool.pair} on ${topPool.dexName} leads flow at ${fmtCompactUsd(topPool.volume24hUsd)} 24h volume (${topPool.change24h >= 0 ? "+" : ""}${topPool.change24h.toFixed(2)}%). Click any pool below to inspect its chart in Spot.`
+        : "Fetched active Ink Mainnet DEX pools. Click any pair below to inspect live price, liquidity, and chart telemetry in the Spot terminal.",
+      snapshot: {
+        title: "Live Ink DEX Top Pools",
+        subtitle: "Read-only Ink Mainnet (57073) feed",
+        mode: "live-dex",
         action: { href: "/spot", label: "Open Spot Terminal →" },
       },
     };
   }
 
-  if (q.includes("trending") || q.includes("analyze")) {
+  // 3. Compare BTC vs ZEC funding & momentum
+  if ((q.includes("btc") && q.includes("zec")) || q.includes("compare") || q.includes("zec")) {
+    const btc = findPerp("BTC-PERP");
+    const zec = findPerp("ZEC-PERP");
+    const eth = findPerp("ETH-PERP");
+    const hype = findPerp("HYPE-PERP");
+    const zecSetup = buildPerpSetup(
+      zec,
+      "long",
+      5,
+      "Relative strength outperformer with lighter funding (+0.0084%) than BTC (+0.0098%).",
+    );
     return {
-      content:
-        "Scanning Ink Mainnet (57073) v4 pools and orderflow: activity is concentrated in zero-tax ETH-paired launches alongside wNVDAx-paired equity tokens. Permanent LP locks eliminate rug-pull liquidity drains, while 1s block times keep slippage tight.",
-      insights: {
-        title: "Trending Ink Activity Snapshot",
-        rows: [
-          { label: "$IGHOST (ETH v4)", metric: "0% creator tax", change: "High activity", positive: true, note: "LP locked" },
-          { label: "$IINU (wNVDAx v4)", metric: "0% creator tax", change: "xStock pair", positive: true, note: "Tracks NVDA" },
-          { label: "$BEAST (ETH v4)", metric: "0.50% tax", change: "80/20 split", positive: true, note: "Active pool" },
-          { label: "ETH / USDC Spot", metric: "$2,642.85", change: "+4.18%", positive: true, note: "0.01% spread" },
-        ],
-        action: { href: "/", label: "Browse Markets →" },
+      toolSteps,
+      content: `ZEC-PERP is outperforming BTC-PERP on 24h momentum (+${zec.change24h.toFixed(2)}% vs +${btc.change24h.toFixed(2)}%) while carrying lower 8h funding (+${zec.fundingRate8h.toFixed(4)}% vs +${btc.fundingRate8h.toFixed(4)}%). BTC anchors institutional liquidity ($342.1M vol, $118.9M OI), whereas ZEC offers higher beta with less crowded long positioning.`,
+      snapshot: {
+        title: "Perpetuals Funding & Momentum Comparison",
+        subtitle: "BTC · ZEC · ETH · HYPE",
+        mode: "btc-zec",
+        action: { href: "/perp?market=ZEC-PERP", label: "Trade ZEC-PERP →" },
+        staticRows: [btc, zec, eth, hype].map((m) => ({
+          id: m.id,
+          pair: m.pair,
+          symbol: m.base,
+          logo: m.logo,
+          logoPadded: m.logoPadded,
+          badge: `${m.maxLeverage}x`,
+          priceText: `$${fmtPrice(m.markPrice, m.priceDecimals)}`,
+          change24h: m.change24h,
+          volumeText: fmtCompactUsd(m.volume24hUsd),
+          secondaryMetricLabel: "8h FR",
+          secondaryMetricValue: `${m.fundingRate8h >= 0 ? "+" : ""}${m.fundingRate8h.toFixed(4)}%`,
+          href: `/perp?market=${encodeURIComponent(m.pair)}`,
+        })),
+      },
+      setup: zecSetup,
+    };
+  }
+
+  // 4. Analyze ETH-PERP liquidation risk
+  if (q.includes("liquidation") || q.includes("risk") || q.includes("eth")) {
+    const eth = findPerp("ETH-PERP");
+    const lev = extractRequestedLeverage(prompt, 10);
+    const side = q.includes("short") ? "short" : "long";
+    const setup = buildPerpSetup(
+      eth,
+      side,
+      lev,
+      "Mark $2,643.10 holding above 24h mid-range ($2,602.75) with $62.45M OI.",
+    );
+    return {
+      toolSteps,
+      content: `At ${lev}x ${side.toUpperCase()} on ${eth.pair} (mark $${fmtPrice(eth.markPrice, 2)}), your estimated liquidation sits near $${fmtPrice(setup.estLiqPrice, 2)} (~${((Math.abs(eth.markPrice - setup.estLiqPrice) / eth.markPrice) * 100).toFixed(1)}% cushion). Keep your stop-loss well inside liquidation (~$${fmtPrice(setup.stopLoss, 2)}) and tune account size, risk %, or leverage interactively below.`,
+      setup,
+      riskCalc: {
+        pair: eth.pair,
+        base: eth.base,
+        side,
+        entryPrice: eth.markPrice,
+        stopLoss: setup.stopLoss,
+        defaultAccountUsd: 10_000,
+        defaultRiskPct: 1,
+        defaultLeverage: lev,
+        maxLeverage: eth.maxLeverage,
+        priceDecimals: eth.priceDecimals,
       },
     };
   }
 
-  if (q.includes("funding") || q.includes("perp") || q.includes("trade plan") || q.includes("5x")) {
+  // 5. Show me top spot gainers on Ink
+  if (q.includes("spot") || q.includes("gainer") || q.includes("top")) {
+    const topSpot = [...SPOT_MARKETS].sort((a, b) => b.change24h - a.change24h).slice(0, 5);
     return {
-      content:
-        "Perpetual funding is moderately positive across crypto majors (+0.0098% to +0.0142% / 8h), while TSLA-PERP sits slightly negative (-0.0042%), offering carry for longs. For a disciplined 5x ETH-PERP long around $2,643, a 19.5% liquidation cushion keeps drawdown well below recent 24h lows ($2,516.50).",
-      insights: {
-        title: "Perp Funding & 5x ETH Plan",
-        rows: [
-          { label: "ETH-PERP Funding", metric: "+0.0114% / 8h", change: "OI $62.4M", positive: true },
-          { label: "SOL-PERP Funding", metric: "+0.0142% / 8h", change: "OI $31.8M", positive: true },
-          { label: "TSLA-PERP Funding", metric: "-0.0042% / 8h", change: "Longs earn", positive: true },
-          { label: "5x ETH-PERP Est. Liq", metric: "~$2,127.70", change: "Entry $2,643.10", positive: true },
-        ],
-        action: { href: "/perp", label: "Launch Perp Terminal →" },
+      toolSteps,
+      content: `Top 24h spot movers on Ink are led by ${topSpot[0].pair} (+${topSpot[0].change24h.toFixed(2)}%) and ${topSpot[1].pair} (+${topSpot[1].change24h.toFixed(2)}%). Both crypto majors and wrapped tokenized equities (wPLTRx, wNVDAx) are posting positive trend continuation alongside live Ink DEX pools.`,
+      snapshot: {
+        title: "Top Spot Gainers on Ink",
+        subtitle: "24h performance across Crypto & xStocks",
+        mode: "spot-gainers",
+        action: { href: "/spot", label: "Open Spot Terminal →" },
+        staticRows: topSpot.map((s) => ({
+          id: s.id,
+          pair: s.pair,
+          symbol: s.base,
+          logo: s.logo,
+          logoPadded: s.logoPadded,
+          badge: s.category,
+          priceText: `$${fmtPrice(s.price, s.priceDecimals)}`,
+          change24h: s.change24h,
+          volumeText: fmtCompactUsd(s.volume24hUsd),
+          secondaryMetricLabel: "24h High",
+          secondaryMetricValue: `$${fmtPrice(s.high24h, s.priceDecimals)}`,
+          href: `/spot?market=${encodeURIComponent(s.id)}`,
+        })),
       },
     };
   }
 
-  if (q.includes("wnvdax") || q.includes("spot") || q.includes("liquidity") || q.includes("depth")) {
-    return {
-      content:
-        "ETH / USDC holds the deepest top-of-book depth ($48.9M 24h volume, 0.01% spread), while wNVDAx / USDC leads tokenized equity flow ($16.5M 24h volume, 0.02% spread). On Ink Mainnet, live quote/xStock swaps route through multi-DEX aggregation via LI.FI with zero Inktus markup.",
-      insights: {
-        title: "Spot Depth Comparison (ETH vs wNVDAx)",
-        rows: [
-          { label: "ETH / USDC", metric: "$2,642.85", change: "0.01% spread", positive: true, note: "$48.9M 24h" },
-          { label: "wNVDAx / USDC", metric: "$144.62", change: "0.02% spread", positive: true, note: "$16.5M 24h" },
-          { label: "wSPYx / USDC", metric: "$738.40", change: "0.01% spread", positive: true, note: "$21.3M 24h" },
-        ],
-        action: { href: "/swap", label: "Swap Quote / xStocks →" },
-      },
-    };
-  }
-
-  if (q.includes("dex") || q.includes("v4") || q.includes("hook") || q.includes("fee") || q.includes("scan")) {
-    return {
-      content:
-        "Live Ink L2 DEX liquidity is anchored by Velodrome Slipstream and Uniswap v3 pools, led by WETH / USDC, WETH / USDT0, kBTC / WETH, and USDC / USDG. You can inspect read-only DEX feeds inside the Spot terminal or execute multi-DEX quote swaps directly via /swap.",
-      insights: {
-        title: "Ink DEX Liquidity Overview",
-        rows: [
-          { label: "WETH / USDC", metric: "Velodrome", change: "Deepest pool", positive: true, note: "Core ETH pair" },
-          { label: "WETH / USDT0", metric: "Uniswap v3", change: "Tight spread", positive: true, note: "Active flow" },
-          { label: "kBTC / WETH", metric: "Velodrome", change: "Kraken BTC", positive: true, note: "High TVL" },
-          { label: "USDC / USDG", metric: "Velodrome", change: "Stable pool", positive: true, note: "Low slippage" },
-        ],
-        action: { href: "/spot", label: "Inspect Spot & DEX Pairs →" },
-      },
-    };
-  }
-
+  // Default fallback: Live perp + DEX overview + actionable ETH-PERP setup
+  const eth = findPerp("ETH-PERP");
+  const btc = findPerp("BTC-PERP");
+  const hype = findPerp("HYPE-PERP");
+  const zec = findPerp("ZEC-PERP");
   return {
-    content:
-      `Got it — I checked your prompt ("${prompt}") against the Ink L2 showcase telemetry. Right now ETH spot sits near $2,642.85 (+4.18%), perp open interest across Ink markets totals $275.4M, and tokenized stocks like wNVDAx and wPLTRx are leading equity volume. Ask me to drill into top gainers, perp funding, or a specific leverage plan.`,
-    insights: {
-      title: "Ink L2 Market Pulse",
-      rows: [
-        { label: "ETH / USDC", metric: "$2,642.85", change: "+4.18%", positive: true },
-        { label: "wNVDAx / USDC", metric: "$144.62", change: "+3.42%", positive: true },
-        { label: "BTC-PERP", metric: "$91,420.5", change: "+2.84%", positive: true },
-      ],
-      action: { href: "/stats", label: "View Live Ink Stats →" },
+    toolSteps,
+    content: `Checked your query ("${prompt}") against Ink perpetuals and live DEX feeds. HYPE-PERP (+${hype.change24h.toFixed(2)}%) and ZEC-PERP (+${zec.change24h.toFixed(2)}%) are leading perp momentum while ETH-PERP trades at $${fmtPrice(eth.markPrice, 2)} and BTC-PERP holds $${fmtPrice(btc.markPrice, 1)}. Pick a market below or ask for a specific leverage trade setup.`,
+    snapshot: {
+      title: "Ink Markets Snapshot",
+      subtitle: "Core perpetuals telemetry",
+      mode: "perps",
+      action: { href: "/perp", label: "Open Perp Terminal →" },
+      staticRows: [btc, eth, hype, zec].map((m) => ({
+        id: m.id,
+        pair: m.pair,
+        symbol: m.base,
+        logo: m.logo,
+        logoPadded: m.logoPadded,
+        badge: `${m.maxLeverage}x`,
+        priceText: `$${fmtPrice(m.markPrice, m.priceDecimals)}`,
+        change24h: m.change24h,
+        volumeText: fmtCompactUsd(m.volume24hUsd),
+        secondaryMetricLabel: "OI",
+        secondaryMetricValue: fmtCompactUsd(m.openInterestUsd),
+        href: `/perp?market=${encodeURIComponent(m.pair)}`,
+      })),
     },
   };
 }
 
-const INITIAL_THREADS: ThreadPreset[] = [
-  {
-    id: "thread-welcome",
-    title: "Ink Market Copilot",
-    subtitle: "Spot, Perps & v4 Analytics",
-    messages: [
-      {
-        id: "m-welcome",
-        role: "assistant",
-        timestamp: "14:20",
-        content:
-          "Welcome to Inktus Agent. I can summarize trending Ink L2 tokens, scan 24h top gainers, compare Spot & xStocks liquidity, or draft a risk-managed Perp setup. Pick a prompt below or type any question.",
-      },
-    ],
-  },
-  {
-    id: "thread-funding",
-    title: "Perp Funding Scan",
-    subtitle: "8h carry & OI snapshot",
-    messages: [
-      {
-        id: "m-f1",
-        role: "user",
-        timestamp: "13:54",
-        content: "Check perp funding rates",
-      },
-      {
-        id: "m-f2",
-        role: "assistant",
-        timestamp: "13:54",
-        ...buildMockAssistantReply("Check perp funding rates"),
-      },
-    ],
-  },
-  {
-    id: "thread-xstocks",
-    title: "xStocks Liquidity Brief",
-    subtitle: "wNVDAx vs ETH depth",
-    messages: [
-      {
-        id: "m-x1",
-        role: "user",
-        timestamp: "12:30",
-        content: "Compare wNVDAx vs ETH spot liquidity",
-      },
-      {
-        id: "m-x2",
-        role: "assistant",
-        timestamp: "12:30",
-        ...buildMockAssistantReply("Compare wNVDAx vs ETH spot liquidity"),
-      },
-    ],
-  },
-];
+function buildInitialThreads(): ThreadItem[] {
+  const hype = findPerp("HYPE-PERP");
+  const hypeSetup = buildPerpSetup(
+    hype,
+    "long",
+    5,
+    "Momentum breakout with $128.4M 24h volume and expanding open interest.",
+  );
+
+  return [
+    {
+      id: "thread-welcome",
+      title: "Ink Trading Copilot",
+      subtitle: "Perps, Spot & Live DEX",
+      messages: [
+        {
+          id: "m-welcome",
+          role: "assistant",
+          timestamp: "14:20",
+          content:
+            "Welcome to Inktus Agent. Ask me to build a leverage trade setup with interactive risk sizing, scan live Ink DEX pools, or compare perpetual funding and momentum across BTC, ETH, HYPE, and ZEC.",
+        },
+      ],
+    },
+    {
+      id: "thread-hype",
+      title: "5x HYPE-PERP Long Setup",
+      subtitle: "Entry, TP/SL & risk sizing",
+      messages: [
+        {
+          id: "m-h1",
+          role: "user",
+          timestamp: "14:06",
+          content: "Build a 5x HYPE-PERP long setup",
+        },
+        {
+          id: "m-h2",
+          role: "assistant",
+          timestamp: "14:06",
+          toolSteps: [
+            "Reading Ink perpetual orderbook…",
+            "Checking funding rates…",
+            "Building trade setup…",
+          ],
+          content: `Structured a 5x LONG trade plan for HYPE-PERP. HYPE is up +${hype.change24h.toFixed(2)}% over 24h with $44.2M open interest and +${hype.fundingRate8h.toFixed(4)}% 8h funding — keeping stop invalidation below intraday support yields a 1:2.8 R:R with generous liquidation headroom.`,
+          setup: hypeSetup,
+          riskCalc: {
+            pair: hype.pair,
+            base: hype.base,
+            side: "long",
+            entryPrice: hype.markPrice,
+            stopLoss: hypeSetup.stopLoss,
+            defaultAccountUsd: 10_000,
+            defaultRiskPct: 1,
+            defaultLeverage: 5,
+            maxLeverage: hype.maxLeverage,
+            priceDecimals: hype.priceDecimals,
+          },
+        },
+      ],
+    },
+    {
+      id: "thread-dex",
+      title: "Live Ink DEX Top Pools",
+      subtitle: "Read-only /api/dex-tokens",
+      messages: [
+        {
+          id: "m-d1",
+          role: "user",
+          timestamp: "13:45",
+          content: "Scan live Ink DEX top pools",
+        },
+        {
+          id: "m-d2",
+          role: "assistant",
+          timestamp: "13:45",
+          toolSteps: [
+            "Fetching Ink DEX pools…",
+            "Ranking liquidity & 24h volume…",
+            "Building live market snapshot…",
+          ],
+          content:
+            "Live Ink Mainnet DEX liquidity snapshot loaded below. Top volume pools are sorted by 24h USD turnover — click any pair to open its chart in Spot.",
+          snapshot: {
+            title: "Live Ink DEX Top Pools",
+            subtitle: "Read-only Ink Mainnet (57073) feed",
+            mode: "live-dex",
+            action: { href: "/spot", label: "Open Spot Terminal →" },
+          },
+        },
+      ],
+    },
+  ];
+}
+
+function formatMessageForCopy(msg: ChatMessage): string {
+  const parts = [msg.content];
+  if (msg.setup) {
+    const s = msg.setup;
+    parts.push(
+      `\n${s.pair} ${s.side.toUpperCase()} (${s.suggestedLeverage}x)\nEntry: ${s.entryZone}\nTP1: $${fmtPrice(s.tp1, s.priceDecimals)} | TP2: $${fmtPrice(s.tp2, s.priceDecimals)}\nSL: $${fmtPrice(s.stopLoss, s.priceDecimals)} | Est. Liq: $${fmtPrice(s.estLiqPrice, s.priceDecimals)} | R:R ${s.riskReward}`,
+    );
+  }
+  return parts.join("\n");
+}
+
+interface PendingRun {
+  threadId: string;
+  steps: string[];
+  activeStepIdx: number;
+  streamingText: string;
+  phase: "tools" | "streaming";
+}
 
 export default function AgentPage() {
-  const [threads, setThreads] = useState<ThreadPreset[]>(INITIAL_THREADS);
-  const [activeThreadId, setActiveThreadId] = useState<string>(INITIAL_THREADS[0].id);
+  const { pairs: dexPairs, isLive: dexIsLive, source: dexSource } = useDexTokens();
+  const [threads, setThreads] = useState<ThreadItem[]>(() => buildInitialThreads());
+  const [activeThreadId, setActiveThreadId] = useState<string>("thread-welcome");
   const [input, setInput] = useState("");
-  const [isThinking, setIsThinking] = useState(false);
+  const [pending, setPending] = useState<PendingRun | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
   const endRef = useRef<HTMLDivElement>(null);
+  const timersRef = useRef<number[]>([]);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
 
+  const clearScheduled = () => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+      window.clearInterval(id);
+    }
+    timersRef.current = [];
+  };
+
+  useEffect(() => clearScheduled, []);
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [activeThread.messages.length, isThinking]);
+  }, [activeThread.messages.length, pending?.activeStepIdx, pending?.streamingText.length]);
+
+  const liveDexRows = useMemo<SnapshotRow[]>(() => {
+    return dexPairs.slice(0, 5).map((p) => {
+      const { priceDecimals } = computePricePrecision(p.priceUsd);
+      return {
+        id: p.id,
+        pair: p.pair,
+        symbol: p.baseSymbol,
+        logo: p.logo,
+        logoPadded: p.logoPadded,
+        badge: p.dexName,
+        priceText: `$${fmtPrice(p.priceUsd, priceDecimals)}`,
+        change24h: p.change24h,
+        volumeText: fmtCompactUsd(p.volume24hUsd),
+        secondaryMetricLabel: "Liq",
+        secondaryMetricValue: fmtCompactUsd(p.liquidityUsd),
+        href: `/spot?market=${encodeURIComponent(p.id)}`,
+      };
+    });
+  }, [dexPairs]);
 
   const sendMessage = (rawText: string) => {
     const text = rawText.trim();
-    if (!text || isThinking) return;
+    if (!text || pending) return;
+
+    clearScheduled();
 
     const nowTime = new Date().toLocaleTimeString("en-US", {
       hour: "2-digit",
@@ -221,6 +555,7 @@ export default function AgentPage() {
       hour12: false,
     });
 
+    const targetId = activeThread.id;
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: "user",
@@ -228,48 +563,85 @@ export default function AgentPage() {
       timestamp: nowTime,
     };
 
-    const targetId = activeThread.id;
     setThreads((prev) =>
       prev.map((th) =>
         th.id === targetId
           ? {
               ...th,
-              title: th.messages.length <= 1 ? text.slice(0, 32) : th.title,
+              title: th.messages.length <= 1 ? text.slice(0, 34) : th.title,
               messages: [...th.messages, userMsg],
             }
           : th,
       ),
     );
     setInput("");
-    setIsThinking(true);
 
-    setTimeout(() => {
-      const reply = buildMockAssistantReply(text);
-      const botMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
-        role: "assistant",
-        timestamp: new Date().toLocaleTimeString("en-US", {
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: false,
-        }),
-        ...reply,
-      };
-      setThreads((prev) =>
-        prev.map((th) =>
-          th.id === targetId ? { ...th, messages: [...th.messages, botMsg] } : th,
-        ),
+    const built = buildCopilotResponse(text, dexPairs);
+    const steps = built.toolSteps ?? ["Analyzing Ink markets…"];
+    setPending({
+      threadId: targetId,
+      steps,
+      activeStepIdx: 0,
+      streamingText: "",
+      phase: "tools",
+    });
+
+    // Step through multi-step tool badges, then stream the text smoothly
+    const stepDelay = 300;
+    steps.forEach((_, idx) => {
+      if (idx === 0) return;
+      const t = window.setTimeout(() => {
+        setPending((cur) => (cur ? { ...cur, activeStepIdx: idx } : null));
+      }, idx * stepDelay);
+      timersRef.current.push(t);
+    });
+
+    const startStreamAt = steps.length * stepDelay + 120;
+    const streamStarter = window.setTimeout(() => {
+      const words = built.content.split(" ");
+      let wordIdx = 0;
+      setPending((cur) =>
+        cur ? { ...cur, activeStepIdx: steps.length, phase: "streaming" } : null,
       );
-      setIsThinking(false);
-    }, 420);
+
+      const interval = window.setInterval(() => {
+        wordIdx = Math.min(words.length, wordIdx + 4);
+        const partial = words.slice(0, wordIdx).join(" ");
+        if (wordIdx >= words.length) {
+          window.clearInterval(interval);
+          const botMsg: ChatMessage = {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            timestamp: new Date().toLocaleTimeString("en-US", {
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: false,
+            }),
+            ...built,
+          };
+          setThreads((prev) =>
+            prev.map((th) =>
+              th.id === targetId ? { ...th, messages: [...th.messages, botMsg] } : th,
+            ),
+          );
+          setPending(null);
+        } else {
+          setPending((cur) => (cur ? { ...cur, streamingText: partial } : null));
+        }
+      }, 36);
+      timersRef.current.push(interval);
+    }, startStreamAt);
+    timersRef.current.push(streamStarter);
   };
 
   const handleNewChat = () => {
+    clearScheduled();
+    setPending(null);
     const newId = `thread-${Date.now()}`;
-    const fresh: ThreadPreset = {
+    const fresh: ThreadItem = {
       id: newId,
       title: "New Chat",
-      subtitle: "Ink L2 Copilot",
+      subtitle: "Ink Trading Copilot",
       messages: [
         {
           id: `welcome-${Date.now()}`,
@@ -280,7 +652,7 @@ export default function AgentPage() {
             hour12: false,
           }),
           content:
-            "Started a fresh session. Ask me to analyze trending Ink tokens, check top gainers, inspect perp funding rates, or compare xStocks liquidity.",
+            "Started a clean session. Choose a prompt below or ask for a trade setup, live Ink DEX scan, funding comparison, or liquidation analysis.",
         },
       ],
     };
@@ -289,15 +661,61 @@ export default function AgentPage() {
     setInput("");
   };
 
-  const handleCopy = (msg: ChatMessage) => {
-    void navigator.clipboard?.writeText(msg.content);
-    setCopiedId(msg.id);
-    setTimeout(() => setCopiedId(null), 1500);
+  const handleClearActiveThread = () => {
+    clearScheduled();
+    setPending(null);
+    const targetId = activeThread.id;
+    setThreads((prev) =>
+      prev.map((th) =>
+        th.id === targetId
+          ? {
+              ...th,
+              title: "Cleared Chat",
+              messages: [
+                {
+                  id: `cleared-${Date.now()}`,
+                  role: "assistant",
+                  timestamp: new Date().toLocaleTimeString("en-US", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  }),
+                  content:
+                    "History cleared. Ask me to build a trade setup, scan live Ink DEX pools, or analyze funding and liquidation risk.",
+                },
+              ],
+            }
+          : th,
+      ),
+    );
   };
 
+  const handleSwitchThread = (id: string) => {
+    if (id === activeThreadId) return;
+    clearScheduled();
+    setPending(null);
+    setActiveThreadId(id);
+  };
+
+  const handleCopy = (id: string, text: string) => {
+    void navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    const t = window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1600);
+    timersRef.current.push(t);
+  };
+
+  const isWelcomeOnly = activeThread.messages.length === 1 && !pending;
+
+  const dexStatusLabel =
+    dexSource === "geckoterminal"
+      ? "GeckoTerminal Live"
+      : dexSource === "dexscreener"
+        ? "DexScreener Live"
+        : "Cached Feed";
+
   return (
-    <div className="grid grid-cols-1 gap-4 pb-6 lg:grid-cols-12">
-      {/* Left Context & Threads Sidebar */}
+    <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-12">
+      {/* Left Sidebar: Threads & Live Context */}
       <aside className="flex flex-col gap-4 lg:col-span-3">
         <div className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -306,7 +724,7 @@ export default function AgentPage() {
               <span className="font-display text-base font-extrabold text-white">Agent</span>
             </div>
             <span className="rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-[#A1A0AE]">
-              Preview
+              AI Copilot
             </span>
           </div>
 
@@ -319,8 +737,8 @@ export default function AgentPage() {
           </button>
 
           <div className="pt-1">
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#686778]">
-              Recent Threads
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#686778]">
+              Threads
             </div>
             <div className="space-y-1">
               {threads.map((th) => {
@@ -329,9 +747,11 @@ export default function AgentPage() {
                   <button
                     key={th.id}
                     type="button"
-                    onClick={() => setActiveThreadId(th.id)}
+                    onClick={() => handleSwitchThread(th.id)}
                     className={`w-full rounded-xl px-3 py-2 text-left transition cursor-pointer ${
-                      active ? "bg-white/[0.09] text-white" : "text-[#A1A0AE] hover:bg-white/[0.04] hover:text-white"
+                      active
+                        ? "bg-white/[0.09] text-white"
+                        : "text-[#A1A0AE] hover:bg-white/[0.04] hover:text-white"
                     }`}
                   >
                     <div className="truncate text-xs sm:text-sm font-semibold">{th.title}</div>
@@ -343,86 +763,94 @@ export default function AgentPage() {
           </div>
         </div>
 
-        {/* Context & Quick Links Card */}
+        {/* Live Context & Quick Links */}
         <div className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-4 space-y-3">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-fg-subtle">
-            Context Scope
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#686778]">
+            Connected Feeds
           </div>
           <div className="space-y-2 text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-fg-muted">Network</span>
-              <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-fg">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span className="text-[#A1A0AE]">Network</span>
+              <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-white">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 Ink 57073
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-fg-muted">Execution</span>
-              <span className="font-mono text-fg-muted">Showcase Copilot</span>
+              <span className="text-[#A1A0AE]">DEX Telemetry</span>
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#D4D3DC]">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    dexIsLive ? "bg-emerald-400" : "bg-[#A1A0AE]"
+                  }`}
+                />
+                {dexStatusLabel}
+              </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-fg-muted">Feeds</span>
-              <span className="font-mono text-fg-muted">Spot · Perp · v4</span>
+              <span className="text-[#A1A0AE]">Perps</span>
+              <span className="font-mono text-[#A1A0AE]">{PERP_MARKETS.length} markets</span>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-1.5 border-t border-line/70 pt-3 text-center text-xs font-semibold">
+
+          <div className="grid grid-cols-2 gap-1.5 border-t border-white/[0.06] pt-3 text-center text-xs font-semibold">
             <Link
               href="/perp"
-              className="rounded-lg border border-line bg-panel-2 py-1.5 text-fg-muted transition hover:border-ink-500/60 hover:text-fg"
+              className="rounded-lg border border-white/[0.08] bg-[#121218] py-1.5 text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white"
             >
               Perp
             </Link>
             <Link
               href="/spot"
-              className="rounded-lg border border-line bg-panel-2 py-1.5 text-fg-muted transition hover:border-ink-500/60 hover:text-fg"
+              className="rounded-lg border border-white/[0.08] bg-[#121218] py-1.5 text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white"
             >
               Spot
             </Link>
             <Link
               href="/swap"
-              className="rounded-lg border border-line bg-panel-2 py-1.5 text-fg-muted transition hover:border-ink-500/60 hover:text-fg"
+              className="rounded-lg border border-white/[0.08] bg-[#121218] py-1.5 text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white"
             >
               Swap
             </Link>
             <Link
-              href="/stats"
-              className="rounded-lg border border-line bg-panel-2 py-1.5 text-fg-muted transition hover:border-ink-500/60 hover:text-fg"
+              href="/portfolio"
+              className="rounded-lg border border-white/[0.08] bg-[#121218] py-1.5 text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white"
             >
-              Stats
+              Portfolio
             </Link>
           </div>
         </div>
       </aside>
 
-      {/* Right Main Chat Workspace */}
-      <section className="flex min-h-[600px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0B0F] lg:col-span-9">
-        {/* Chat Header */}
+      {/* Right Main Copilot Chat Workspace */}
+      <section className="flex min-h-[640px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0B0F] lg:col-span-9">
+        {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-2.5">
-            <div className="grid h-9 w-9 place-items-center rounded-xl border border-line bg-panel-2">
-              <InktusLogo size={22} />
+            <div className="grid h-9 w-9 place-items-center rounded-xl border border-white/[0.08] bg-[#121218]">
+              <InktusLogo size={20} />
             </div>
             <div>
-              <h1 className="font-display text-base sm:text-lg font-extrabold leading-tight text-fg">
+              <h1 className="font-display text-base sm:text-lg font-extrabold leading-tight text-white">
                 Inktus Agent
               </h1>
-              <p className="text-xs text-fg-subtle">
-                AI trading copilot for Ink L2 perpetuals, spot markets, and live DEX liquidity
+              <p className="text-xs text-[#686778]">
+                Interactive AI trading copilot · Perps, live Ink DEX pools &amp; risk sizing
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={handleNewChat}
-            className="rounded-lg border border-line bg-panel-2 px-3 py-1.5 text-xs font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
+            onClick={handleClearActiveThread}
+            className="rounded-lg border border-white/[0.08] bg-[#121218] px-3 py-1.5 text-xs font-semibold text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white cursor-pointer"
           >
             Clear chat
           </button>
         </div>
 
-        {/* Message List */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
+        {/* Messages Area */}
+        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6">
           {activeThread.messages.map((msg) => {
             const isUser = msg.role === "user";
             return (
@@ -431,67 +859,64 @@ export default function AgentPage() {
                 className={`flex gap-3 ${isUser ? "justify-end" : "justify-start"}`}
               >
                 {!isUser && (
-                  <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-panel-2">
-                    <InktusLogo size={18} />
+                  <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/[0.08] bg-[#121218]">
+                    <InktusLogo size={17} />
                   </div>
                 )}
 
                 <div
-                  className={`max-w-[88%] sm:max-w-[78%] space-y-3 rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                  className={`max-w-[92%] sm:max-w-[84%] space-y-3 rounded-2xl px-4 py-3.5 text-sm leading-relaxed ${
                     isUser
-                      ? "bg-white text-[#07060A] font-medium"
-                      : "border border-white/[0.08] bg-[#121218] text-white"
+                      ? "bg-white font-medium text-[#07060A]"
+                      : "border border-white/[0.08] bg-[#111117] text-white"
                   }`}
                 >
-                  <p>{msg.content}</p>
-
-                  {msg.insights && (
-                    <div className="overflow-hidden rounded-xl border border-line bg-panel">
-                      <div className="flex items-center justify-between border-b border-line/70 px-3.5 py-2">
-                        <span className="text-xs font-bold text-fg">{msg.insights.title}</span>
-                        {msg.insights.action && (
-                          <Link
-                            href={msg.insights.action.href}
-                            className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300"
-                          >
-                            {msg.insights.action.label}
-                          </Link>
-                        )}
-                      </div>
-                      <div className="divide-y divide-line/60">
-                        {msg.insights.rows.map((row) => (
-                          <div
-                            key={row.label}
-                            className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <span className="font-semibold text-fg">{row.label}</span>
-                              {row.note && (
-                                <span className="ml-2 text-[11px] text-fg-subtle">{row.note}</span>
-                              )}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-2 font-mono">
-                              <span className="font-bold text-fg">{row.metric}</span>
-                              {row.change && (
-                                <span
-                                  className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                                    row.positive
-                                      ? "bg-emerald-500/12 text-up"
-                                      : "bg-rose-500/12 text-down"
-                                  }`}
-                                >
-                                  {row.change}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                  {/* Completed Tool Status Trail */}
+                  {!isUser && msg.toolSteps && msg.toolSteps.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {msg.toolSteps.map((step) => (
+                        <span
+                          key={step}
+                          className="inline-flex items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[11px] font-medium text-[#A1A0AE]"
+                        >
+                          <span className="text-emerald-400">✓</span>
+                          <span>{step.replace(/…$/, "")}</span>
+                        </span>
+                      ))}
                     </div>
                   )}
 
+                  <p>{msg.content}</p>
+
+                  {/* Actionable Trade Setup Card */}
+                  {msg.setup && (
+                    <TradeSetupCard
+                      setup={msg.setup}
+                      copied={copiedId === `setup-${msg.id}`}
+                      onCopy={() => handleCopy(`setup-${msg.id}`, formatMessageForCopy(msg))}
+                    />
+                  )}
+
+                  {/* Live Market Snapshot Card */}
+                  {msg.snapshot && (
+                    <MarketSnapshotCard
+                      snapshot={msg.snapshot}
+                      rows={
+                        msg.snapshot.mode === "live-dex"
+                          ? liveDexRows
+                          : msg.snapshot.staticRows ?? []
+                      }
+                      liveLabel={msg.snapshot.mode === "live-dex" ? dexStatusLabel : undefined}
+                      isLive={msg.snapshot.mode === "live-dex" ? dexIsLive : true}
+                    />
+                  )}
+
+                  {/* Interactive Position & Risk Calculator */}
+                  {msg.riskCalc && <RiskCalculatorCard preset={msg.riskCalc} />}
+
+                  {/* Message Footer */}
                   <div
-                    className={`flex items-center justify-between gap-3 text-[11px] ${
+                    className={`flex items-center justify-between gap-3 pt-0.5 text-[11px] ${
                       isUser ? "text-[#07060A]/60" : "text-[#686778]"
                     }`}
                   >
@@ -499,10 +924,10 @@ export default function AgentPage() {
                     {!isUser && (
                       <button
                         type="button"
-                        onClick={() => handleCopy(msg)}
-                        className="font-semibold hover:text-fg cursor-pointer"
+                        onClick={() => handleCopy(msg.id, formatMessageForCopy(msg))}
+                        className="font-semibold text-[#A1A0AE] transition hover:text-white cursor-pointer"
                       >
-                        {copiedId === msg.id ? "Copied" : "Copy"}
+                        {copiedId === msg.id ? "Copied ✓" : "Copy summary"}
                       </button>
                     )}
                   </div>
@@ -511,16 +936,67 @@ export default function AgentPage() {
             );
           })}
 
-          {isThinking && (
-            <div className="flex items-center gap-3">
-              <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-panel-2">
-                <InktusLogo size={18} />
+          {/* Empty / Welcome Quick-Start Prompts Grid */}
+          {isWelcomeOnly && (
+            <div className="ml-0 sm:ml-11 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {QUICK_PROMPTS.map((prompt) => (
+                <button
+                  key={`empty-${prompt}`}
+                  type="button"
+                  onClick={() => sendMessage(prompt)}
+                  className="group flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#121218] px-3.5 py-2.5 text-left text-xs sm:text-[13px] font-medium text-[#D4D3DC] transition hover:border-white/[0.2] hover:bg-white/[0.04] hover:text-white cursor-pointer"
+                >
+                  <span>{prompt}</span>
+                  <span className="shrink-0 text-[#686778] transition group-hover:text-white">→</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Active Multi-Step Tool Thinking + Streaming Reply */}
+          {pending && pending.threadId === activeThread.id && (
+            <div className="flex gap-3">
+              <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/[0.08] bg-[#121218]">
+                <InktusLogo size={17} />
               </div>
-              <div className="inline-flex items-center gap-1.5 rounded-2xl border border-line bg-panel-2/65 px-4 py-3 text-xs font-medium text-fg-muted">
-                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-500" />
-                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-500 [animation-delay:120ms]" />
-                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-500 [animation-delay:240ms]" />
-                <span className="ml-1">Analyzing Ink markets…</span>
+              <div className="max-w-[92%] sm:max-w-[84%] space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#111117] px-4 py-3.5 text-sm">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {pending.steps.map((step, idx) => {
+                    const done = idx < pending.activeStepIdx;
+                    const active = idx === pending.activeStepIdx && pending.phase === "tools";
+                    if (idx > pending.activeStepIdx) return null;
+                    return (
+                      <span
+                        key={step}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                          done
+                            ? "border-white/[0.08] bg-white/[0.03] text-[#A1A0AE]"
+                            : "border-violet-400/30 bg-violet-500/10 text-white"
+                        }`}
+                      >
+                        {done ? (
+                          <span className="text-emerald-400">✓</span>
+                        ) : active ? (
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-400" />
+                        ) : null}
+                        <span>{done ? step.replace(/…$/, "") : step}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+
+                {pending.phase === "streaming" && pending.streamingText ? (
+                  <p className="leading-relaxed text-white">
+                    {pending.streamingText}
+                    <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-white/75 align-middle" />
+                  </p>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 text-xs text-[#A1A0AE]">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#A1A0AE]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#A1A0AE] [animation-delay:120ms]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#A1A0AE] [animation-delay:240ms]" />
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -528,14 +1004,14 @@ export default function AgentPage() {
           <div ref={endRef} />
         </div>
 
-        {/* Suggested Prompt Chips + Input Composer */}
+        {/* Bottom Quick Chips & Composer */}
         <div className="border-t border-white/[0.06] bg-[#0D0D12] p-3.5 sm:p-4 space-y-3">
           <div className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5">
-            {SUGGESTED_PROMPTS.map((chip) => (
+            {QUICK_PROMPTS.map((chip) => (
               <button
                 key={chip}
                 type="button"
-                disabled={isThinking}
+                disabled={!!pending}
                 onClick={() => sendMessage(chip)}
                 className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.08] bg-[#121218] px-3 py-1.5 text-xs font-medium text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white disabled:opacity-50 cursor-pointer"
               >
@@ -561,12 +1037,12 @@ export default function AgentPage() {
                   sendMessage(input);
                 }
               }}
-              placeholder="Ask Inktus Agent about Ink tokens, spot depth, perp funding, or trade ideas…"
+              placeholder="Ask for a HYPE/ZEC/ETH trade setup, live Ink DEX scan, or liquidation risk…"
               className="input min-h-[44px] max-h-32 resize-none py-2.5 text-sm"
             />
             <button
               type="submit"
-              disabled={!input.trim() || isThinking}
+              disabled={!input.trim() || !!pending}
               className="inline-flex h-[44px] shrink-0 items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-[#07060A] transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >
               Send
@@ -574,6 +1050,317 @@ export default function AgentPage() {
           </form>
         </div>
       </section>
+    </div>
+  );
+}
+
+/** Rich Actionable Trade Setup Card embedded inside assistant responses. */
+function TradeSetupCard({
+  setup,
+  copied,
+  onCopy,
+}: {
+  setup: TradeSetupData;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  const isLong = setup.side === "long";
+  return (
+    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0B0F]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <PairLogo logo={setup.logo} symbol={setup.base} padded={setup.logoPadded} size={22} />
+          <span className="font-display text-sm font-bold text-white">{setup.pair}</span>
+          <span
+            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+              isLong ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
+            }`}
+          >
+            {setup.side} {setup.suggestedLeverage}x
+          </span>
+          <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[#A1A0AE]">
+            R:R {setup.riskReward}
+          </span>
+        </div>
+
+        <span className="font-mono text-[11px] text-[#686778]">
+          8h FR{" "}
+          <strong className={setup.fundingRate8h >= 0 ? "text-emerald-400" : "text-rose-400"}>
+            {setup.fundingRate8h >= 0 ? "+" : ""}
+            {setup.fundingRate8h.toFixed(4)}%
+          </strong>
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-px bg-white/[0.05] sm:grid-cols-4 font-mono text-xs">
+        <div className="bg-[#0B0B0F] p-3">
+          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#686778]">
+            Entry Zone
+          </div>
+          <div className="mt-1 font-semibold text-white">{setup.entryZone}</div>
+        </div>
+        <div className="bg-[#0B0B0F] p-3">
+          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#686778]">
+            TP1 / TP2
+          </div>
+          <div className="mt-1 font-semibold text-emerald-400">
+            ${fmtPrice(setup.tp1, setup.priceDecimals)} / ${fmtPrice(setup.tp2, setup.priceDecimals)}
+          </div>
+        </div>
+        <div className="bg-[#0B0B0F] p-3">
+          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#686778]">
+            Stop Loss
+          </div>
+          <div className="mt-1 font-semibold text-rose-400">
+            ${fmtPrice(setup.stopLoss, setup.priceDecimals)}
+          </div>
+        </div>
+        <div className="bg-[#0B0B0F] p-3">
+          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#686778]">
+            Est. Liq ({setup.suggestedLeverage}x)
+          </div>
+          <div className="mt-1 font-semibold text-amber-300">
+            ${fmtPrice(setup.estLiqPrice, setup.priceDecimals)}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-3.5 py-2.5">
+        <span className="text-[11px] text-[#A1A0AE]">{setup.regimeNote}</span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onCopy}
+            className="rounded-full border border-white/[0.1] bg-white/[0.03] px-3 py-1 text-xs font-medium text-[#D4D3DC] transition hover:border-white/[0.24] hover:text-white cursor-pointer"
+          >
+            {copied ? "Copied ✓" : "Copy setup"}
+          </button>
+          <Link
+            href={setup.href}
+            className="inline-flex items-center justify-center rounded-full bg-white px-3.5 py-1 text-xs font-semibold text-[#07060A] transition hover:bg-white/90"
+          >
+            Trade {setup.pair} →
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Live Read-Only Market Snapshot Card (powered by /api/dex-tokens + Perp/Spot telemetry). */
+function MarketSnapshotCard({
+  snapshot,
+  rows,
+  liveLabel,
+  isLive,
+}: {
+  snapshot: MarketSnapshotData;
+  rows: SnapshotRow[];
+  liveLabel?: string;
+  isLive?: boolean;
+}) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0B0F]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.02] px-3.5 py-2">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-bold text-white">{snapshot.title}</span>
+          {liveLabel && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#D4D3DC]">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isLive ? "bg-emerald-400" : "bg-[#A1A0AE]"
+                }`}
+              />
+              {liveLabel}
+            </span>
+          )}
+        </div>
+        {snapshot.action && (
+          <Link
+            href={snapshot.action.href}
+            className="text-xs font-semibold text-[#D4D3DC] transition hover:text-white hover:underline"
+          >
+            {snapshot.action.label}
+          </Link>
+        )}
+      </div>
+
+      <div className="divide-y divide-white/[0.05]">
+        {rows.map((row) => {
+          const up = row.change24h >= 0;
+          return (
+            <Link
+              key={row.id}
+              href={row.href}
+              className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs transition hover:bg-white/[0.03]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <PairLogo logo={row.logo} symbol={row.symbol} padded={row.logoPadded} size={22} />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate font-semibold text-white">{row.pair}</span>
+                    <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[#A1A0AE]">
+                      {row.badge}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-3 sm:gap-4 font-mono">
+                <div className="text-right">
+                  <div className="font-semibold text-white">{row.priceText}</div>
+                  <div className={`text-[11px] font-semibold ${up ? "text-emerald-400" : "text-rose-400"}`}>
+                    {up ? "+" : ""}
+                    {row.change24h.toFixed(2)}%
+                  </div>
+                </div>
+                <div className="hidden text-right sm:block">
+                  <div className="text-[#D4D3DC]">{row.volumeText}</div>
+                  <div className="text-[10px] text-[#686778]">24h Vol</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[#D4D3DC]">{row.secondaryMetricValue}</div>
+                  <div className="text-[10px] text-[#686778]">{row.secondaryMetricLabel}</div>
+                </div>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Interactive Position & Risk Sizing Calculator embedded directly in chat. */
+function RiskCalculatorCard({ preset }: { preset: RiskCalcPreset }) {
+  const [accountUsd, setAccountUsd] = useState<number>(preset.defaultAccountUsd);
+  const [riskPct, setRiskPct] = useState<number>(preset.defaultRiskPct);
+  const [leverage, setLeverage] = useState<number>(preset.defaultLeverage);
+
+  const stopDistPct = Math.max(
+    0.005,
+    Math.abs(preset.entryPrice - preset.stopLoss) / Math.max(preset.entryPrice, 1e-9),
+  );
+  const maxRiskUsd = (accountUsd * riskPct) / 100;
+  const uncappedNotional = maxRiskUsd / stopDistPct;
+  const maxNotionalByLev = accountUsd * leverage;
+  const positionUsd = Math.min(uncappedNotional, maxNotionalByLev);
+  const capped = uncappedNotional > maxNotionalByLev;
+  const positionBase = preset.entryPrice > 0 ? positionUsd / preset.entryPrice : 0;
+  const requiredMargin = leverage > 0 ? positionUsd / leverage : positionUsd;
+
+  const liqDelta = Math.max(0.012, 1 / Math.max(1, leverage) - 0.005);
+  const estLiq =
+    preset.side === "long"
+      ? Math.max(0, preset.entryPrice * (1 - liqDelta))
+      : preset.entryPrice * (1 + liqDelta);
+
+  const leverageChoices = [2, 5, 10, 20].filter((l) => l <= preset.maxLeverage);
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-3.5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-bold text-white">
+          Position &amp; Risk Calculator · {preset.pair}
+        </span>
+        <span className="font-mono text-[11px] text-[#686778]">
+          Stop distance {(stopDistPct * 100).toFixed(1)}%
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
+        {/* Account Size */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-[#A1A0AE]">Account Size (USD)</div>
+          <div className="grid grid-cols-4 gap-1">
+            {[1_000, 5_000, 10_000, 25_000].map((amt) => (
+              <button
+                key={amt}
+                type="button"
+                onClick={() => setAccountUsd(amt)}
+                className={`rounded-lg border py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
+                  accountUsd === amt
+                    ? "border-white bg-white text-[#07060A]"
+                    : "border-white/[0.08] bg-[#121218] text-[#A1A0AE] hover:text-white"
+                }`}
+              >
+                ${amt / 1000}K
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Risk % */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-[#A1A0AE]">Risk per Trade</div>
+          <div className="grid grid-cols-4 gap-1">
+            {[0.5, 1, 2, 3].map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRiskPct(r)}
+                className={`rounded-lg border py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
+                  riskPct === r
+                    ? "border-white bg-white text-[#07060A]"
+                    : "border-white/[0.08] bg-[#121218] text-[#A1A0AE] hover:text-white"
+                }`}
+              >
+                {r}%
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Leverage */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-[#A1A0AE]">Leverage</div>
+          <div className="grid grid-cols-4 gap-1">
+            {leverageChoices.map((lev) => (
+              <button
+                key={lev}
+                type="button"
+                onClick={() => setLeverage(lev)}
+                className={`rounded-lg border py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
+                  leverage === lev
+                    ? "border-white bg-white text-[#07060A]"
+                    : "border-white/[0.08] bg-[#121218] text-[#A1A0AE] hover:text-white"
+                }`}
+              >
+                {lev}x
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Live Computed Risk Output */}
+      <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/[0.06] bg-[#121218] p-2.5 sm:grid-cols-4 font-mono text-xs">
+        <div>
+          <div className="font-sans text-[10px] text-[#686778]">Max Risk</div>
+          <div className="mt-0.5 font-semibold text-rose-400">${fmtPrice(maxRiskUsd, 2)}</div>
+        </div>
+        <div>
+          <div className="font-sans text-[10px] text-[#686778]">
+            Suggested Size {capped ? "(Max Lev)" : ""}
+          </div>
+          <div className="mt-0.5 font-semibold text-white">
+            ${fmtPrice(positionUsd, 0)}
+            <span className="ml-1 text-[10px] font-normal text-[#A1A0AE]">
+              ({positionBase.toFixed(preset.entryPrice > 1000 ? 3 : 1)} {preset.base})
+            </span>
+          </div>
+        </div>
+        <div>
+          <div className="font-sans text-[10px] text-[#686778]">Req. Margin</div>
+          <div className="mt-0.5 font-semibold text-[#D4D3DC]">${fmtPrice(requiredMargin, 2)}</div>
+        </div>
+        <div>
+          <div className="font-sans text-[10px] text-[#686778]">Est. Liq ({leverage}x)</div>
+          <div className="mt-0.5 font-semibold text-amber-300">
+            ${fmtPrice(estLiq, preset.priceDecimals)}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

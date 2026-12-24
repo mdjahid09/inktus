@@ -72,14 +72,9 @@ export default function MarketsHomePage() {
   return (
     <div className="space-y-14 pb-10">
       {/* Centered Minimal Institutional Hero */}
-      <section className="pt-8 sm:pt-14">
+      <section className="pt-10 sm:pt-16">
         <div className="mx-auto max-w-3xl text-center">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-xs font-medium text-[#A1A0AE]">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            <span>Ink L2 · Sub-second execution</span>
-          </div>
-
-          <h1 className="mt-5 font-display text-4xl sm:text-5xl lg:text-[3.55rem] font-extrabold leading-[1.06] tracking-[-0.035em] text-white">
+          <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.6rem] font-extrabold leading-[1.06] tracking-[-0.035em] text-white">
             Trade Ink markets with AI
           </h1>
 
@@ -98,7 +93,7 @@ export default function MarketsHomePage() {
               href="/agent"
               className="inline-flex h-11 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.03] px-6 text-sm font-semibold text-white transition hover:border-white/[0.28] hover:bg-white/[0.07]"
             >
-              Try Agent Chat
+              Chat with Agent
             </Link>
           </div>
         </div>
@@ -235,7 +230,7 @@ export default function MarketsHomePage() {
                         <tr key={m.id} className="transition-colors hover:bg-white/[0.025]">
                           <td className="px-4 py-3.5 font-sans">
                             <Link
-                              href={`/perp?market=${encodeURIComponent(m.id)}`}
+                              href={`/perp?market=${encodeURIComponent(m.pair)}`}
                               className="flex items-center gap-3"
                             >
                               <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={30} />
@@ -277,7 +272,7 @@ export default function MarketsHomePage() {
                           </td>
                           <td className="px-4 py-3.5 text-right font-sans">
                             <Link
-                              href={`/perp?market=${encodeURIComponent(m.id)}`}
+                              href={`/perp?market=${encodeURIComponent(m.pair)}`}
                               className="inline-flex items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.04] px-3.5 py-1 text-xs font-semibold text-white transition hover:border-white/[0.26] hover:bg-white/[0.09]"
                             >
                               Trade

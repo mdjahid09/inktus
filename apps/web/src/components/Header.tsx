@@ -15,8 +15,6 @@ const NAV = [
   { href: "/swap", label: "Swap" },
   { href: "/agent", label: "Agent" },
   { href: "/portfolio", label: "Portfolio" },
-  { href: "/watchlist", label: "Watchlist" },
-  { href: "/stats", label: "Stats" },
 ];
 
 export function Header() {
@@ -26,9 +24,9 @@ export function Header() {
 
   return (
     <header className="sticky top-0 z-40 overflow-x-clip border-b border-white/[0.08] bg-[#07060A]/75 backdrop-blur-md">
-      <div className="mx-auto flex h-[58px] sm:h-[64px] max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6">
-        {/* Left: [Logo] Inktus + Perp / Spot / Swap / Agent / Portfolio / Watchlist / Stats */}
-        <div className="flex min-w-0 items-center gap-5 xl:gap-7">
+      <div className="mx-auto flex h-[58px] sm:h-[64px] max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center justify-between gap-2 px-3 sm:px-6 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-4">
+        {/* Left: [Logo] Inktus */}
+        <div className="flex min-w-0 items-center lg:justify-self-start">
           <Link
             href="/"
             className="group flex min-w-0 shrink-0 items-center gap-1.5 pr-1 sm:pr-0 overflow-visible"
@@ -38,29 +36,33 @@ export function Header() {
               {BRAND.name}
             </span>
           </Link>
-
-          <nav className="hidden items-center gap-0.5 lg:flex">
-            {NAV.map((item) => {
-              const active = pathname.startsWith(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[13.5px] font-medium transition-colors ${
-                    active
-                      ? "bg-white/[0.09] text-white font-semibold"
-                      : "text-[#A1A0AE] hover:bg-white/[0.04] hover:text-white"
-                  }`}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
-          </nav>
         </div>
 
+        {/* Center: Strictly centered 5 navigation links (Perp | Spot | Swap | Agent | Portfolio) */}
+        <nav
+          aria-label="Primary navigation"
+          className="hidden items-center justify-center gap-1 lg:flex lg:justify-self-center"
+        >
+          {NAV.map((item) => {
+            const active = pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-[13.5px] font-medium transition-colors ${
+                  active
+                    ? "bg-white/[0.09] font-semibold text-white"
+                    : "text-[#A1A0AE] hover:bg-white/[0.04] hover:text-white"
+                }`}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
         {/* Right: [X] [Wrong-network warning] [Start trading] [Connect wallet / Address] */}
-        <div className="flex shrink-0 flex-nowrap items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5 sm:gap-2 lg:justify-self-end">
           <a
             href={BRAND.xUrl}
             target="_blank"
@@ -147,15 +149,18 @@ export function Header() {
         </div>
       </div>
 
-      {/* Mobile & compact viewport navigation strip */}
-      <nav className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto scroll-px-3 snap-x snap-proximity border-t border-white/[0.06] bg-[#07060A]/60 px-3 py-1.5 lg:hidden">
+      {/* Mobile & compact viewport centered/scrollable navigation strip */}
+      <nav
+        aria-label="Mobile navigation"
+        className="no-scrollbar flex flex-nowrap items-center justify-start gap-1 overflow-x-auto scroll-px-3 snap-x snap-proximity border-t border-white/[0.06] bg-[#07060A]/60 px-3 py-1.5 sm:justify-center lg:hidden"
+      >
         {NAV.map((item) => {
           const active = pathname.startsWith(item.href);
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`shrink-0 snap-start whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+              className={`shrink-0 snap-start whitespace-nowrap rounded-full px-3.5 py-1 text-xs font-medium transition-colors ${
                 active
                   ? "bg-white/[0.1] font-semibold text-white"
                   : "text-[#A1A0AE] hover:text-white"

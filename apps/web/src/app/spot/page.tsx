@@ -112,12 +112,18 @@ export default function SpotPage() {
     [dexSpotMarkets],
   );
 
-  // Honor `?market=<id>` deep-links from Home Markets hub & Live Ticker
+  // Honor `?market=<id|pair|base>` deep-links from Home Markets hub, Agent Chat & Live Ticker
   useEffect(() => {
     if (typeof window === "undefined") return;
     const requested = new URLSearchParams(window.location.search).get("market");
     if (!requested) return;
-    const found = allMarkets.find((m) => m.id.toLowerCase() === requested.toLowerCase());
+    const key = requested.trim().toLowerCase();
+    const found = allMarkets.find(
+      (m) =>
+        m.id.toLowerCase() === key ||
+        m.pair.toLowerCase() === key ||
+        m.base.toLowerCase() === key,
+    );
     if (found) setMarketId(found.id);
   }, [allMarkets]);
 
