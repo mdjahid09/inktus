@@ -20,8 +20,8 @@ const BUILTIN_SYMBOLS = new Set([
   "CBBTC",
   "SOL",
   "WSOL",
-  "INK",
   "HYPE",
+  "KHYPE",
   "ZEC",
   "SUI",
   "BNB",
@@ -31,21 +31,59 @@ const BUILTIN_SYMBOLS = new Set([
   "DOGE",
   "ARB",
   "OP",
+  "USDC",
+  "USDC.E",
+  "USDT",
+  "USDT0",
+  "USDG",
   "NVDA",
   "WNVDAX",
   "TSLA",
   "WTSLAX",
   "SPY",
   "WSPYX",
+  "AAPL",
+  "WAAPLX",
+  "PLTR",
+  "WPLTRX",
+  "SPCX",
+  "WSPCXX",
+  "NFLX",
+  "WNFLXX",
 ]);
 
 function normalizeSymbolKey(symbol: string): string {
-  return symbol.trim().toUpperCase().replace(/-PERP$/, "");
+  return symbol
+    .trim()
+    .replace(/₮/g, "T")
+    .toUpperCase()
+    .replace(/-PERP$/, "");
+}
+
+const FALLBACK_PALETTE: Array<{ bg: string; fg: string; ring: string }> = [
+  { bg: "#1E1B4B", fg: "#C7D2FE", ring: "#4338CA" },
+  { bg: "#0F2F2E", fg: "#99F6E4", ring: "#0D9488" },
+  { bg: "#2E1065", fg: "#DDD6FE", ring: "#7C3AED" },
+  { bg: "#172554", fg: "#BFDBFE", ring: "#2563EB" },
+  { bg: "#3B1D0A", fg: "#FDE68A", ring: "#D97706" },
+  { bg: "#064E3B", fg: "#A7F3D0", ring: "#059669" },
+  { bg: "#3F1028", fg: "#FBCFE8", ring: "#DB2777" },
+  { bg: "#164E63", fg: "#A5F3FC", ring: "#0891B2" },
+];
+
+function hashSymbolTone(symbol: string) {
+  let h = 2166136261;
+  const key = normalizeSymbolKey(symbol);
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return FALLBACK_PALETTE[Math.abs(h) % FALLBACK_PALETTE.length];
 }
 
 /**
- * Reliable inline SVG brand logos for all major perpetual & spot markets:
- * ETH, BTC, SOL, INK, HYPE, ZEC, SUI, BNB, AVAX, DOGE, ARB, OP, NVDA, TSLA, SPY.
+ * Reliable inline SVG brand logos for all major perpetual, spot, stablecoin, and bridged markets:
+ * ETH, BTC/kBTC, SOL, HYPE/kHYPE, ZEC, SUI, BNB, AVAX, DOGE, ARB, OP, USDC, USDT0, USDG, and xStocks.
  * Uses React `useId()` for every SVG gradient so multiple/hidden instances
  * (e.g. mobile + desktop tickers) never collide and render blank.
  */
@@ -64,7 +102,7 @@ function BuiltinSymbolLogo({
   const frame =
     "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-black/10 dark:border-white/15";
 
-  // ETH / WETH
+  // ETH / WETH (native gas & settlement asset on Ink)
   if (key === "ETH" || key === "WETH") {
     return (
       <span style={{ width: size, height: size }} className={`${frame} bg-[#627EEA] ${className}`} aria-label={`${symbol} logo`}>
@@ -119,37 +157,15 @@ function BuiltinSymbolLogo({
     );
   }
 
-  // INK (Ink L2 purple emblem)
-  if (key === "INK") {
-    const gradId = `ink-${uid}`;
+  // HYPE / kHYPE (Hyperliquid official mint/teal asymmetric blob mark on #0F3933 slate-green base)
+  if (key === "HYPE" || key === "KHYPE") {
     return (
-      <span style={{ width: size, height: size }} className={`${frame} bg-[#7132F5] ${className}`} aria-label="INK logo">
+      <span style={{ width: size, height: size }} className={`${frame} bg-[#0F3933] ${className}`} aria-label={`${symbol} logo`}>
         <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true">
-          <defs>
-            <linearGradient id={gradId} x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#9353FF" />
-              <stop offset="100%" stopColor="#581C87" />
-            </linearGradient>
-          </defs>
-          <circle cx="16" cy="16" r="16" fill={`url(#${gradId})`} />
-          <path
-            fill="#FFFFFF"
-            d="M16 6.5c-1.8 3.2-6.5 7.4-6.5 11.7a6.5 6.5 0 1 0 13 0c0-4.3-4.7-8.5-6.5-11.7zm0 15.2a3.4 3.4 0 0 1-3.4-3.4c0-1.4.9-3.1 2.2-4.8a.4.4 0 0 1 .7.2c-.1 1.6.8 2.8 2.2 3.1a.4.4 0 0 1 .3.5 3.4 3.4 0 0 1-2 4.4z"
-          />
-        </svg>
-      </span>
-    );
-  }
-
-  // HYPE (Hyperliquid emblem)
-  if (key === "HYPE") {
-    return (
-      <span style={{ width: size, height: size }} className={`${frame} bg-[#072723] ${className}`} aria-label="HYPE logo">
-        <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true">
-          <circle cx="16" cy="16" r="16" fill="#072723" />
+          <circle cx="16" cy="16" r="16" fill="#0F3933" />
           <path
             fill="#97FCE4"
-            d="M11.6 10.6c-2.9 0-5.1 2.4-5.1 5.4s2.2 5.4 5.1 5.4c2.5 0 3.7-1.6 4.7-3.3 1 1.7 2.1 3.3 4.5 3.3 2.9 0 4.8-2.4 4.8-5.4s-1.9-5.4-4.8-5.4c-2.4 0-3.5 1.6-4.5 3.3-1-1.7-2.2-3.3-4.7-3.3zm.2 2.9c1.4 0 2.3 1.1 2.9 2.5-.6 1.4-1.5 2.5-2.9 2.5-1.3 0-2.3-1.1-2.3-2.5s1-2.5 2.3-2.5zm8.7 0c1.3 0 2.1 1.1 2.1 2.5s-.8 2.5-2.1 2.5c-1.3 0-2.1-1.1-2.7-2.5.6-1.4 1.4-2.5 2.7-2.5z"
+            d="M27.05 15.85c0 4.35-2.1 8.2-5.15 8.2-2.25 0-3.45-2.05-4.7-4.05-.95-1.5-1.8-2.45-3.15-2.45-1.45 0-2.3 1.05-3.25 2.4-.95 1.35-1.95 2.2-3.35 2.2-1.85 0-2.85-2.6-2.85-5.8 0-3.3 1.05-5.6 2.95-5.6 1.55 0 2.55 1.05 3.5 2.3.85 1.15 1.7 1.7 3.05 1.7 1.5 0 2.45-.85 3.45-2.65 1.25-2.2 2.4-4.55 4.55-4.55 2.95 0 4.95 3.9 4.95 8.3z"
           />
         </svg>
       </span>
@@ -274,6 +290,59 @@ function BuiltinSymbolLogo({
     );
   }
 
+  // USDC / USDC.e
+  if (key === "USDC" || key === "USDC.E") {
+    return (
+      <span style={{ width: size, height: size }} className={`${frame} bg-[#2775CA] ${className}`} aria-label={`${symbol} logo`}>
+        <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" fill="#2775CA" />
+          <path
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            d="M12.2 8.2a8.6 8.6 0 0 0 0 15.6m7.6-15.6a8.6 8.6 0 0 1 0 15.6"
+          />
+          <path
+            fill="#FFFFFF"
+            d="M16.9 10.2v1.3c1.5.2 2.5 1 2.7 2.4h-1.8c-.2-.7-.7-1.1-1.7-1.1s-1.6.4-1.6 1.1c0 .6.4 1 1.6 1.2l1.1.2c2 .4 2.9 1.2 2.9 2.7 0 1.6-1.1 2.6-2.9 2.8v1.4h-1.6v-1.4c-1.7-.2-2.8-1.1-3-2.6h1.9c.2.8.8 1.3 1.9 1.3 1.1 0 1.8-.5 1.8-1.2 0-.6-.4-1-1.6-1.2l-1.1-.2c-1.9-.3-2.9-1.2-2.9-2.6 0-1.5 1.1-2.5 2.7-2.7v-1.3h1.6z"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  // USDT / USDT0 / USD₮0
+  if (key === "USDT" || key === "USDT0") {
+    return (
+      <span style={{ width: size, height: size }} className={`${frame} bg-[#26A17B] ${className}`} aria-label={`${symbol} logo`}>
+        <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" fill="#26A17B" />
+          <path
+            fill="#FFFFFF"
+            d="M9.5 9.2h13v3h-4.7v2.4c3 .1 5.2.8 5.2 1.7s-2.2 1.6-5.2 1.7v5.3h-3.6V18c-3-.1-5.2-.8-5.2-1.7s2.2-1.6 5.2-1.7v-2.4H9.5v-3zm6.5 6.4c-2.6 0-4.7.4-4.7.9s2.1.9 4.7.9 4.7-.4 4.7-.9-2.1-.9-4.7-.9z"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  // USDG (Global Dollar)
+  if (key === "USDG") {
+    return (
+      <span style={{ width: size, height: size }} className={`${frame} bg-[#2B3B13] ${className}`} aria-label="USDG logo">
+        <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" fill="#2B3B13" />
+          <circle cx="16" cy="16" r="11.4" fill="#C4EB68" />
+          <path
+            fill="#2B3B13"
+            d="M18.6 10.2c2.1 0 3.2 1.4 2.4 3.9-.4 1.2-1 2.2-1.8 3.2h5.2v2.1h-6.6l1.7 1.4c-2.2 2.2-5.4 3.3-7.4 2.3-2.1-1-2.2-4.5-.2-8 1.8-3.1 4.6-4.9 6.7-4.9z"
+          />
+        </svg>
+      </span>
+    );
+  }
+
   // NVDA / wNVDAx fallback SVG
   if (key === "NVDA" || key === "WNVDAX") {
     return (
@@ -327,12 +396,64 @@ function BuiltinSymbolLogo({
     );
   }
 
+  // AAPL / wAAPLx fallback SVG
+  if (key === "AAPL" || key === "WAAPLX") {
+    return (
+      <span style={{ width: size, height: size }} className={`${frame} bg-[#374151] ${className}`} aria-label={`${symbol} logo`}>
+        <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" fill="#374151" />
+          <path
+            fill="#FFFFFF"
+            d="M19.4 7.5c.2 1.3-.4 2.6-1.2 3.4-.8.8-2 1.4-3.2 1.3-.2-1.3.4-2.5 1.2-3.3.8-.9 2.1-1.4 3.2-1.4zm3.2 12.1c-.4.9-.8 1.7-1.4 2.5-.8 1-1.7 2.2-3 2.2-1.2 0-1.6-.7-3-.7s-1.9.7-3 .7c-1.3 0-2.2-1.1-3-2.1-1.6-2.1-2.8-5.9-1.2-8.5.8-1.3 2.2-2.1 3.7-2.1 1.2 0 2.3.8 3 .8s2-.9 3.4-.8c.6 0 2.2.2 3.3 1.7-.1.1-2 1.1-2 3.4 0 2.7 2.3 3.6 2.4 3.7z"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  // PLTR / wPLTRx fallback SVG
+  if (key === "PLTR" || key === "WPLTRX") {
+    return (
+      <span style={{ width: size, height: size }} className={`${frame} bg-[#27272A] ${className}`} aria-label={`${symbol} logo`}>
+        <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" fill="#27272A" />
+          <circle cx="16" cy="13.5" r="5.3" fill="none" stroke="#FFFFFF" strokeWidth="2.3" />
+          <path fill="none" stroke="#FFFFFF" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" d="M10.4 21.6L16 24.4l5.6-2.8" />
+        </svg>
+      </span>
+    );
+  }
+
+  // SPCX / wSPCXx fallback SVG
+  if (key === "SPCX" || key === "WSPCXX") {
+    return (
+      <span style={{ width: size, height: size }} className={`${frame} bg-[#111827] ${className}`} aria-label={`${symbol} logo`}>
+        <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" fill="#111827" />
+          <path fill="#FFFFFF" d="M9.5 11.2h3.1l3.4 4.2 3.4-4.2h3.1l-4.9 5.8 5.2 6.2h-3.1l-3.7-4.5-3.7 4.5H9.2l5.2-6.2-4.9-5.8z" />
+        </svg>
+      </span>
+    );
+  }
+
+  // NFLX / wNFLXx fallback SVG
+  if (key === "NFLX" || key === "WNFLXX") {
+    return (
+      <span style={{ width: size, height: size }} className={`${frame} bg-[#E50914] ${className}`} aria-label={`${symbol} logo`}>
+        <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" fill="#E50914" />
+          <path fill="#FFFFFF" d="M11 8.5h3.2l3.6 10.1V8.5H21v15h-3.1l-3.7-10.3v10.3H11v-15z" />
+        </svg>
+      </span>
+    );
+  }
+
   return null;
 }
 
 /**
- * Crisp circular logo badge for native ETH, crypto perps (BTC, SOL, INK, HYPE, ZEC, SUI,
- * BNB, AVAX, DOGE, ARB, OP), stablecoins, and tokenized xStocks (NVDA, TSLA, SPY, etc.).
+ * Crisp circular logo badge for native ETH, crypto perps (BTC, SOL, HYPE, ZEC, SUI,
+ * BNB, AVAX, DOGE, ARB, OP), stablecoins (USDC, USDT0, USDG), xStocks, and live Ink DEX assets.
  */
 export function PairLogo({ logo, symbol, size = 32, padded = false, className = "" }: Props) {
   const [failed, setFailed] = useState(false);
@@ -346,12 +467,24 @@ export function PairLogo({ logo, symbol, size = 32, padded = false, className = 
       return <BuiltinSymbolLogo symbol={symbol} size={size} className={className} />;
     }
 
+    const tone = hashSymbolTone(symbol);
+    const label = normalizeSymbolKey(symbol).replace(/[^A-Z0-9]/g, "").slice(0, 3) || "?";
+    const fontSize = label.length >= 3 ? Math.max(8, Math.round(size * 0.28)) : Math.max(9, Math.round(size * 0.34));
+
     return (
       <span
-        style={{ width: size, height: size }}
-        className={`inline-grid shrink-0 place-items-center rounded-full border border-line bg-panel-2 font-mono text-[10px] font-bold text-fg ${className}`}
+        style={{
+          width: size,
+          height: size,
+          backgroundColor: tone.bg,
+          color: tone.fg,
+          borderColor: tone.ring,
+          fontSize,
+        }}
+        className={`inline-grid shrink-0 place-items-center rounded-full border font-mono font-bold tracking-tight ${className}`}
+        aria-label={`${symbol} logo`}
       >
-        {symbol.slice(0, 2).toUpperCase()}
+        {label}
       </span>
     );
   }

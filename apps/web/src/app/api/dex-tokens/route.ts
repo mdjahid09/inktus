@@ -23,6 +23,10 @@ const INK_SEED_TOKENS = [
   "0x2D270e6886d130D724215A266106e6832161EAEd", // USDC
   "0x0200C29006150606B650577BBE7B6248F58470c1", // USDT0
   "0xe343167631d89B6Ffc58B88d6b7fB0228795491D", // USDG
+  "0x73E0C0d45E048D25Fc26Fa3159b0aA04Bfa4Db98", // kBTC
+  "0xaD09CD20E513e4D8cB78036f77AB9afde8555929", // kHYPE
+  "0xE7E553Cd128F0011777323A0b44a7b96EA1CB540", // wSPYx
+  "0xa8ddb5Cd96b5222AFe198316E9A57CAA642850D5", // wNVDAx
 ];
 
 let cachedResponse: DexTokensResponse | null = null;
@@ -108,6 +112,29 @@ function normalizeEvmAddress(v: unknown): string {
   return getAddress(trimmed);
 }
 
+/** Accepts either a 20-byte pool address (v2/v3/Slipstream) or a 32-byte Uniswap v4 pool ID. */
+function normalizePoolIdOrAddress(v: unknown): { id: string; isPoolId: boolean } | null {
+  if (typeof v !== "string") return null;
+  const trimmed = v.trim();
+  if (isAddress(trimmed)) return { id: getAddress(trimmed), isPoolId: false };
+  if (/^0x[0-9a-fA-F]{64}$/.test(trimmed)) return { id: trimmed.toLowerCase(), isPoolId: true };
+  return null;
+}
+
+function normalizeDisplaySymbol(raw: string): string {
+  const cleaned = cleanText(raw.replace(/\s+\d+(\.\d+)?%$/, ""), 24).replace(/₮/g, "T");
+  if (cleaned.toLowerCase() === "khype") return "kHYPE";
+  if (cleaned.toLowerCase() === "kbtc") return "kBTC";
+  return cleaned;
+}
+
+function buildExplorerUrl(pairAddress: string, isPoolId: boolean, baseAddress: string, quoteAddress: string): string {
+  if (!isPoolId) return `https://explorer.inkonchain.com/address/${pairAddress}`;
+  const zeroAddr = "0x0000000000000000000000000000000000000000";
+  const target = baseAddress && baseAddress !== zeroAddr ? baseAddress : quoteAddress || pairAddress;
+  return `https://explorer.inkonchain.com/address/${target}`;
+}
+
 async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
   const payload = await fetchJsonWithTimeout<GeckoPoolsPayload>(
     "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&page=1",
@@ -134,8 +161,9 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
 
   for (const pool of payload.data) {
     const attrs = pool.attributes;
-    const pairAddress = normalizeEvmAddress(attrs?.address);
-    if (!attrs || !pairAddress) continue;
+    const poolIdent = normalizePoolIdOrAddress(attrs?.address);
+    if (!attrs || !poolIdent) continue;
+    const pairAddress = poolIdent.id;
     const pairKey = pairAddress.toLowerCase();
     if (seenPairs.has(pairKey)) continue;
 
@@ -152,8 +180,8 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
     const quoteMeta = tokensById.get(quoteId);
     const rawNameParts = cleanText(attrs.name, 96).split("/").map((s) => s.trim());
 
-    const baseSymbol = cleanText((baseMeta?.symbol || rawNameParts[0] || "").replace(/\s+\d+(\.\d+)?%$/, ""), 24);
-    const quoteSymbol = cleanText((quoteMeta?.symbol || rawNameParts[1] || "USDC").replace(/\s+\d+(\.\d+)?%$/, ""), 24);
+    const baseSymbol = normalizeDisplaySymbol(baseMeta?.symbol || rawNameParts[0] || "");
+    const quoteSymbol = normalizeDisplaySymbol(quoteMeta?.symbol || rawNameParts[1] || "USDC");
     if (!baseSymbol || !quoteSymbol) continue;
 
     const baseAddress = normalizeEvmAddress(baseMeta?.address || baseId.replace(/^ink_/i, ""));
@@ -182,8 +210,8 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       txns24h: buys + sells > 0 ? buys + sells : undefined,
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
-      explorerUrl: `https://explorer.inkonchain.com/address/${pairAddress}`,
-      dexUrl: `https://www.geckoterminal.com/ink/pools/${pairAddress}`,
+      explorerUrl: buildExplorerUrl(pairAddress, poolIdent.isPoolId, baseAddress, quoteAddress),
+      dexUrl: `https://www.geckoterminal.com/ink/pools/${pairKey}`,
       source: "geckoterminal",
     });
   }
@@ -222,20 +250,23 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
 
   for (const item of payload) {
     if (item.chainId?.toLowerCase() !== "ink") continue;
-    const pairAddress = normalizeEvmAddress(item.pairAddress);
-    if (!pairAddress) continue;
+    const poolIdent = normalizePoolIdOrAddress(item.pairAddress);
+    if (!poolIdent) continue;
+    const pairAddress = poolIdent.id;
     const pairKey = pairAddress.toLowerCase();
     if (seenPairs.has(pairKey)) continue;
 
     const priceUsd = toNum(item.priceUsd);
     const liquidityUsd = toNum(item.liquidity?.usd);
     const volume24hUsd = toNum(item.volume?.h24);
-    const baseSymbol = cleanText(item.baseToken?.symbol, 24);
-    const quoteSymbol = cleanText(item.quoteToken?.symbol, 24);
+    const baseSymbol = normalizeDisplaySymbol(item.baseToken?.symbol || "");
+    const quoteSymbol = normalizeDisplaySymbol(item.quoteToken?.symbol || "");
     if (priceUsd <= 0 || !baseSymbol || !quoteSymbol || (liquidityUsd < 1_000 && volume24hUsd < 500)) {
       continue;
     }
 
+    const baseAddress = normalizeEvmAddress(item.baseToken?.address);
+    const quoteAddress = normalizeEvmAddress(item.quoteToken?.address);
     const logoMeta = resolveDexSymbolLogo(baseSymbol, item.info?.imageUrl);
     const buys = Math.max(0, Math.floor(toNum(item.txns?.h24?.buys)));
     const sells = Math.max(0, Math.floor(toNum(item.txns?.h24?.sells)));
@@ -247,8 +278,8 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
       baseSymbol,
       quoteSymbol,
       baseName: cleanText(item.baseToken?.name, 64) || baseSymbol,
-      baseAddress: normalizeEvmAddress(item.baseToken?.address),
-      quoteAddress: normalizeEvmAddress(item.quoteToken?.address),
+      baseAddress,
+      quoteAddress,
       pairAddress,
       dexName: cleanText(formatDexName(item.dexId || "Ink DEX"), 32),
       priceUsd,
@@ -259,7 +290,7 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
       txns24h: buys + sells > 0 ? buys + sells : undefined,
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
-      explorerUrl: `https://explorer.inkonchain.com/address/${pairAddress}`,
+      explorerUrl: buildExplorerUrl(pairAddress, poolIdent.isPoolId, baseAddress, quoteAddress),
       dexUrl: safeHttpsUrl(item.url),
       source: "dexscreener",
     });
