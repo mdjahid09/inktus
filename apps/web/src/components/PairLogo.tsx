@@ -57,7 +57,7 @@ function normalizeSymbolKey(symbol: string): string {
     .trim()
     .replace(/₮/g, "T")
     .toUpperCase()
-    .replace(/-PERP$/, "");
+    .replace(/-(PERP|USDC)$/, "");
 }
 
 const FALLBACK_PALETTE: Array<{ bg: string; fg: string; ring: string }> = [

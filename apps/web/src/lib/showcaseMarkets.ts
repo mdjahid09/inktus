@@ -231,7 +231,7 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
 export const PERP_MARKETS: PerpMarketMeta[] = [
   {
     id: "eth-perp",
-    pair: "ETH-PERP",
+    pair: "ETH-USDC",
     base: "ETH",
     priceKey: "ETH",
     name: "Ether Perpetual",
@@ -246,7 +246,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "btc-perp",
-    pair: "BTC-PERP",
+    pair: "BTC-USDC",
     base: "BTC",
     priceKey: "BTC",
     name: "Bitcoin Perpetual",
@@ -259,7 +259,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "sol-perp",
-    pair: "SOL-PERP",
+    pair: "SOL-USDC",
     base: "SOL",
     priceKey: "SOL",
     name: "Solana Perpetual",
@@ -272,7 +272,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "hype-perp",
-    pair: "HYPE-PERP",
+    pair: "HYPE-USDC",
     base: "HYPE",
     priceKey: "HYPE",
     name: "Hyperliquid Perpetual",
@@ -285,7 +285,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "zec-perp",
-    pair: "ZEC-PERP",
+    pair: "ZEC-USDC",
     base: "ZEC",
     priceKey: "ZEC",
     name: "Zcash Perpetual",
@@ -298,7 +298,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "sui-perp",
-    pair: "SUI-PERP",
+    pair: "SUI-USDC",
     base: "SUI",
     priceKey: "SUI",
     name: "Sui Perpetual",
@@ -311,7 +311,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "bnb-perp",
-    pair: "BNB-PERP",
+    pair: "BNB-USDC",
     base: "BNB",
     priceKey: "BNB",
     name: "BNB Perpetual",
@@ -324,7 +324,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "avax-perp",
-    pair: "AVAX-PERP",
+    pair: "AVAX-USDC",
     base: "AVAX",
     priceKey: "AVAX",
     name: "Avalanche Perpetual",
@@ -337,7 +337,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "doge-perp",
-    pair: "DOGE-PERP",
+    pair: "DOGE-USDC",
     base: "DOGE",
     priceKey: "DOGE",
     name: "Dogecoin Perpetual",
@@ -350,7 +350,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "arb-perp",
-    pair: "ARB-PERP",
+    pair: "ARB-USDC",
     base: "ARB",
     priceKey: "ARB",
     name: "Arbitrum Perpetual",
@@ -363,7 +363,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "op-perp",
-    pair: "OP-PERP",
+    pair: "OP-USDC",
     base: "OP",
     priceKey: "OP",
     name: "Optimism Perpetual",
@@ -376,7 +376,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "nvda-perp",
-    pair: "NVDA-PERP",
+    pair: "NVDA-USDC",
     base: "wNVDAx",
     priceKey: "NVDA",
     name: "NVIDIA Perpetual",
@@ -390,7 +390,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "tsla-perp",
-    pair: "TSLA-PERP",
+    pair: "TSLA-USDC",
     base: "wTSLAx",
     priceKey: "TSLA",
     name: "Tesla Perpetual",
@@ -404,7 +404,7 @@ export const PERP_MARKETS: PerpMarketMeta[] = [
   },
   {
     id: "spy-perp",
-    pair: "SPY-PERP",
+    pair: "SPY-USDC",
     base: "wSPYx",
     priceKey: "SPY",
     name: "S&P 500 Perpetual",

@@ -92,7 +92,7 @@ function normalizeLookupKey(symbol: string): string {
     .trim()
     .replace(/₮/g, "T")
     .toUpperCase()
-    .replace(/-PERP$/, "");
+    .replace(/-(PERP|USDC)$/, "");
 }
 
 function buildEmptyPerps(): PerpMarket[] {

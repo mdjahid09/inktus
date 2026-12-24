@@ -16,10 +16,10 @@ import {
 } from "@/lib/showcaseMarkets";
 
 const QUICK_PROMPTS = [
-  "Build a 5x HYPE-PERP long setup",
+  "Build a 5x HYPE-USDC long setup",
   "Scan live Ink DEX top pools",
   "Compare BTC vs ZEC funding & momentum",
-  "Analyze ETH-PERP liquidation risk",
+  "Analyze ETH-USDC liquidation risk",
   "Show me top spot gainers on Ink",
 ] as const;
 
@@ -171,14 +171,14 @@ function getToolStepsForPrompt(prompt: string): string[] {
   }
   if (q.includes("compare") || (q.includes("btc") && q.includes("zec"))) {
     return [
-      "Fetching BTC-PERP & ZEC-PERP telemetry…",
+      "Fetching BTC-USDC & ZEC-USDC telemetry…",
       "Checking funding rates…",
       "Comparing momentum & open interest…",
     ];
   }
   if (q.includes("liquidation") || q.includes("risk")) {
     return [
-      "Reading ETH-PERP mark & volatility…",
+      "Reading ETH-USDC mark & volatility…",
       "Checking funding rates…",
       "Simulating margin & liquidation buffer…",
     ];
@@ -216,12 +216,12 @@ function buildCopilotResponse(
   const q = prompt.toLowerCase();
   const toolSteps = getToolStepsForPrompt(prompt);
 
-  // 1. HYPE-PERP setup (or ZEC / BTC / SOL / ETH trade setup)
+  // 1. HYPE-USDC setup (or ZEC / BTC / SOL / ETH trade setup)
   if (
     q.includes("hype") ||
     (q.includes("setup") && !q.includes("eth") && !q.includes("btc") && !q.includes("zec"))
   ) {
-    const hype = findLivePerp(livePerps, "HYPE-PERP");
+    const hype = findLivePerp(livePerps, "hype-perp");
     const lev = extractRequestedLeverage(prompt, 5);
     const side = q.includes("short") ? "short" : "long";
     const setup = buildPerpSetup(
@@ -276,10 +276,10 @@ function buildCopilotResponse(
 
   // 3. Compare BTC vs ZEC funding & momentum
   if ((q.includes("btc") && q.includes("zec")) || q.includes("compare") || q.includes("zec")) {
-    const btc = findLivePerp(livePerps, "BTC-PERP");
-    const zec = findLivePerp(livePerps, "ZEC-PERP");
-    const eth = findLivePerp(livePerps, "ETH-PERP");
-    const hype = findLivePerp(livePerps, "HYPE-PERP");
+    const btc = findLivePerp(livePerps, "btc-perp");
+    const zec = findLivePerp(livePerps, "zec-perp");
+    const eth = findLivePerp(livePerps, "eth-perp");
+    const hype = findLivePerp(livePerps, "hype-perp");
     const zecSetup = buildPerpSetup(
       zec,
       "long",
@@ -288,12 +288,12 @@ function buildCopilotResponse(
     );
     return {
       toolSteps,
-      content: `Live comparison: ZEC-PERP trades at ${zec.markPrice !== null ? `$${fmtPrice(zec.markPrice, zec.priceDecimals)}` : "—"} (${fmtSignedPct(zec.change24h)} 24h, ${fmtSignedFunding(zec.fundingRate8h)} 8h FR) vs BTC-PERP at ${btc.markPrice !== null ? `$${fmtPrice(btc.markPrice, btc.priceDecimals)}` : "—"} (${fmtSignedPct(btc.change24h)} 24h, ${fmtSignedFunding(btc.fundingRate8h)} 8h FR). BTC leads depth with ${fmtCompactUsd(btc.volume24hUsd)} 24h volume and ${fmtCompactUsd(btc.openInterestUsd)} OI.`,
+      content: `Live comparison: ${zec.pair} trades at ${zec.markPrice !== null ? `$${fmtPrice(zec.markPrice, zec.priceDecimals)}` : "—"} (${fmtSignedPct(zec.change24h)} 24h, ${fmtSignedFunding(zec.fundingRate8h)} 8h FR) vs ${btc.pair} at ${btc.markPrice !== null ? `$${fmtPrice(btc.markPrice, btc.priceDecimals)}` : "—"} (${fmtSignedPct(btc.change24h)} 24h, ${fmtSignedFunding(btc.fundingRate8h)} 8h FR). BTC leads depth with ${fmtCompactUsd(btc.volume24hUsd)} 24h volume and ${fmtCompactUsd(btc.openInterestUsd)} OI.`,
       snapshot: {
         title: "Perpetuals Funding & Momentum Comparison",
         subtitle: "BTC · ZEC · ETH · HYPE (Live)",
         mode: "btc-zec",
-        action: { href: "/perp?market=ZEC-PERP", label: "Trade ZEC-PERP →" },
+        action: { href: `/perp?market=${encodeURIComponent(zec.pair)}`, label: `Trade ${zec.pair} →` },
         staticRows: [btc, zec, eth, hype].map((m) => ({
           id: m.id,
           pair: m.pair,
@@ -313,9 +313,9 @@ function buildCopilotResponse(
     };
   }
 
-  // 4. Analyze ETH-PERP liquidation risk
+  // 4. Analyze ETH-USDC liquidation risk
   if (q.includes("liquidation") || q.includes("risk") || q.includes("eth")) {
-    const eth = findLivePerp(livePerps, "ETH-PERP");
+    const eth = findLivePerp(livePerps, "eth-perp");
     const lev = extractRequestedLeverage(prompt, 10);
     const side = q.includes("short") ? "short" : "long";
     const setup = buildPerpSetup(
@@ -327,7 +327,7 @@ function buildCopilotResponse(
     if (!setup || eth.markPrice === null) {
       return {
         toolSteps,
-        content: "Live ETH-PERP mark price is still syncing or offline. Retry once the live price feed connects.",
+        content: `Live ${eth.pair} mark price is still syncing or offline. Retry once the live price feed connects.`,
       };
     }
     return {
@@ -387,13 +387,13 @@ function buildCopilotResponse(
   }
 
   // Default fallback: Live perp + DEX overview
-  const eth = findLivePerp(livePerps, "ETH-PERP");
-  const btc = findLivePerp(livePerps, "BTC-PERP");
-  const hype = findLivePerp(livePerps, "HYPE-PERP");
-  const zec = findLivePerp(livePerps, "ZEC-PERP");
+  const eth = findLivePerp(livePerps, "eth-perp");
+  const btc = findLivePerp(livePerps, "btc-perp");
+  const hype = findLivePerp(livePerps, "hype-perp");
+  const zec = findLivePerp(livePerps, "zec-perp");
   return {
     toolSteps,
-    content: `Checked your query ("${prompt}") against live Ink perpetuals and DEX feeds. ETH-PERP is at ${eth.markPrice !== null ? `$${fmtPrice(eth.markPrice, eth.priceDecimals)}` : "—"} (${fmtSignedPct(eth.change24h)}), BTC-PERP at ${btc.markPrice !== null ? `$${fmtPrice(btc.markPrice, btc.priceDecimals)}` : "—"} (${fmtSignedPct(btc.change24h)}), HYPE-PERP at ${hype.markPrice !== null ? `$${fmtPrice(hype.markPrice, hype.priceDecimals)}` : "—"}, and ZEC-PERP at ${zec.markPrice !== null ? `$${fmtPrice(zec.markPrice, zec.priceDecimals)}` : "—"}. Pick a market below or ask for a leverage trade setup.`,
+    content: `Checked your query ("${prompt}") against live Ink perpetuals and DEX feeds. ${eth.pair} is at ${eth.markPrice !== null ? `$${fmtPrice(eth.markPrice, eth.priceDecimals)}` : "—"} (${fmtSignedPct(eth.change24h)}), ${btc.pair} at ${btc.markPrice !== null ? `$${fmtPrice(btc.markPrice, btc.priceDecimals)}` : "—"} (${fmtSignedPct(btc.change24h)}), ${hype.pair} at ${hype.markPrice !== null ? `$${fmtPrice(hype.markPrice, hype.priceDecimals)}` : "—"}, and ${zec.pair} at ${zec.markPrice !== null ? `$${fmtPrice(zec.markPrice, zec.priceDecimals)}` : "—"}. Pick a market below or ask for a leverage trade setup.`,
     snapshot: {
       title: "Ink Markets Snapshot",
       subtitle: "Live perpetuals telemetry",

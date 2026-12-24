@@ -767,7 +767,7 @@ function TerminalPreviewFrame() {
   return (
     <Link
       href="/perp"
-      aria-label="Open ETH-PERP Trading Terminal"
+      aria-label={`Open ${ethPerp.pair} Trading Terminal`}
       className="group block overflow-hidden rounded-t-2xl rounded-b-xl border border-line bg-panel shadow-[0_16px_48px_rgba(15,23,42,0.08)] transition-colors duration-200 hover:border-slate-300 dark:shadow-[0_24px_80px_rgba(0,0,0,0.72)] dark:hover:border-white/[0.18]"
     >
       {/* Top Window Chrome & Live Market Bar */}
@@ -841,7 +841,7 @@ function TerminalPreviewFrame() {
 
       {/* Main 3-Pane Terminal Body */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
-        {/* Pane 1: ETH-PERP Candlestick Chart */}
+        {/* Pane 1: ETH-USDC Candlestick Chart */}
         <div className="border-b border-line p-3.5 sm:p-4 lg:col-span-7 lg:border-b-0 lg:border-r">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-1 font-mono">
@@ -880,14 +880,14 @@ function TerminalPreviewFrame() {
             <div className="grid h-[215px] sm:h-[265px] w-full place-items-center rounded-xl border border-dashed border-line/70 bg-panel-2/40 text-xs text-fg-subtle">
               {status === "offline"
                 ? "Live market feed offline — click to open terminal"
-                : "Syncing live ETH-PERP price…"}
+                : `Syncing live ${ethPerp.pair} price…`}
             </div>
           ) : (
             <svg
               viewBox={`0 0 ${W} ${H}`}
               className="h-[215px] sm:h-[265px] w-full select-none"
               role="img"
-              aria-label="ETH-PERP 15 minute candlestick chart preview"
+              aria-label={`${ethPerp.pair} 15 minute candlestick chart preview`}
             >
               {/* Horizontal gridlines + price axis */}
               {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
@@ -1133,7 +1133,7 @@ function TerminalPreviewFrame() {
           </div>
 
           <div className="mt-3 rounded-lg bg-emerald-600 py-2 text-center text-xs font-bold text-white transition group-hover:bg-emerald-500 dark:bg-emerald-500 dark:text-[#07060A] dark:group-hover:bg-emerald-400">
-            Open Long ETH-PERP
+            Open Long {ethPerp.pair}
           </div>
         </div>
       </div>
@@ -1143,7 +1143,7 @@ function TerminalPreviewFrame() {
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-sans font-semibold text-fg">Live Preview</span>
           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-up">
-            ETH-PERP LONG 10x
+            {ethPerp.pair} LONG 10x
           </span>
           <span className="hidden sm:inline">
             Entry {livePosEntry !== null ? `$${fmtPrice(livePosEntry, 2)}` : "—"}

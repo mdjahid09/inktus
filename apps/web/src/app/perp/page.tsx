@@ -87,17 +87,19 @@ export default function PerpPage() {
   const latestMaxLevRef = useRef(market.maxLeverage);
   latestMaxLevRef.current = market.maxLeverage;
 
-  // Honor `?market=<id|pair|base>` deep-links (e.g. ?market=HYPE-PERP, ?market=ZEC-PERP, ?market=eth-perp)
+  // Honor `?market=<id|pair|base>` deep-links (e.g. ?market=HYPE-USDC, ?market=ZEC-USDC, ?market=eth-perp)
   useEffect(() => {
     if (typeof window === "undefined") return;
     const requested = new URLSearchParams(window.location.search).get("market");
     if (!requested) return;
     const key = requested.trim().toLowerCase();
+    const strippedKey = key.replace(/-(perp|usdc)$/, "");
     const found = PERP_MARKETS.find(
       (m) =>
         m.id.toLowerCase() === key ||
         m.pair.toLowerCase() === key ||
-        m.base.toLowerCase() === key,
+        m.base.toLowerCase() === key ||
+        m.priceKey.toLowerCase() === strippedKey,
     );
     if (found) setMarketId(found.id);
   }, []);
