@@ -64,7 +64,11 @@ export function resolveDexSymbolLogo(
   const normalized = symbol.trim().replace(/₮/g, "T").toUpperCase();
   const known = KNOWN_SYMBOL_LOGOS[normalized];
   if (known) return known;
-  if (remoteUrl && /^https:\/\//i.test(remoteUrl)) {
+  if (
+    remoteUrl &&
+    /^https:\/\//i.test(remoteUrl) &&
+    !/missing\.png|default[-_]token|placeholder/i.test(remoteUrl)
+  ) {
     return { logo: remoteUrl };
   }
   return {};

@@ -11,11 +11,16 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const CACHE_TTL_MS = 60_000;
+const CACHE_TTL_MS = 45_000;
 const MIN_REFRESH_COOLDOWN_MS = 10_000;
 const STALE_MAX_MS = 10 * 60_000;
-const FETCH_TIMEOUT_MS = 6_000;
-const MAX_PAIRS = 14;
+const FETCH_TIMEOUT_MS = 8_000;
+const MAX_PAIRS = 30;
+const MIN_LIQUIDITY_USD = 2_500;
+const MIN_VOLUME_24H_USD = 250;
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const WETH_INK_ADDRESS = "0x4200000000000000000000000000000000000006";
 
 // Canonical Ink Mainnet (57073) base/quote addresses for DexScreener fallback
 const INK_SEED_TOKENS = [
@@ -27,26 +32,30 @@ const INK_SEED_TOKENS = [
   "0xaD09CD20E513e4D8cB78036f77AB9afde8555929", // kHYPE
   "0xE7E553Cd128F0011777323A0b44a7b96EA1CB540", // wSPYx
   "0xa8ddb5Cd96b5222AFe198316E9A57CAA642850D5", // wNVDAx
+  "0xc3FdBe3A68EE5dE461D30415a8165cf9Aefe1171", // wTSLAx
+  "0x943BF64D566c32A2Bcd41AC92FB63C111cC9De8f", // wAAPLx
 ];
+
+const GECKO_POOL_ENDPOINTS = [
+  "https://api.geckoterminal.com/api/v2/networks/ink/trending_pools?include=base_token,quote_token,dex&page=1",
+  "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=1",
+  "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=2",
+] as const;
 
 let cachedResponse: DexTokensResponse | null = null;
 let cachedAt = 0;
 
 async function fetchJsonWithTimeout<T>(url: string, headers?: Record<string, string>): Promise<T | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
     const res = await fetch(url, {
       headers,
-      signal: controller.signal,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       cache: "no-store",
     });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -128,49 +137,104 @@ function normalizeDisplaySymbol(raw: string): string {
   return cleaned;
 }
 
-function buildExplorerUrl(pairAddress: string, isPoolId: boolean, baseAddress: string, quoteAddress: string): string {
+function buildExplorerUrl(
+  pairAddress: string,
+  isPoolId: boolean,
+  baseAddress: string,
+  quoteAddress: string,
+): string {
   if (!isPoolId) return `https://explorer.inkonchain.com/address/${pairAddress}`;
-  const zeroAddr = "0x0000000000000000000000000000000000000000";
-  const target = baseAddress && baseAddress !== zeroAddr ? baseAddress : quoteAddress || pairAddress;
+  const target =
+    baseAddress && baseAddress.toLowerCase() !== ZERO_ADDRESS
+      ? baseAddress
+      : quoteAddress || pairAddress;
   return `https://explorer.inkonchain.com/address/${target}`;
 }
 
-async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
-  const payload = await fetchJsonWithTimeout<GeckoPoolsPayload>(
-    "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&page=1",
-    {
-      Accept: "application/json;version=20230203",
-      "User-Agent": "InktusTerminal/1.0",
-    },
+/** Canonical base token key for deduplication (collapses native ETH & WETH so one primary ETH pool leads). */
+function canonicalBaseKey(baseAddress: string, baseSymbol: string): string {
+  const lower = baseAddress.toLowerCase();
+  if (lower === ZERO_ADDRESS || lower === WETH_INK_ADDRESS) {
+    return WETH_INK_ADDRESS;
+  }
+  if (lower) return lower;
+  return `sym:${baseSymbol.toLowerCase()}`;
+}
+
+/** Filters dead/dust pools, sorts by 24h USD volume, and deduplicates by pool ID and canonical base token. */
+function rankAndDeduplicatePools(candidates: DexTokenPair[]): DexTokenPair[] {
+  const active = filterHiddenDexPairs(candidates).filter(
+    (p) =>
+      p.priceUsd > 0 &&
+      p.liquidityUsd >= MIN_LIQUIDITY_USD &&
+      (p.volume24hUsd >= MIN_VOLUME_24H_USD || p.liquidityUsd >= 25_000),
   );
-  if (!payload || !Array.isArray(payload.data) || payload.data.length === 0) return [];
+
+  active.sort((a, b) => b.volume24hUsd - a.volume24hUsd || b.liquidityUsd - a.liquidityUsd);
+
+  const seenPoolIds = new Set<string>();
+  const seenBaseTokens = new Set<string>();
+  const deduped: DexTokenPair[] = [];
+
+  for (const pool of active) {
+    const poolKey = pool.pairAddress.toLowerCase();
+    const baseKey = canonicalBaseKey(pool.baseAddress, pool.baseSymbol);
+    if (seenPoolIds.has(poolKey) || seenBaseTokens.has(baseKey)) continue;
+
+    seenPoolIds.add(poolKey);
+    seenBaseTokens.add(baseKey);
+    deduped.push(pool);
+    if (deduped.length >= MAX_PAIRS) break;
+  }
+
+  return deduped;
+}
+
+async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
+  const headers = {
+    Accept: "application/json;version=20230203",
+    "User-Agent": "InktusTerminal/1.0",
+  };
+
+  const payloads = await Promise.all(
+    GECKO_POOL_ENDPOINTS.map((url) => fetchJsonWithTimeout<GeckoPoolsPayload>(url, headers)),
+  );
 
   const tokensById = new Map<string, GeckoIncludedItem["attributes"]>();
   const dexById = new Map<string, string>();
+  const rawPools: GeckoPoolItem[] = [];
 
-  for (const item of payload.included ?? []) {
-    if (item.type === "token" && item.attributes) {
-      tokensById.set(item.id, item.attributes);
-    } else if (item.type === "dex" && item.attributes?.name) {
-      dexById.set(item.id, item.attributes.name);
+  for (const payload of payloads) {
+    if (!payload) continue;
+    for (const item of payload.included ?? []) {
+      if (item.type === "token" && item.attributes) {
+        tokensById.set(item.id, item.attributes);
+      } else if (item.type === "dex" && item.attributes?.name) {
+        dexById.set(item.id, item.attributes.name);
+      }
+    }
+    if (Array.isArray(payload.data)) {
+      rawPools.push(...payload.data);
     }
   }
 
-  const seenPairs = new Set<string>();
-  const out: DexTokenPair[] = [];
+  if (rawPools.length === 0) return [];
 
-  for (const pool of payload.data) {
+  const seenPoolIds = new Set<string>();
+  const candidates: DexTokenPair[] = [];
+
+  for (const pool of rawPools) {
     const attrs = pool.attributes;
     const poolIdent = normalizePoolIdOrAddress(attrs?.address);
     if (!attrs || !poolIdent) continue;
     const pairAddress = poolIdent.id;
     const pairKey = pairAddress.toLowerCase();
-    if (seenPairs.has(pairKey)) continue;
+    if (seenPoolIds.has(pairKey)) continue;
 
     const priceUsd = toNum(attrs.base_token_price_usd);
     const liquidityUsd = toNum(attrs.reserve_in_usd);
     const volume24hUsd = toNum(attrs.volume_usd?.h24);
-    if (priceUsd <= 0 || (liquidityUsd < 1_000 && volume24hUsd < 500)) continue;
+    if (priceUsd <= 0 || liquidityUsd < MIN_LIQUIDITY_USD) continue;
 
     const baseId = pool.relationships?.base_token?.data?.id ?? "";
     const quoteId = pool.relationships?.quote_token?.data?.id ?? "";
@@ -178,7 +242,9 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
 
     const baseMeta = tokensById.get(baseId);
     const quoteMeta = tokensById.get(quoteId);
-    const rawNameParts = cleanText(attrs.name, 96).split("/").map((s) => s.trim());
+    const rawNameParts = cleanText(attrs.name, 96)
+      .split("/")
+      .map((s) => s.trim());
 
     const baseSymbol = normalizeDisplaySymbol(baseMeta?.symbol || rawNameParts[0] || "");
     const quoteSymbol = normalizeDisplaySymbol(quoteMeta?.symbol || rawNameParts[1] || "USDC");
@@ -191,8 +257,8 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
     const buys = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.buys)));
     const sells = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.sells)));
 
-    seenPairs.add(pairKey);
-    out.push({
+    seenPoolIds.add(pairKey);
+    candidates.push({
       id: `dex-${pairKey}`,
       pair: `${baseSymbol} / ${quoteSymbol}`,
       baseSymbol,
@@ -216,9 +282,7 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
     });
   }
 
-  return filterHiddenDexPairs(out)
-    .sort((a, b) => b.volume24hUsd - a.volume24hUsd || b.liquidityUsd - a.liquidityUsd)
-    .slice(0, MAX_PAIRS);
+  return rankAndDeduplicatePools(candidates);
 }
 
 interface DexScreenerPair {
@@ -245,8 +309,8 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
   });
   if (!Array.isArray(payload) || payload.length === 0) return [];
 
-  const seenPairs = new Set<string>();
-  const out: DexTokenPair[] = [];
+  const seenPoolIds = new Set<string>();
+  const candidates: DexTokenPair[] = [];
 
   for (const item of payload) {
     if (item.chainId?.toLowerCase() !== "ink") continue;
@@ -254,14 +318,14 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
     if (!poolIdent) continue;
     const pairAddress = poolIdent.id;
     const pairKey = pairAddress.toLowerCase();
-    if (seenPairs.has(pairKey)) continue;
+    if (seenPoolIds.has(pairKey)) continue;
 
     const priceUsd = toNum(item.priceUsd);
     const liquidityUsd = toNum(item.liquidity?.usd);
     const volume24hUsd = toNum(item.volume?.h24);
     const baseSymbol = normalizeDisplaySymbol(item.baseToken?.symbol || "");
     const quoteSymbol = normalizeDisplaySymbol(item.quoteToken?.symbol || "");
-    if (priceUsd <= 0 || !baseSymbol || !quoteSymbol || (liquidityUsd < 1_000 && volume24hUsd < 500)) {
+    if (priceUsd <= 0 || !baseSymbol || !quoteSymbol || liquidityUsd < MIN_LIQUIDITY_USD) {
       continue;
     }
 
@@ -271,8 +335,8 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
     const buys = Math.max(0, Math.floor(toNum(item.txns?.h24?.buys)));
     const sells = Math.max(0, Math.floor(toNum(item.txns?.h24?.sells)));
 
-    seenPairs.add(pairKey);
-    out.push({
+    seenPoolIds.add(pairKey);
+    candidates.push({
       id: `dex-${pairKey}`,
       pair: `${baseSymbol} / ${quoteSymbol}`,
       baseSymbol,
@@ -296,9 +360,7 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
     });
   }
 
-  return filterHiddenDexPairs(out)
-    .sort((a, b) => b.volume24hUsd - a.volume24hUsd || b.liquidityUsd - a.liquidityUsd)
-    .slice(0, MAX_PAIRS);
+  return rankAndDeduplicatePools(candidates);
 }
 
 export async function GET(req: NextRequest) {
@@ -306,14 +368,17 @@ export async function GET(req: NextRequest) {
   const now = Date.now();
   const cacheAge = now - cachedAt;
 
-  // Enforce TTL normally and a minimum cooldown even on `?refresh=1` to protect upstream rate limits
-  if (cachedResponse && (cacheAge < MIN_REFRESH_COOLDOWN_MS || (!forceRefresh && cacheAge < CACHE_TTL_MS))) {
+  // Enforce 45s TTL normally and a 10s cooldown on `?refresh=1` to protect upstream rate limits
+  if (
+    cachedResponse &&
+    (cacheAge < MIN_REFRESH_COOLDOWN_MS || (!forceRefresh && cacheAge < CACHE_TTL_MS))
+  ) {
     return NextResponse.json(cachedResponse, {
       headers: { "Cache-Control": "public, s-maxage=45, stale-while-revalidate=120" },
     });
   }
 
-  // Primary: GeckoTerminal Ink pools
+  // Primary: GeckoTerminal Ink trending + top-volume pools
   let pairs = await fetchFromGeckoTerminal();
   let source: DexTokensResponse["source"] = "geckoterminal";
 
@@ -348,7 +413,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Deterministic Ink DEX fallback
+  // Deterministic Ink DEX fallback (zero fabricated prices; stablecoins anchored at $1)
   const fallback: DexTokensResponse = {
     chain: "ink",
     chainId: 57073,

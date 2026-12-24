@@ -33,6 +33,7 @@ export default function SpotPage() {
   const [marketId, setMarketId] = useState<string>(SPOT_MARKETS[0].id);
   const [pairMenuOpen, setPairMenuOpen] = useState(false);
   const [pairFilter, setPairFilter] = useState<"all" | "spot" | "dex">("all");
+  const [dexSort, setDexSort] = useState<"volume" | "liquidity" | "change">("volume");
   const [pairSearch, setPairSearch] = useState("");
   const [timeframe, setTimeframe] = useState<MarketTimeframe>("1H");
   const [bookTab, setBookTab] = useState<"book" | "trades">("book");
@@ -57,7 +58,14 @@ export default function SpotPage() {
   const lastSeededMarketRef = useRef<string | null>(null);
 
   const { spots, status: feedStatus, isLoading: pricesLoading, getLivePrice } = useLiveMarkets();
-  const { pairs: dexPairs, isLive: dexIsLive, source: dexSource } = useDexTokens();
+  const {
+    pairs: dexPairs,
+    isLive: dexIsLive,
+    isLoading: dexLoading,
+    isFetching: dexFetching,
+    source: dexSource,
+    refetch: refetchDex,
+  } = useDexTokens();
 
   const dexSpotMarkets = useMemo<ExtendedSpotMarket[]>(
     () =>
@@ -156,23 +164,34 @@ export default function SpotPage() {
   });
 
   const filteredMarkets = useMemo<ExtendedSpotMarket[]>(() => {
+    const sortedDex = [...dexSpotMarkets].sort((a, b) => {
+      if (dexSort === "liquidity") {
+        return (b.dexPair?.liquidityUsd ?? 0) - (a.dexPair?.liquidityUsd ?? 0);
+      }
+      if (dexSort === "change") {
+        return (b.change24h ?? -Infinity) - (a.change24h ?? -Infinity);
+      }
+      return (b.dexPair?.volume24hUsd ?? b.volume24hUsd ?? 0) - (a.dexPair?.volume24hUsd ?? a.volume24hUsd ?? 0);
+    });
     const baseList: ExtendedSpotMarket[] =
       pairFilter === "spot"
         ? spots
         : pairFilter === "dex"
-          ? dexSpotMarkets
-          : allMarkets;
+          ? sortedDex
+          : [...spots, ...sortedDex];
     const q = pairSearch.trim().toLowerCase();
     if (!q) return baseList;
     return baseList.filter(
       (m) =>
         m.pair.toLowerCase().includes(q) ||
+        m.base.toLowerCase().includes(q) ||
         m.name.toLowerCase().includes(q) ||
         m.category.toLowerCase().includes(q) ||
         (m.dexPair?.dexName.toLowerCase().includes(q) ?? false) ||
+        (m.dexPair?.baseAddress.toLowerCase().includes(q) ?? false) ||
         (m.dexPair?.pairAddress.toLowerCase().includes(q) ?? false),
     );
-  }, [allMarkets, dexSpotMarkets, pairFilter, pairSearch, spots]);
+  }, [dexSort, dexSpotMarkets, pairFilter, pairSearch, spots]);
 
   const effectivePrice =
     orderType === "market" ? (market.price ?? 0) : Math.max(0, Number(priceInput) || 0);
@@ -309,39 +328,76 @@ export default function SpotPage() {
               </button>
 
               {pairMenuOpen && (
-                <div className="absolute left-0 z-30 mt-2 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl">
+                <div className="absolute left-0 z-30 mt-2 w-[340px] sm:w-[460px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl">
                   <div className="space-y-2 border-b border-line p-2.5">
                     <input
                       className="input h-9 rounded-xl px-3 text-xs"
-                      placeholder="Search spot or Ink DEX pairs..."
+                      placeholder="Search symbol, DEX, or contract address..."
                       value={pairSearch}
                       onChange={(e) => setPairSearch(e.target.value)}
                     />
-                    <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-panel-2 p-0.5 text-[11px] font-semibold">
-                      {(
-                        [
-                          { id: "all", label: `All (${allMarkets.length})` },
-                          { id: "spot", label: `Spot (${SPOT_MARKETS.length})` },
-                          { id: "dex", label: `Ink DEX (${dexSpotMarkets.length})` },
-                        ] as const
-                      ).map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setPairFilter(tab.id)}
-                          className={`rounded-lg py-1 transition cursor-pointer ${
-                            pairFilter === tab.id
-                              ? "bg-panel text-fg shadow-xs dark:bg-white/[0.1] dark:text-white"
-                              : "text-fg-muted hover:text-fg"
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="grid flex-1 grid-cols-3 gap-1 rounded-xl border border-line bg-panel-2 p-0.5 text-[11px] font-semibold">
+                        {(
+                          [
+                            { id: "all", label: `All (${allMarkets.length})` },
+                            { id: "spot", label: `Spot (${SPOT_MARKETS.length})` },
+                            { id: "dex", label: `Ink DEX (${dexSpotMarkets.length})` },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setPairFilter(tab.id)}
+                            className={`rounded-lg py-1 transition cursor-pointer ${
+                              pairFilter === tab.id
+                                ? "bg-panel text-fg shadow-xs dark:bg-white/[0.1] dark:text-white"
+                                : "text-fg-muted hover:text-fg"
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                      {pairFilter !== "spot" && (
+                        <div className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-panel-2 p-0.5 text-[10px] font-semibold">
+                          {(
+                            [
+                              { id: "volume", label: "Vol" },
+                              { id: "liquidity", label: "Liq" },
+                              { id: "change", label: "24h" },
+                            ] as const
+                          ).map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => setDexSort(s.id)}
+                              className={`rounded px-1.5 py-0.5 transition cursor-pointer ${
+                                dexSort === s.id
+                                  ? "bg-panel text-fg shadow-xs dark:bg-white/[0.1] dark:text-white"
+                                  : "text-fg-subtle hover:text-fg"
+                              }`}
+                            >
+                              {s.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div className="max-h-80 overflow-y-auto p-1.5">
-                    {filteredMarkets.length === 0 ? (
+                  <div className="grid grid-cols-[1fr_auto_auto] gap-3 border-b border-line/70 bg-panel-2/40 px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                    <span>Market</span>
+                    <span className="hidden text-right sm:block">Liq / 24h Vol</span>
+                    <span className="text-right">Price / 24h</span>
+                  </div>
+                  <div className="max-h-96 overflow-y-auto p-1.5">
+                    {dexLoading && pairFilter === "dex" ? (
+                      <div className="space-y-1.5 p-2">
+                        {Array.from({ length: 6 }).map((_, idx) => (
+                          <div key={idx} className="h-11 animate-pulse rounded-xl bg-panel-2/70" />
+                        ))}
+                      </div>
+                    ) : filteredMarkets.length === 0 ? (
                       <div className="px-3 py-6 text-center text-xs text-fg-subtle">
                         No matching pairs found.
                       </div>
@@ -357,7 +413,7 @@ export default function SpotPage() {
                               setPairMenuOpen(false);
                               setPairSearch("");
                             }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition cursor-pointer ${
+                            className={`grid w-full grid-cols-[1fr_auto] sm:grid-cols-[1fr_auto_auto] items-center gap-3 rounded-xl px-2.5 py-2 text-left transition cursor-pointer ${
                               active
                                 ? "bg-slate-900/[0.08] text-fg dark:bg-white/[0.08] dark:text-white"
                                 : "hover:bg-panel-2"
@@ -374,14 +430,33 @@ export default function SpotPage() {
                                     </span>
                                   )}
                                 </div>
-                                <div className="truncate text-[11px] text-fg-subtle">
+                                <div className="truncate text-[11px] text-fg-subtle sm:hidden">
                                   {m.isExternalDex && m.dexPair
                                     ? `Liq ${fmtCompactUsd(m.dexPair.liquidityUsd)} · Vol ${fmtCompactUsd(m.dexPair.volume24hUsd)}`
                                     : m.category}
                                 </div>
+                                <div className="hidden truncate text-[11px] text-fg-subtle sm:block">
+                                  {m.isExternalDex && m.dexPair ? m.dexPair.baseName : m.category}
+                                </div>
                               </div>
                             </div>
-                            <div className="shrink-0 text-right font-mono text-xs">
+                            <div className="hidden shrink-0 text-right font-mono tabular-nums text-[11px] sm:block">
+                              <div className="font-semibold text-fg-muted">
+                                {m.isExternalDex && m.dexPair
+                                  ? fmtCompactUsd(m.dexPair.liquidityUsd > 0 ? m.dexPair.liquidityUsd : null)
+                                  : "—"}
+                              </div>
+                              <div className="text-[10px] text-fg-subtle">
+                                {fmtCompactUsd(
+                                  m.isExternalDex && m.dexPair
+                                    ? m.dexPair.volume24hUsd > 0
+                                      ? m.dexPair.volume24hUsd
+                                      : null
+                                    : m.volume24hUsd,
+                                )}
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right font-mono tabular-nums text-xs">
                               <div className="font-bold text-fg">
                                 {m.price !== null ? `$${fmtPrice(m.price, m.priceDecimals)}` : "—"}
                               </div>
@@ -405,19 +480,29 @@ export default function SpotPage() {
                     )}
                   </div>
                   <div className="flex items-center justify-between border-t border-line bg-panel-2/60 px-3 py-1.5 text-[10px] text-fg-subtle">
-                    <span>External DEX feed (read-only)</span>
-                    <span className="inline-flex items-center gap-1 font-semibold text-fg-muted">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          dexIsLive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-fg-subtle"
-                        }`}
-                      />
-                      {dexSource === "geckoterminal"
-                        ? "GeckoTerminal"
-                        : dexSource === "dexscreener"
-                          ? "DexScreener"
-                          : "Cached"}
-                    </span>
+                    <span>Ink Mainnet DEX · Sorted by {dexSort === "liquidity" ? "Liquidity" : dexSort === "change" ? "24h %" : "24h Vol"}</span>
+                    <div className="inline-flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 font-semibold text-fg-muted">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            dexIsLive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-amber-500"
+                          }`}
+                        />
+                        {dexSource === "geckoterminal"
+                          ? "GeckoTerminal"
+                          : dexSource === "dexscreener"
+                            ? "DexScreener"
+                            : "Delayed"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void refetchDex()}
+                        disabled={dexFetching}
+                        className="font-semibold text-fg-muted transition hover:text-fg disabled:opacity-50 cursor-pointer"
+                      >
+                        {dexFetching ? "…" : "Refresh"}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

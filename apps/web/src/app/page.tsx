@@ -16,6 +16,7 @@ import {
 } from "@/lib/showcaseMarkets";
 
 type MarketsTab = "perp" | "spot" | "dex";
+type DexSortKey = "volume" | "liquidity" | "change";
 
 export default function MarketsHomePage() {
   const router = useRouter();
@@ -29,11 +30,14 @@ export default function MarketsHomePage() {
     refetch: refetchPrices,
   } = useLiveMarkets();
   const [tab, setTab] = useState<MarketsTab>("perp");
+  const [dexVenue, setDexVenue] = useState<string>("all");
+  const [dexSort, setDexSort] = useState<DexSortKey>("volume");
   const [search, setSearch] = useState("");
   const {
     pairs: dexPairs,
     source: dexSource,
     isLive: dexIsLive,
+    isLoading: dexLoading,
     isFetching: dexFetching,
     refetch: refetchDex,
   } = useDexTokens();
@@ -60,17 +64,35 @@ export default function MarketsHomePage() {
     );
   }, [spots, q]);
 
+  const dexVenues = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of dexPairs) {
+      counts.set(p.dexName, (counts.get(p.dexName) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([name]) => name);
+  }, [dexPairs]);
+
   const filteredDex = useMemo(() => {
-    if (!q) return dexPairs;
-    return dexPairs.filter(
-      (p) =>
+    const list = dexPairs.filter((p) => {
+      if (dexVenue !== "all" && p.dexName !== dexVenue) return false;
+      if (!q) return true;
+      return (
         p.pair.toLowerCase().includes(q) ||
+        p.baseSymbol.toLowerCase().includes(q) ||
         p.baseName.toLowerCase().includes(q) ||
         p.dexName.toLowerCase().includes(q) ||
         p.pairAddress.toLowerCase().includes(q) ||
-        p.baseAddress.toLowerCase().includes(q),
-    );
-  }, [dexPairs, q]);
+        p.baseAddress.toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (dexSort === "liquidity") return b.liquidityUsd - a.liquidityUsd || b.volume24hUsd - a.volume24hUsd;
+      if (dexSort === "change") return b.change24h - a.change24h;
+      return b.volume24hUsd - a.volume24hUsd || b.liquidityUsd - a.liquidityUsd;
+    });
+  }, [dexPairs, dexVenue, dexSort, q]);
 
   const dexSourceLabel =
     dexSource === "geckoterminal"
@@ -236,6 +258,65 @@ export default function MarketsHomePage() {
             </div>
           </div>
         </div>
+
+        {/* Ink DEX Venue Filter & Sort Strip */}
+        {tab === "dex" && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => setDexVenue("all")}
+                className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition cursor-pointer ${
+                  dexVenue === "all"
+                    ? "border-slate-900 bg-slate-900 text-white dark:border-white/[0.2] dark:bg-white/[0.1] dark:text-white"
+                    : "border-line bg-panel text-fg-muted hover:text-fg"
+                }`}
+              >
+                All DEXs ({dexPairs.length})
+              </button>
+              {dexVenues.map((venue) => {
+                const active = dexVenue === venue;
+                return (
+                  <button
+                    key={venue}
+                    type="button"
+                    onClick={() => setDexVenue(venue)}
+                    className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition cursor-pointer ${
+                      active
+                        ? "border-slate-900 bg-slate-900 text-white dark:border-white/[0.2] dark:bg-white/[0.1] dark:text-white"
+                        : "border-line bg-panel text-fg-muted hover:text-fg"
+                    }`}
+                  >
+                    {venue}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="inline-flex items-center gap-1 rounded-full border border-line bg-panel p-0.5 text-xs font-semibold">
+              {(
+                [
+                  { id: "volume", label: "24h Vol" },
+                  { id: "liquidity", label: "Liquidity" },
+                  { id: "change", label: "24h %" },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setDexSort(s.id)}
+                  className={`rounded-full px-2.5 py-1 transition cursor-pointer ${
+                    dexSort === s.id
+                      ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
+                      : "text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Minimal High-Contrast Markets Table */}
         <div className="overflow-hidden rounded-2xl border border-line bg-panel shadow-[var(--card-shadow)]">
@@ -500,10 +581,18 @@ export default function MarketsHomePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line font-mono tabular-nums">
-                  {filteredDex.length === 0 ? (
+                  {dexLoading ? (
+                    Array.from({ length: 8 }).map((_, idx) => (
+                      <tr key={`dex-skel-${idx}`}>
+                        <td colSpan={7} className="px-4 py-3.5">
+                          <div className="h-6 animate-pulse rounded-lg bg-panel-2/70" />
+                        </td>
+                      </tr>
+                    ))
+                  ) : filteredDex.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-10 text-center font-sans text-sm text-fg-subtle">
-                        No Ink DEX pairs match &ldquo;{search}&rdquo;.
+                        No Ink DEX pairs match &ldquo;{search || dexVenue}&rdquo;.
                       </td>
                     </tr>
                   ) : (

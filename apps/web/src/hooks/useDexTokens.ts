@@ -1,13 +1,16 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   FALLBACK_INK_DEX_PAIRS,
   fetchInkDexTokens,
   type DexTokensResponse,
 } from "@/lib/dexTokens";
 
-const INITIAL_FALLBACK: DexTokensResponse = {
+const QUERY_KEY = ["ink-dex-tokens-57073"] as const;
+
+const EMPTY_FALLBACK: DexTokensResponse = {
   chain: "ink",
   chainId: 57073,
   source: "fallback",
@@ -16,26 +19,33 @@ const INITIAL_FALLBACK: DexTokensResponse = {
   pairs: FALLBACK_INK_DEX_PAIRS,
 };
 
-/** Read-only React Query hook returning live Ink DEX pools with instant deterministic fallback. */
+/** Read-only React Query hook returning live Ink Mainnet DEX pools (20–30 active pools). */
 export function useDexTokens() {
+  const queryClient = useQueryClient();
+
   const query = useQuery<DexTokensResponse>({
-    queryKey: ["ink-dex-tokens-57073"],
+    queryKey: QUERY_KEY,
     queryFn: () => fetchInkDexTokens(false),
     staleTime: 45_000,
     refetchInterval: 60_000,
-    placeholderData: INITIAL_FALLBACK,
     retry: 1,
   });
 
-  const data = query.data ?? INITIAL_FALLBACK;
+  const refetch = useCallback(async () => {
+    const fresh = await fetchInkDexTokens(true);
+    queryClient.setQueryData(QUERY_KEY, fresh);
+    return fresh;
+  }, [queryClient]);
+
+  const data = query.data ?? (query.isLoading ? undefined : EMPTY_FALLBACK);
   return {
-    pairs: data.pairs,
-    source: data.source,
-    stale: data.stale,
-    updatedAt: data.updatedAt,
-    isLive: data.source !== "fallback",
+    pairs: data?.pairs ?? [],
+    source: data?.source ?? "fallback",
+    stale: data?.stale ?? true,
+    updatedAt: data?.updatedAt ?? 0,
+    isLive: Boolean(data && data.source !== "fallback"),
     isLoading: query.isLoading,
     isFetching: query.isFetching,
-    refetch: query.refetch,
+    refetch,
   };
 }
