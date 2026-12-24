@@ -94,9 +94,9 @@ export function ShowcaseMarketChart({
   const currentLinePrice = markPrice ?? last?.close ?? 0;
 
   return (
-    <div className="flex flex-col rounded-2xl border border-[#261542] bg-[#120722]/60 p-3.5 sm:p-4 backdrop-blur-sm">
+    <div className="flex flex-col rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-3.5 sm:p-4">
       {/* Toolbar: Timeframes + Chart Type */}
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#261542]/80 pb-2.5">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
         <div className="flex flex-wrap items-center gap-1">
           {TIMEFRAMES.map((tf) => {
             const selected = timeframe === tf;
@@ -107,8 +107,8 @@ export function ShowcaseMarketChart({
                 onClick={() => onTimeframeChange(tf)}
                 className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition cursor-pointer ${
                   selected
-                    ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
-                    : "border border-transparent text-[#9D8BB5] hover:bg-[#150A27] hover:text-white"
+                    ? "bg-white/[0.1] text-white"
+                    : "text-[#A1A0AE] hover:bg-white/[0.04] hover:text-white"
                 }`}
               >
                 {tf}
@@ -117,14 +117,14 @@ export function ShowcaseMarketChart({
           })}
         </div>
 
-        <div className="inline-flex items-center rounded-lg border border-[#2D194E] bg-[#150A27] p-0.5 text-xs font-semibold">
+        <div className="inline-flex items-center rounded-lg border border-white/[0.08] bg-[#121218] p-0.5 text-xs font-semibold">
           <button
             type="button"
             onClick={() => setChartType("candles")}
             className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
               chartType === "candles"
-                ? "bg-[#8F3BFF] text-white shadow-[0_0_12px_rgba(143,59,255,0.4)]"
-                : "text-[#9D8BB5] hover:text-white"
+                ? "bg-white text-[#07060A]"
+                : "text-[#A1A0AE] hover:text-white"
             }`}
           >
             Candles
@@ -134,8 +134,8 @@ export function ShowcaseMarketChart({
             onClick={() => setChartType("area")}
             className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
               chartType === "area"
-                ? "bg-[#8F3BFF] text-white shadow-[0_0_12px_rgba(143,59,255,0.4)]"
-                : "text-[#9D8BB5] hover:text-white"
+                ? "bg-white text-[#07060A]"
+                : "text-[#A1A0AE] hover:text-white"
             }`}
           >
             Area

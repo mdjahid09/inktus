@@ -299,13 +299,13 @@ export default function AgentPage() {
     <div className="grid grid-cols-1 gap-4 pb-6 lg:grid-cols-12">
       {/* Left Context & Threads Sidebar */}
       <aside className="flex flex-col gap-4 lg:col-span-3">
-        <div className="rounded-2xl border border-[#261542] bg-[#120722]/60 p-4 backdrop-blur-sm space-y-3">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <InktusLogo size={24} />
               <span className="font-display text-base font-extrabold text-white">Agent</span>
             </div>
-            <span className="rounded-full border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 px-2 py-0.5 text-[10px] font-bold text-[#D4B3FF] shadow-[0_0_10px_rgba(143,59,255,0.2)]">
+            <span className="rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-[#A1A0AE]">
               Preview
             </span>
           </div>
@@ -313,13 +313,13 @@ export default function AgentPage() {
           <button
             type="button"
             onClick={handleNewChat}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#7B2CBF] to-[#5A189A] py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(123,44,191,0.38)] transition hover:brightness-110 cursor-pointer"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-2.5 text-sm font-semibold text-[#07060A] transition hover:bg-white/90 cursor-pointer"
           >
             <span>+ New Chat</span>
           </button>
 
           <div className="pt-1">
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#64557A]">
+            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#686778]">
               Recent Threads
             </div>
             <div className="space-y-1">
@@ -331,13 +331,11 @@ export default function AgentPage() {
                     type="button"
                     onClick={() => setActiveThreadId(th.id)}
                     className={`w-full rounded-xl px-3 py-2 text-left transition cursor-pointer ${
-                      active
-                        ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_15px_rgba(143,59,255,0.2)]"
-                        : "border border-transparent text-[#9D8BB5] hover:bg-[#150A27] hover:text-white"
+                      active ? "bg-white/[0.09] text-white" : "text-[#A1A0AE] hover:bg-white/[0.04] hover:text-white"
                     }`}
                   >
                     <div className="truncate text-xs sm:text-sm font-semibold">{th.title}</div>
-                    <div className="truncate text-[11px] text-[#64557A]">{th.subtitle}</div>
+                    <div className="truncate text-[11px] text-[#686778]">{th.subtitle}</div>
                   </button>
                 );
               })}
@@ -346,7 +344,7 @@ export default function AgentPage() {
         </div>
 
         {/* Context & Quick Links Card */}
-        <div className="rounded-2xl border border-[#261542] bg-[#120722]/60 p-4 backdrop-blur-sm space-y-3">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-4 space-y-3">
           <div className="text-[11px] font-bold uppercase tracking-wider text-fg-subtle">
             Context Scope
           </div>
@@ -397,9 +395,9 @@ export default function AgentPage() {
       </aside>
 
       {/* Right Main Chat Workspace */}
-      <section className="flex min-h-[600px] flex-col overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/60 backdrop-blur-sm lg:col-span-9">
+      <section className="flex min-h-[600px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0B0F] lg:col-span-9">
         {/* Chat Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#261542] px-4 py-3.5 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-2.5">
             <div className="grid h-9 w-9 place-items-center rounded-xl border border-line bg-panel-2">
               <InktusLogo size={22} />
@@ -441,8 +439,8 @@ export default function AgentPage() {
                 <div
                   className={`max-w-[88%] sm:max-w-[78%] space-y-3 rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                     isUser
-                      ? "bg-gradient-to-r from-[#7B2CBF] to-[#5A189A] text-white shadow-[0_4px_20px_rgba(123,44,191,0.35)]"
-                      : "border border-[#261542] bg-[#150A27]/80 text-white"
+                      ? "bg-white text-[#07060A] font-medium"
+                      : "border border-white/[0.08] bg-[#121218] text-white"
                   }`}
                 >
                   <p>{msg.content}</p>
@@ -494,7 +492,7 @@ export default function AgentPage() {
 
                   <div
                     className={`flex items-center justify-between gap-3 text-[11px] ${
-                      isUser ? "text-white/75" : "text-fg-subtle"
+                      isUser ? "text-[#07060A]/60" : "text-[#686778]"
                     }`}
                   >
                     <span className="font-mono">{msg.timestamp}</span>
@@ -531,7 +529,7 @@ export default function AgentPage() {
         </div>
 
         {/* Suggested Prompt Chips + Input Composer */}
-        <div className="border-t border-[#261542] bg-[#0D061A]/50 p-3.5 sm:p-4 space-y-3">
+        <div className="border-t border-white/[0.06] bg-[#0D0D12] p-3.5 sm:p-4 space-y-3">
           <div className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5">
             {SUGGESTED_PROMPTS.map((chip) => (
               <button
@@ -539,7 +537,7 @@ export default function AgentPage() {
                 type="button"
                 disabled={isThinking}
                 onClick={() => sendMessage(chip)}
-                className="shrink-0 whitespace-nowrap rounded-full border border-[#2D194E] bg-[#150A27]/85 px-3 py-1.5 text-xs font-semibold text-[#9D8BB5] transition hover:border-[#8F3BFF]/60 hover:text-white hover:shadow-[0_0_12px_rgba(143,59,255,0.2)] disabled:opacity-50 cursor-pointer"
+                className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.08] bg-[#121218] px-3 py-1.5 text-xs font-medium text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white disabled:opacity-50 cursor-pointer"
               >
                 {chip}
               </button>
@@ -569,7 +567,7 @@ export default function AgentPage() {
             <button
               type="submit"
               disabled={!input.trim() || isThinking}
-              className="inline-flex h-[44px] shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-[#7B2CBF] to-[#5A189A] px-5 text-sm font-bold text-white shadow-[0_0_20px_rgba(123,44,191,0.4)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              className="inline-flex h-[44px] shrink-0 items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-[#07060A] transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >
               Send
             </button>

@@ -330,7 +330,7 @@ export default function PerpPage() {
   return (
     <div className="space-y-4 pb-6">
       {/* Top Perp Market Stats Bar */}
-      <div className="rounded-2xl border border-[#261542] bg-[#120722]/60 px-4 py-3.5 backdrop-blur-sm sm:px-5">
+      <div className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F] px-4 py-3.5 sm:px-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           {/* Pair Selector */}
           <div className="flex flex-wrap items-center gap-3">
@@ -339,7 +339,7 @@ export default function PerpPage() {
                 type="button"
                 onClick={() => setPairMenuOpen((v) => !v)}
                 aria-expanded={pairMenuOpen}
-                className="inline-flex items-center gap-2.5 rounded-xl border border-[#2D194E] bg-[#150A27]/90 px-3.5 py-2 text-left transition hover:border-[#8F3BFF]/60 cursor-pointer"
+                className="inline-flex items-center gap-2.5 rounded-xl border border-white/[0.1] bg-[#121218] px-3.5 py-2 text-left transition hover:border-white/[0.22] cursor-pointer"
               >
                 <PairLogo
                   logo={market.logo}
@@ -350,17 +350,17 @@ export default function PerpPage() {
                 <div>
                   <div className="flex items-center gap-1.5">
                     <span className="font-display text-base font-extrabold text-white">{market.pair}</span>
-                    <span className="rounded-md border border-[#8F3BFF]/35 bg-[#8F3BFF]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#D4B3FF]">
+                    <span className="rounded-md border border-white/[0.08] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#D4D3DC]">
                       {market.maxLeverage}x
                     </span>
                   </div>
-                  <div className="text-[11px] text-[#64557A]">{market.name}</div>
+                  <div className="text-[11px] text-[#686778]">{market.name}</div>
                 </div>
                 <ChevronDown />
               </button>
 
               {pairMenuOpen && (
-                <div className="absolute left-0 z-30 mt-2 w-80 overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/95 p-1.5 shadow-[0_16px_48px_rgba(0,0,0,0.7)] backdrop-blur-xl">
+                <div className="absolute left-0 z-30 mt-2 w-80 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0B0B0F] p-1.5 shadow-[0_20px_60px_rgba(0,0,0,0.75)]">
                   {PERP_MARKETS.map((m) => {
                     const active = m.id === market.id;
                     return (
@@ -451,16 +451,14 @@ export default function PerpPage() {
         </div>
 
         {/* Orderbook / Trades */}
-        <div className="flex flex-col rounded-2xl border border-[#261542] bg-[#120722]/60 p-3.5 backdrop-blur-sm sm:p-4 xl:col-span-3">
-          <div className="mb-3 flex items-center justify-between border-b border-[#261542]/80 pb-2.5">
+        <div className="flex flex-col rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-3.5 sm:p-4 xl:col-span-3">
+          <div className="mb-3 flex items-center justify-between border-b border-white/[0.06] pb-2.5">
             <div className="flex items-center gap-1 text-xs font-bold">
               <button
                 type="button"
                 onClick={() => setBookTab("book")}
                 className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  bookTab === "book"
-                    ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
-                    : "border border-transparent text-[#9D8BB5] hover:text-white"
+                  bookTab === "book" ? "bg-white/[0.1] text-white" : "text-[#A1A0AE] hover:text-white"
                 }`}
               >
                 Orderbook
@@ -469,15 +467,13 @@ export default function PerpPage() {
                 type="button"
                 onClick={() => setBookTab("trades")}
                 className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  bookTab === "trades"
-                    ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
-                    : "border border-transparent text-[#9D8BB5] hover:text-white"
+                  bookTab === "trades" ? "bg-white/[0.1] text-white" : "text-[#A1A0AE] hover:text-white"
                 }`}
               >
                 Trades
               </button>
             </div>
-            <span className="font-mono text-[11px] text-[#64557A]">USDC</span>
+            <span className="font-mono text-[11px] text-[#686778]">USDC</span>
           </div>
 
           {bookTab === "book" ? (
@@ -574,18 +570,16 @@ export default function PerpPage() {
         {/* Right: Perpetuals Order Form */}
         <form
           onSubmit={handleOpenPosition}
-          className="flex flex-col justify-between rounded-2xl border border-[#261542] bg-[#120722]/60 p-4 backdrop-blur-sm xl:col-span-3"
+          className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-4 xl:col-span-3"
         >
           <div className="space-y-3.5">
             {/* Long / Short Toggle */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#2D194E] bg-[#150A27] p-1">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.08] bg-[#121218] p-1">
               <button
                 type="button"
                 onClick={() => setSide("long")}
                 className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
-                  side === "long"
-                    ? "bg-[#10B981] text-white shadow-[0_0_16px_rgba(16,185,129,0.35)]"
-                    : "text-[#9D8BB5] hover:text-white"
+                  side === "long" ? "bg-emerald-500 text-[#07060A]" : "text-[#A1A0AE] hover:text-white"
                 }`}
               >
                 Long
@@ -594,9 +588,7 @@ export default function PerpPage() {
                 type="button"
                 onClick={() => setSide("short")}
                 className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
-                  side === "short"
-                    ? "bg-[#F43F5E] text-white shadow-[0_0_16px_rgba(244,63,94,0.35)]"
-                    : "text-[#9D8BB5] hover:text-white"
+                  side === "short" ? "bg-rose-500 text-white" : "text-[#A1A0AE] hover:text-white"
                 }`}
               >
                 Short
@@ -657,7 +649,7 @@ export default function PerpPage() {
                 aria-label="Position leverage"
                 className="ink-slider w-full"
                 style={{
-                  background: `linear-gradient(to right, #8F3BFF 0%, #5A189A ${leverageFillPct}%, #261542 ${leverageFillPct}%, #261542 100%)`,
+                  background: `linear-gradient(to right, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.85) ${leverageFillPct}%, rgba(255,255,255,0.1) ${leverageFillPct}%, rgba(255,255,255,0.1) 100%)`,
                 }}
               />
               <div className="grid grid-cols-5 gap-1">
@@ -668,8 +660,8 @@ export default function PerpPage() {
                     onClick={() => setLeverage(preset)}
                     className={`rounded-md border py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
                       leverage === preset
-                        ? "border-[#8F3BFF] bg-[#8F3BFF] text-white shadow-[0_0_12px_rgba(143,59,255,0.4)]"
-                        : "border-[#2D194E] bg-[#150A27] text-[#9D8BB5] hover:border-[#8F3BFF]/60 hover:text-white"
+                        ? "border-white bg-white text-[#07060A]"
+                        : "border-white/[0.08] bg-[#121218] text-[#A1A0AE] hover:border-white/[0.2] hover:text-white"
                     }`}
                   >
                     {preset}x
@@ -797,10 +789,10 @@ export default function PerpPage() {
 
           <button
             type="submit"
-            className={`mt-4 w-full rounded-xl py-3 text-sm font-bold text-white transition hover:brightness-110 cursor-pointer ${
+            className={`mt-4 w-full rounded-xl py-3 text-sm font-bold transition cursor-pointer ${
               side === "long"
-                ? "bg-gradient-to-r from-[#10B981] to-[#059669] shadow-[0_0_18px_rgba(16,185,129,0.3)]"
-                : "bg-gradient-to-r from-[#F43F5E] to-[#E11D48] shadow-[0_0_18px_rgba(244,63,94,0.3)]"
+                ? "bg-emerald-500 text-[#07060A] hover:bg-emerald-400"
+                : "bg-rose-500 text-white hover:bg-rose-400"
             }`}
           >
             Open {side === "long" ? "Long" : "Short"} {leverage}x
@@ -809,8 +801,8 @@ export default function PerpPage() {
       </div>
 
       {/* Bottom Open Positions / Open Orders / Trade History Panel */}
-      <div className="overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/60 backdrop-blur-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#261542] px-4 py-2.5">
+      <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0B0F]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-2.5">
           <div className="flex items-center gap-1">
             {(
               [
@@ -824,9 +816,7 @@ export default function PerpPage() {
                 type="button"
                 onClick={() => setBottomTab(t.id)}
                 className={`rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                  bottomTab === t.id
-                    ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-white shadow-[0_0_12px_rgba(143,59,255,0.2)]"
-                    : "border border-transparent text-[#9D8BB5] hover:text-white"
+                  bottomTab === t.id ? "bg-white/[0.1] text-white" : "text-[#A1A0AE] hover:text-white"
                 }`}
               >
                 {t.label}

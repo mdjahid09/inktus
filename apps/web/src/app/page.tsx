@@ -7,6 +7,8 @@ import { useDexTokens } from "@/hooks/useDexTokens";
 import { computePricePrecision } from "@/lib/dexTokens";
 import { shortAddress } from "@/lib/format";
 import {
+  buildMockCandles,
+  buildMockOrderbook,
   fmtCompactUsd,
   fmtPrice,
   PERP_MARKETS,
@@ -18,21 +20,13 @@ type MarketsTab = "perp" | "spot" | "dex";
 export default function MarketsHomePage() {
   const [tab, setTab] = useState<MarketsTab>("perp");
   const [search, setSearch] = useState("");
-  const { pairs: dexPairs, source: dexSource, isLive: dexIsLive, isFetching: dexFetching, refetch: refetchDex } =
-    useDexTokens();
-
-  const totalPerpVol = useMemo(
-    () => PERP_MARKETS.reduce((acc, m) => acc + m.volume24hUsd, 0),
-    [],
-  );
-  const totalOpenInterest = useMemo(
-    () => PERP_MARKETS.reduce((acc, m) => acc + m.openInterestUsd, 0),
-    [],
-  );
-  const totalDexLiquidity = useMemo(
-    () => dexPairs.reduce((acc, p) => acc + p.liquidityUsd, 0),
-    [dexPairs],
-  );
+  const {
+    pairs: dexPairs,
+    source: dexSource,
+    isLive: dexIsLive,
+    isFetching: dexFetching,
+    refetch: refetchDex,
+  } = useDexTokens();
 
   const q = search.trim().toLowerCase();
 
@@ -76,157 +70,54 @@ export default function MarketsHomePage() {
         : "Ink DEX Snapshot";
 
   return (
-    <div className="space-y-6 pb-8">
-      {/* Cinematic Terminal Hero Spotlight */}
-      <section className="relative overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/65 p-5 sm:p-7 backdrop-blur-md shadow-[0_8px_40px_rgba(4,1,10,0.6)]">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-[#8F3BFF]/18 blur-[90px]"
-        />
-        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          <div className="max-w-2xl space-y-3">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#8F3BFF]/35 bg-[#8F3BFF]/15 px-3 py-1 text-xs font-semibold text-[#D4B3FF]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#10B981] shadow-[0_0_8px_rgba(16,185,129,0.9)]" />
-              Ink L2 Trading Terminal · Perps · Spot · AI Agent
-            </div>
-            <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
-              Perpetuals, Spot &amp; Live Ink DEX Markets
-            </h1>
-            <p className="text-sm sm:text-base text-[#9D8BB5]">
-              Trade up to 50x perpetuals, tokenized equities, and live Ink DEX liquidity with an integrated AI market copilot.
-            </p>
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <Link
-                href="/perp"
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#7B2CBF] to-[#5A189A] px-5 text-sm font-bold text-white shadow-[0_0_22px_rgba(123,44,191,0.45)] transition hover:brightness-110"
-              >
-                Trade Perpetuals
-              </Link>
-              <Link
-                href="/spot"
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-[#2D194E] bg-[#150A27]/85 px-5 text-sm font-semibold text-white transition hover:border-[#8F3BFF]/60 hover:bg-[#1B0B30]"
-              >
-                Spot Terminal
-              </Link>
-              <Link
-                href="/agent"
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-[#8F3BFF]/35 bg-[#8F3BFF]/15 px-5 text-sm font-semibold text-[#E8D9FF] transition hover:border-[#8F3BFF]/70 hover:bg-[#8F3BFF]/25"
-              >
-                Ask Inktus Agent →
-              </Link>
-            </div>
+    <div className="space-y-14 pb-10">
+      {/* Centered Minimal Institutional Hero */}
+      <section className="pt-8 sm:pt-14">
+        <div className="mx-auto max-w-3xl text-center">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-xs font-medium text-[#A1A0AE]">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <span>Ink L2 · Sub-second execution</span>
           </div>
 
-          {/* Right KPI Tiles */}
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-3 lg:w-[410px] shrink-0">
-            <div className="rounded-xl border border-[#261542] bg-[#150A27]/80 p-3.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#64557A]">
-                24h Perp Vol
-              </div>
-              <div className="mt-1 font-mono text-base sm:text-lg font-extrabold text-white">
-                {fmtCompactUsd(totalPerpVol)}
-              </div>
-              <div className="mt-0.5 text-[11px] font-semibold text-[#10B981]">Up to 50x</div>
-            </div>
-            <div className="rounded-xl border border-[#261542] bg-[#150A27]/80 p-3.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#64557A]">
-                Open Interest
-              </div>
-              <div className="mt-1 font-mono text-base sm:text-lg font-extrabold text-white">
-                {fmtCompactUsd(totalOpenInterest)}
-              </div>
-              <div className="mt-0.5 text-[11px] text-[#9D8BB5]">{PERP_MARKETS.length} markets</div>
-            </div>
-            <div className="rounded-xl border border-[#261542] bg-[#150A27]/80 p-3.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#64557A]">
-                Ink DEX TVL
-              </div>
-              <div className="mt-1 font-mono text-base sm:text-lg font-extrabold text-white">
-                {fmtCompactUsd(totalDexLiquidity)}
-              </div>
-              <div className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#D4B3FF]">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    dexIsLive ? "bg-[#10B981]" : "bg-[#8F3BFF]"
-                  }`}
-                />
-                {dexPairs.length} pools
-              </div>
-            </div>
+          <h1 className="mt-5 font-display text-4xl sm:text-5xl lg:text-[3.55rem] font-extrabold leading-[1.06] tracking-[-0.035em] text-white">
+            Trade Ink markets with AI
+          </h1>
+
+          <p className="mx-auto mt-4 max-w-xl text-base sm:text-lg leading-relaxed text-[#A1A0AE]">
+            Perpetuals, spot liquidity, and an AI trading copilot in one unified terminal on Ink.
+          </p>
+
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href="/perp"
+              className="inline-flex h-11 items-center justify-center rounded-full bg-white px-6 text-sm font-semibold text-[#07060A] transition hover:bg-white/90"
+            >
+              Start trading
+            </Link>
+            <Link
+              href="/agent"
+              className="inline-flex h-11 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.03] px-6 text-sm font-semibold text-white transition hover:border-white/[0.28] hover:bg-white/[0.07]"
+            >
+              Try Agent Chat
+            </Link>
           </div>
+        </div>
+
+        {/* Embedded High-Contrast Terminal Preview Frame */}
+        <div className="relative mx-auto mt-10 sm:mt-12 max-w-6xl">
+          {/* Very subtle restrained atmospheric wash behind frame top */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-10 left-1/2 -z-10 h-44 w-3/4 -translate-x-1/2 rounded-full bg-[#4A2075]/[0.2] blur-[95px]"
+          />
+
+          <TerminalPreviewFrame />
         </div>
       </section>
 
-      {/* Featured Perpetual Markets Cards (Perp First) */}
-      <section aria-label="Featured perpetual markets" className="space-y-3">
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white">
-            Top Perpetual Markets
-          </h2>
-          <Link
-            href="/perp"
-            className="text-xs sm:text-sm font-semibold text-[#BC8AFF] transition hover:text-white"
-          >
-            Open Perp Terminal →
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-          {PERP_MARKETS.slice(0, 4).map((m) => {
-            const up = m.change24h >= 0;
-            return (
-              <Link
-                key={m.id}
-                href={`/perp?market=${encodeURIComponent(m.id)}`}
-                className="group flex flex-col justify-between gap-3 rounded-2xl border border-[#261542] bg-[#120722]/60 p-4 backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-[#8F3BFF]/50 hover:shadow-[0_4px_25px_rgba(143,59,255,0.14)]"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={30} />
-                    <div className="min-w-0">
-                      <div className="truncate font-display text-base font-extrabold text-white transition group-hover:text-[#D4B3FF]">
-                        {m.pair}
-                      </div>
-                      <div className="truncate text-[11px] text-[#64557A]">{m.name}</div>
-                    </div>
-                  </div>
-                  <span className="shrink-0 rounded-md border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#D4B3FF]">
-                    {m.maxLeverage}x
-                  </span>
-                </div>
-
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-mono text-lg font-extrabold text-white">
-                    ${fmtPrice(m.markPrice, m.priceDecimals)}
-                  </span>
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-xs font-bold ${
-                      up
-                        ? "border border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
-                        : "border border-[#F43F5E]/30 bg-[#F43F5E]/15 text-[#F43F5E]"
-                    }`}
-                  >
-                    {up ? "+" : ""}
-                    {m.change24h.toFixed(2)}%
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-[#261542]/80 pt-2.5 font-mono text-[11px] text-[#9D8BB5]">
-                  <span>Vol {fmtCompactUsd(m.volume24hUsd)}</span>
-                  <span className={m.fundingRate8h >= 0 ? "text-[#10B981]" : "text-[#F43F5E]"}>
-                    FR {m.fundingRate8h >= 0 ? "+" : ""}
-                    {m.fundingRate8h.toFixed(4)}%
-                  </span>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Unified Markets Table: Perpetuals | Spot | Ink DEX (Live) */}
-      <section className="space-y-3">
-        <div className="flex flex-col gap-3 border-b border-[#23143B] lg:flex-row lg:items-end lg:justify-between">
+      {/* Unified Markets Overview: Perpetuals | Spot | Ink DEX (Live) */}
+      <section className="mx-auto max-w-6xl space-y-4">
+        <div className="flex flex-col gap-3 border-b border-white/[0.08] lg:flex-row lg:items-end lg:justify-between">
           <div
             role="tablist"
             aria-label="Market categories"
@@ -247,16 +138,14 @@ export default function MarketsHomePage() {
                   type="button"
                   aria-selected={active}
                   onClick={() => setTab(t.id)}
-                  className={`relative flex shrink-0 snap-start items-center gap-2 whitespace-nowrap pb-3.5 text-[15px] sm:text-base transition cursor-pointer ${
-                    active ? "font-bold text-white" : "font-medium text-[#9D8BB5] hover:text-white"
+                  className={`relative flex shrink-0 snap-start items-center gap-2 whitespace-nowrap pb-3 text-sm sm:text-[15px] transition cursor-pointer ${
+                    active ? "font-semibold text-white" : "font-medium text-[#A1A0AE] hover:text-white"
                   }`}
                 >
                   <span>{t.label}</span>
                   <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
-                      active
-                        ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-[#D4B3FF]"
-                        : "bg-[#150A27] text-[#64557A]"
+                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-medium ${
+                      active ? "bg-white/[0.1] text-white" : "bg-white/[0.04] text-[#686778]"
                     }`}
                   >
                     {t.count}
@@ -264,7 +153,7 @@ export default function MarketsHomePage() {
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full bg-[#8F3BFF] shadow-[0_0_12px_rgba(143,59,255,0.8)]"
+                      className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-white"
                     />
                   )}
                 </button>
@@ -274,20 +163,18 @@ export default function MarketsHomePage() {
 
           <div className="flex flex-wrap items-center gap-2.5 pb-2.5">
             {tab === "dex" && (
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#2D194E] bg-[#150A27]/90 px-3 py-1.5 text-xs">
+              <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#0B0B0F] px-3 py-1.5 text-xs">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    dexIsLive
-                      ? "bg-[#10B981] shadow-[0_0_8px_rgba(16,185,129,0.85)]"
-                      : "bg-[#8F3BFF]"
+                    dexIsLive ? "bg-emerald-400" : "bg-[#A1A0AE]"
                   }`}
                 />
-                <span className="font-semibold text-[#D4B3FF]">{dexSourceLabel}</span>
+                <span className="font-medium text-[#D4D3DC]">{dexSourceLabel}</span>
                 <button
                   type="button"
                   onClick={() => void refetchDex()}
                   disabled={dexFetching}
-                  className="ml-1 text-[#9D8BB5] transition hover:text-white disabled:opacity-50 cursor-pointer"
+                  className="ml-1 text-[#A1A0AE] transition hover:text-white disabled:opacity-50 cursor-pointer"
                   title="Refresh Ink DEX feed"
                 >
                   {dexFetching ? "Syncing…" : "Refresh"}
@@ -297,7 +184,7 @@ export default function MarketsHomePage() {
 
             <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
               <input
-                className="input h-10 rounded-full border-[#2D194E] bg-[#150A27] pl-10 pr-3.5 text-sm text-white placeholder:text-[#64557A] focus:border-[#8F3BFF]"
+                className="input h-9 rounded-full border-white/[0.1] bg-[#0B0B0F] pl-9 pr-3.5 text-xs sm:text-sm text-white placeholder:text-[#686778] focus:border-white/25"
                 placeholder={
                   tab === "dex" ? "Search pair, DEX, or address..." : "Search markets..."
                 }
@@ -305,7 +192,7 @@ export default function MarketsHomePage() {
                 onChange={(e) => setSearch(e.target.value)}
               />
               <svg
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64557A]"
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#686778]"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -318,12 +205,12 @@ export default function MarketsHomePage() {
           </div>
         </div>
 
-        {/* Table Surface */}
-        <div className="overflow-hidden rounded-2xl border border-[#261542] bg-[#120722]/60 backdrop-blur-sm">
+        {/* Minimal High-Contrast Markets Table */}
+        <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0B0F]">
           <div className="overflow-x-auto">
             {tab === "perp" && (
               <table className="w-full min-w-[720px] text-left text-sm">
-                <thead className="border-b border-[#261542] bg-[#150A27]/70 text-xs font-semibold uppercase tracking-wider text-[#64557A]">
+                <thead className="border-b border-white/[0.06] bg-white/[0.02] text-[11px] font-semibold uppercase tracking-wider text-[#686778]">
                   <tr>
                     <th className="px-4 py-3">Market</th>
                     <th className="px-4 py-3 text-right">Mark Price</th>
@@ -334,10 +221,10 @@ export default function MarketsHomePage() {
                     <th className="px-4 py-3 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#261542]/70 font-mono">
+                <tbody className="divide-y divide-white/[0.05] font-mono">
                   {filteredPerps.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center font-sans text-sm text-[#64557A]">
+                      <td colSpan={7} className="px-4 py-10 text-center font-sans text-sm text-[#686778]">
                         No perpetual markets match &ldquo;{search}&rdquo;.
                       </td>
                     </tr>
@@ -345,53 +232,53 @@ export default function MarketsHomePage() {
                     filteredPerps.map((m) => {
                       const up = m.change24h >= 0;
                       return (
-                        <tr key={m.id} className="transition hover:bg-[#150A27]/70">
+                        <tr key={m.id} className="transition-colors hover:bg-white/[0.025]">
                           <td className="px-4 py-3.5 font-sans">
                             <Link
                               href={`/perp?market=${encodeURIComponent(m.id)}`}
                               className="flex items-center gap-3"
                             >
-                              <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={32} />
+                              <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={30} />
                               <div>
                                 <div className="flex items-center gap-2">
-                                  <span className="font-bold text-white hover:text-[#D4B3FF]">{m.pair}</span>
-                                  <span className="rounded border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#D4B3FF]">
+                                  <span className="font-semibold text-white">{m.pair}</span>
+                                  <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#A1A0AE]">
                                     {m.maxLeverage}x
                                   </span>
                                 </div>
-                                <div className="text-xs text-[#64557A]">{m.name}</div>
+                                <div className="text-xs text-[#686778]">{m.name}</div>
                               </div>
                             </Link>
                           </td>
-                          <td className="px-4 py-3.5 text-right font-bold text-white">
+                          <td className="px-4 py-3.5 text-right font-semibold text-white">
                             ${fmtPrice(m.markPrice, m.priceDecimals)}
                           </td>
                           <td
-                            className={`px-4 py-3.5 text-right font-bold ${
-                              up ? "text-[#10B981]" : "text-[#F43F5E]"
+                            className={`px-4 py-3.5 text-right font-semibold ${
+                              up ? "text-emerald-400" : "text-rose-400"
                             }`}
                           >
                             {up ? "+" : ""}
                             {m.change24h.toFixed(2)}%
                           </td>
                           <td
-                            className={`px-4 py-3.5 text-right text-xs font-semibold ${
-                              m.fundingRate8h >= 0 ? "text-[#10B981]" : "text-[#F43F5E]"
+                            className={`px-4 py-3.5 text-right text-xs ${
+                              m.fundingRate8h >= 0 ? "text-emerald-400" : "text-rose-400"
                             }`}
                           >
                             {m.fundingRate8h >= 0 ? "+" : ""}
                             {m.fundingRate8h.toFixed(4)}%
                           </td>
-                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                          <td className="px-4 py-3.5 text-right text-[#A1A0AE]">
                             {fmtCompactUsd(m.openInterestUsd)}
                           </td>
-                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                          <td className="px-4 py-3.5 text-right text-[#A1A0AE]">
                             {fmtCompactUsd(m.volume24hUsd)}
                           </td>
                           <td className="px-4 py-3.5 text-right font-sans">
                             <Link
                               href={`/perp?market=${encodeURIComponent(m.id)}`}
-                              className="btn-primary px-4 py-1.5 text-xs"
+                              className="inline-flex items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.04] px-3.5 py-1 text-xs font-semibold text-white transition hover:border-white/[0.26] hover:bg-white/[0.09]"
                             >
                               Trade
                             </Link>
@@ -406,7 +293,7 @@ export default function MarketsHomePage() {
 
             {tab === "spot" && (
               <table className="w-full min-w-[680px] text-left text-sm">
-                <thead className="border-b border-[#261542] bg-[#150A27]/70 text-xs font-semibold uppercase tracking-wider text-[#64557A]">
+                <thead className="border-b border-white/[0.06] bg-white/[0.02] text-[11px] font-semibold uppercase tracking-wider text-[#686778]">
                   <tr>
                     <th className="px-4 py-3">Market</th>
                     <th className="px-4 py-3 text-right">Price</th>
@@ -416,10 +303,10 @@ export default function MarketsHomePage() {
                     <th className="px-4 py-3 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#261542]/70 font-mono">
+                <tbody className="divide-y divide-white/[0.05] font-mono">
                   {filteredSpot.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-10 text-center font-sans text-sm text-[#64557A]">
+                      <td colSpan={6} className="px-4 py-10 text-center font-sans text-sm text-[#686778]">
                         No spot markets match &ldquo;{search}&rdquo;.
                       </td>
                     </tr>
@@ -427,45 +314,45 @@ export default function MarketsHomePage() {
                     filteredSpot.map((m) => {
                       const up = m.change24h >= 0;
                       return (
-                        <tr key={m.id} className="transition hover:bg-[#150A27]/70">
+                        <tr key={m.id} className="transition-colors hover:bg-white/[0.025]">
                           <td className="px-4 py-3.5 font-sans">
                             <Link
                               href={`/spot?market=${encodeURIComponent(m.id)}`}
                               className="flex items-center gap-3"
                             >
-                              <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={32} />
+                              <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={30} />
                               <div>
                                 <div className="flex items-center gap-2">
-                                  <span className="font-bold text-white hover:text-[#D4B3FF]">{m.pair}</span>
-                                  <span className="rounded border border-[#2D194E] bg-[#150A27] px-1.5 py-0.5 text-[10px] font-semibold text-[#9D8BB5]">
+                                  <span className="font-semibold text-white">{m.pair}</span>
+                                  <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-[#A1A0AE]">
                                     {m.category}
                                   </span>
                                 </div>
-                                <div className="text-xs text-[#64557A]">{m.name}</div>
+                                <div className="text-xs text-[#686778]">{m.name}</div>
                               </div>
                             </Link>
                           </td>
-                          <td className="px-4 py-3.5 text-right font-bold text-white">
+                          <td className="px-4 py-3.5 text-right font-semibold text-white">
                             ${fmtPrice(m.price, m.priceDecimals)}
                           </td>
                           <td
-                            className={`px-4 py-3.5 text-right font-bold ${
-                              up ? "text-[#10B981]" : "text-[#F43F5E]"
+                            className={`px-4 py-3.5 text-right font-semibold ${
+                              up ? "text-emerald-400" : "text-rose-400"
                             }`}
                           >
                             {up ? "+" : ""}
                             {m.change24h.toFixed(2)}%
                           </td>
-                          <td className="px-4 py-3.5 text-right text-xs text-[#9D8BB5]">
+                          <td className="px-4 py-3.5 text-right text-xs text-[#A1A0AE]">
                             ${fmtPrice(m.high24h, m.priceDecimals)} / ${fmtPrice(m.low24h, m.priceDecimals)}
                           </td>
-                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                          <td className="px-4 py-3.5 text-right text-[#A1A0AE]">
                             {fmtCompactUsd(m.volume24hUsd)}
                           </td>
                           <td className="px-4 py-3.5 text-right font-sans">
                             <Link
                               href={`/spot?market=${encodeURIComponent(m.id)}`}
-                              className="btn-primary px-4 py-1.5 text-xs"
+                              className="inline-flex items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.04] px-3.5 py-1 text-xs font-semibold text-white transition hover:border-white/[0.26] hover:bg-white/[0.09]"
                             >
                               Trade
                             </Link>
@@ -480,7 +367,7 @@ export default function MarketsHomePage() {
 
             {tab === "dex" && (
               <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="border-b border-[#261542] bg-[#150A27]/70 text-xs font-semibold uppercase tracking-wider text-[#64557A]">
+                <thead className="border-b border-white/[0.06] bg-white/[0.02] text-[11px] font-semibold uppercase tracking-wider text-[#686778]">
                   <tr>
                     <th className="px-4 py-3">Ink DEX Pair (Read-Only)</th>
                     <th className="px-4 py-3">DEX</th>
@@ -491,10 +378,10 @@ export default function MarketsHomePage() {
                     <th className="px-4 py-3 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#261542]/70 font-mono">
+                <tbody className="divide-y divide-white/[0.05] font-mono">
                   {filteredDex.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center font-sans text-sm text-[#64557A]">
+                      <td colSpan={7} className="px-4 py-10 text-center font-sans text-sm text-[#686778]">
                         No Ink DEX pairs match &ldquo;{search}&rdquo;.
                       </td>
                     </tr>
@@ -503,30 +390,30 @@ export default function MarketsHomePage() {
                       const up = p.change24h >= 0;
                       const { priceDecimals } = computePricePrecision(p.priceUsd);
                       return (
-                        <tr key={p.id} className="transition hover:bg-[#150A27]/70">
+                        <tr key={p.id} className="transition-colors hover:bg-white/[0.025]">
                           <td className="px-4 py-3.5 font-sans">
                             <div className="flex items-center gap-3">
                               <PairLogo
                                 logo={p.logo}
                                 symbol={p.baseSymbol}
                                 padded={p.logoPadded}
-                                size={32}
+                                size={30}
                               />
                               <div className="min-w-0">
                                 <Link
                                   href={`/spot?market=${encodeURIComponent(p.id)}`}
-                                  className="font-bold text-white hover:text-[#D4B3FF]"
+                                  className="font-semibold text-white hover:underline"
                                 >
                                   {p.pair}
                                 </Link>
-                                <div className="flex items-center gap-2 text-xs text-[#64557A]">
+                                <div className="flex items-center gap-2 text-xs text-[#686778]">
                                   <span className="truncate">{p.baseName}</span>
                                   <span>·</span>
                                   <a
                                     href={p.explorerUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="font-mono hover:text-[#BC8AFF] hover:underline"
+                                    className="font-mono hover:text-[#A1A0AE] hover:underline"
                                   >
                                     {shortAddress(p.pairAddress, 4)} ↗
                                   </a>
@@ -535,38 +422,38 @@ export default function MarketsHomePage() {
                             </div>
                           </td>
                           <td className="px-4 py-3.5 font-sans">
-                            <span className="inline-flex items-center rounded-full border border-[#8F3BFF]/35 bg-[#8F3BFF]/15 px-2.5 py-0.5 text-xs font-semibold text-[#D4B3FF]">
+                            <span className="inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-xs font-medium text-[#D4D3DC]">
                               {p.dexName}
                             </span>
                           </td>
-                          <td className="px-4 py-3.5 text-right font-bold text-white">
+                          <td className="px-4 py-3.5 text-right font-semibold text-white">
                             ${fmtPrice(p.priceUsd, priceDecimals)}
                           </td>
                           <td
-                            className={`px-4 py-3.5 text-right font-bold ${
-                              up ? "text-[#10B981]" : "text-[#F43F5E]"
+                            className={`px-4 py-3.5 text-right font-semibold ${
+                              up ? "text-emerald-400" : "text-rose-400"
                             }`}
                           >
                             {up ? "+" : ""}
                             {p.change24h.toFixed(2)}%
                           </td>
-                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                          <td className="px-4 py-3.5 text-right text-[#A1A0AE]">
                             {fmtCompactUsd(p.volume24hUsd)}
                           </td>
-                          <td className="px-4 py-3.5 text-right text-[#9D8BB5]">
+                          <td className="px-4 py-3.5 text-right text-[#A1A0AE]">
                             {fmtCompactUsd(p.liquidityUsd)}
                           </td>
                           <td className="px-4 py-3.5 text-right font-sans">
                             <div className="inline-flex items-center gap-1.5">
                               <Link
                                 href={`/spot?market=${encodeURIComponent(p.id)}`}
-                                className="btn-primary px-3.5 py-1.5 text-xs"
+                                className="inline-flex items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1 text-xs font-semibold text-white transition hover:border-white/[0.26] hover:bg-white/[0.09]"
                               >
                                 Chart
                               </Link>
                               <Link
                                 href="/swap"
-                                className="rounded-xl border border-[#2D194E] bg-[#150A27] px-3 py-1.5 text-xs font-semibold text-[#9D8BB5] transition hover:border-[#8F3BFF]/60 hover:text-white"
+                                className="inline-flex items-center justify-center rounded-full border border-white/[0.08] px-3 py-1 text-xs font-medium text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white"
                               >
                                 Swap
                               </Link>
@@ -583,5 +470,392 @@ export default function MarketsHomePage() {
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * Framed high-contrast dark (#0B0B0F) preview window of the Inktus Perp terminal.
+ * Renders a deterministic ETH-PERP candlestick chart, depth ladder, and mock Long/Short ticket;
+ * clicking anywhere opens `/perp`.
+ */
+function TerminalPreviewFrame() {
+  const ethPerp = PERP_MARKETS[0];
+
+  const candles = useMemo(
+    () => buildMockCandles(ethPerp.seed, ethPerp.markPrice, ethPerp.change24h, "15m", 46),
+    [ethPerp.seed, ethPerp.markPrice, ethPerp.change24h],
+  );
+  const book = useMemo(
+    () => buildMockOrderbook(ethPerp.seed, ethPerp.markPrice, ethPerp.tickSize, 6),
+    [ethPerp.seed, ethPerp.markPrice, ethPerp.tickSize],
+  );
+
+  // Chart geometry
+  const W = 640;
+  const H = 268;
+  const PAD_L = 10;
+  const PAD_R = 64;
+  const PAD_T = 14;
+  const PAD_B = 22;
+  const VOL_H = 40;
+  const plotW = W - PAD_L - PAD_R;
+  const pricePlotH = H - PAD_T - PAD_B - VOL_H - 8;
+  const volTopY = PAD_T + pricePlotH + 8;
+
+  const { minPrice, maxPrice, maxVol } = useMemo(() => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    let mv = 0;
+    for (const c of candles) {
+      if (c.low < lo) lo = c.low;
+      if (c.high > hi) hi = c.high;
+      if (c.volume > mv) mv = c.volume;
+    }
+    const pad = (hi - lo) * 0.1 || 1;
+    return { minPrice: lo - pad, maxPrice: hi + pad, maxVol: mv > 0 ? mv : 1 };
+  }, [candles]);
+
+  const n = candles.length;
+  const stepW = plotW / Math.max(1, n);
+  const candleW = Math.max(4, Math.min(10, stepW * 0.62));
+  const xAt = (i: number) => PAD_L + i * stepW + stepW / 2;
+  const yPrice = (p: number) =>
+    PAD_T + ((maxPrice - p) / Math.max(maxPrice - minPrice, 1e-9)) * pricePlotH;
+
+  const last = candles[n - 1];
+
+  return (
+    <Link
+      href="/perp"
+      aria-label="Open ETH-PERP Trading Terminal"
+      className="group block overflow-hidden rounded-t-2xl rounded-b-xl border border-white/[0.08] bg-[#0B0B0F] shadow-[0_24px_80px_rgba(0,0,0,0.72)] transition-colors duration-200 hover:border-white/[0.18]"
+    >
+      {/* Top Window Chrome & Live Market Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0E0E13] px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-5">
+          <div className="hidden items-center gap-1.5 sm:flex" aria-hidden="true">
+            <span className="h-2.5 w-2.5 rounded-full bg-white/[0.12]" />
+            <span className="h-2.5 w-2.5 rounded-full bg-white/[0.12]" />
+            <span className="h-2.5 w-2.5 rounded-full bg-white/[0.12]" />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <PairLogo logo={ethPerp.logo} symbol={ethPerp.base} padded={ethPerp.logoPadded} size={22} />
+            <span className="font-display text-sm font-bold text-white">{ethPerp.pair}</span>
+            <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#A1A0AE]">
+              {ethPerp.maxLeverage}x
+            </span>
+          </div>
+
+          <div className="flex items-baseline gap-2 font-mono text-xs sm:text-sm">
+            <span className="font-bold text-emerald-400">
+              ${fmtPrice(ethPerp.markPrice, ethPerp.priceDecimals)}
+            </span>
+            <span className="text-xs font-semibold text-emerald-400">
+              +{ethPerp.change24h.toFixed(2)}%
+            </span>
+          </div>
+
+          <div className="hidden items-center gap-4 font-mono text-[11px] text-[#686778] md:flex">
+            <span>
+              24h Vol <strong className="font-medium text-[#D4D3DC]">{fmtCompactUsd(ethPerp.volume24hUsd)}</strong>
+            </span>
+            <span>
+              OI <strong className="font-medium text-[#D4D3DC]">{fmtCompactUsd(ethPerp.openInterestUsd)}</strong>
+            </span>
+            <span>
+              Funding <strong className="font-medium text-emerald-400">+{ethPerp.fundingRate8h.toFixed(4)}%</strong>
+            </span>
+          </div>
+        </div>
+
+        <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-[#A1A0AE] transition-colors group-hover:border-white/[0.2] group-hover:text-white">
+          Open terminal
+          <span aria-hidden="true">↗</span>
+        </span>
+      </div>
+
+      {/* Main 3-Pane Terminal Body */}
+      <div className="grid grid-cols-1 lg:grid-cols-12">
+        {/* Pane 1: ETH-PERP Candlestick Chart */}
+        <div className="border-b border-white/[0.06] p-3.5 sm:p-4 lg:col-span-7 lg:border-b-0 lg:border-r">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-1 font-mono">
+              {(["5m", "15m", "1H", "4H", "1D"] as const).map((tf) => (
+                <span
+                  key={tf}
+                  className={`rounded px-2 py-0.5 font-medium ${
+                    tf === "15m" ? "bg-white/[0.1] text-white" : "text-[#686778]"
+                  }`}
+                >
+                  {tf}
+                </span>
+              ))}
+            </div>
+            {last && (
+              <div className="hidden items-center gap-2.5 font-mono text-[11px] text-[#686778] sm:flex">
+                <span>
+                  O <strong className="text-[#D4D3DC]">{fmtPrice(last.open, 2)}</strong>
+                </span>
+                <span>
+                  H <strong className="text-emerald-400">{fmtPrice(last.high, 2)}</strong>
+                </span>
+                <span>
+                  L <strong className="text-rose-400">{fmtPrice(last.low, 2)}</strong>
+                </span>
+                <span>
+                  C <strong className="text-white">{fmtPrice(last.close, 2)}</strong>
+                </span>
+              </div>
+            )}
+          </div>
+
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            className="h-[215px] sm:h-[265px] w-full select-none"
+            role="img"
+            aria-label="ETH-PERP 15 minute candlestick chart preview"
+          >
+            {/* Horizontal gridlines + price axis */}
+            {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+              const p = minPrice + (maxPrice - minPrice) * frac;
+              const y = yPrice(p);
+              return (
+                <g key={frac}>
+                  <line
+                    x1={PAD_L}
+                    x2={W - PAD_R}
+                    y1={y}
+                    y2={y}
+                    stroke="rgba(255,255,255,0.05)"
+                    strokeWidth="1"
+                  />
+                  <text
+                    x={W - PAD_R + 6}
+                    y={y + 3.5}
+                    className="fill-[#686778] font-mono text-[9.5px]"
+                  >
+                    {fmtPrice(p, 2)}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Volume separator */}
+            <line
+              x1={PAD_L}
+              x2={W - PAD_R}
+              y1={volTopY}
+              y2={volTopY}
+              stroke="rgba(255,255,255,0.05)"
+              strokeWidth="1"
+            />
+
+            {/* Volume bars */}
+            {candles.map((c, i) => {
+              const up = c.close >= c.open;
+              const vh = (c.volume / maxVol) * (VOL_H - 3);
+              return (
+                <rect
+                  key={`pv-${c.index}`}
+                  x={xAt(i) - candleW / 2}
+                  y={volTopY + VOL_H - vh}
+                  width={candleW}
+                  height={Math.max(1.5, vh)}
+                  rx="1"
+                  fill={up ? "#10b981" : "#f43f5e"}
+                  opacity="0.22"
+                />
+              );
+            })}
+
+            {/* Candlesticks */}
+            {candles.map((c, i) => {
+              const up = c.close >= c.open;
+              const color = up ? "#10b981" : "#f43f5e";
+              const x = xAt(i);
+              const yHigh = yPrice(c.high);
+              const yLow = yPrice(c.low);
+              const yOpen = yPrice(c.open);
+              const yClose = yPrice(c.close);
+              const bodyTop = Math.min(yOpen, yClose);
+              const bodyH = Math.max(2, Math.abs(yClose - yOpen));
+              return (
+                <g key={`pc-${c.index}`}>
+                  <line x1={x} x2={x} y1={yHigh} y2={yLow} stroke={color} strokeWidth="1.2" />
+                  <rect
+                    x={x - candleW / 2}
+                    y={bodyTop}
+                    width={candleW}
+                    height={bodyH}
+                    rx="1"
+                    fill={color}
+                  />
+                </g>
+              );
+            })}
+
+            {/* Mark price dashed line + crisp right label */}
+            <g>
+              <line
+                x1={PAD_L}
+                x2={W - PAD_R}
+                y1={yPrice(ethPerp.markPrice)}
+                y2={yPrice(ethPerp.markPrice)}
+                stroke="rgba(16,185,129,0.55)"
+                strokeWidth="1"
+                strokeDasharray="3 3"
+              />
+              <rect
+                x={W - PAD_R + 2}
+                y={yPrice(ethPerp.markPrice) - 8.5}
+                width={PAD_R - 4}
+                height={17}
+                rx="4"
+                fill="#10b981"
+              />
+              <text
+                x={W - PAD_R + 6}
+                y={yPrice(ethPerp.markPrice) + 3}
+                className="fill-[#07060A] font-mono text-[9.5px] font-bold"
+              >
+                {fmtPrice(ethPerp.markPrice, 2)}
+              </text>
+            </g>
+
+            {/* Minimal X labels */}
+            {[0, 15, 30, n - 1].map((idx) => (
+              <text
+                key={`px-${idx}`}
+                x={xAt(idx)}
+                y={H - 6}
+                textAnchor={idx === 0 ? "start" : idx === n - 1 ? "end" : "middle"}
+                className="fill-[#686778] font-mono text-[9.5px]"
+              >
+                {candles[idx]?.label ?? ""}
+              </text>
+            ))}
+          </svg>
+        </div>
+
+        {/* Pane 2: Compact Orderbook Ladder (desktop) */}
+        <div className="hidden flex-col justify-between border-r border-white/[0.06] p-3 font-mono text-[11px] lg:col-span-2 lg:flex">
+          <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#686778]">
+            <span>Price</span>
+            <span>Size</span>
+          </div>
+
+          <div className="space-y-0.5">
+            {book.asks.map((lvl, i) => (
+              <div key={`pa-${i}`} className="relative flex items-center justify-between px-1 py-0.5">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 bg-rose-500/[0.09]"
+                  style={{ width: `${lvl.depthPct}%` }}
+                />
+                <span className="relative z-10 text-rose-400">{fmtPrice(lvl.price, 2)}</span>
+                <span className="relative z-10 text-[#A1A0AE]">{lvl.size.toFixed(2)}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="my-1.5 flex items-center justify-between rounded bg-white/[0.03] px-1.5 py-1">
+            <span className="font-bold text-emerald-400">${fmtPrice(ethPerp.markPrice, 2)}</span>
+            <span className="text-[10px] text-[#686778]">Mark</span>
+          </div>
+
+          <div className="space-y-0.5">
+            {book.bids.map((lvl, i) => (
+              <div key={`pb-${i}`} className="relative flex items-center justify-between px-1 py-0.5">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 bg-emerald-500/[0.09]"
+                  style={{ width: `${lvl.depthPct}%` }}
+                />
+                <span className="relative z-10 text-emerald-400">{fmtPrice(lvl.price, 2)}</span>
+                <span className="relative z-10 text-[#A1A0AE]">{lvl.size.toFixed(2)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Pane 3: Mock Long / Short Ticket Preview */}
+        <div className="flex flex-col justify-between bg-[#0E0E14] p-4 lg:col-span-3">
+          <div className="space-y-3">
+            {/* Long / Short segmented preview */}
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-[#0B0B0F] p-1 text-center text-xs font-semibold">
+              <span className="rounded-md bg-emerald-500 py-1.5 font-bold text-[#07060A]">Long</span>
+              <span className="rounded-md py-1.5 text-[#A1A0AE]">Short</span>
+            </div>
+
+            {/* Mode + Leverage bar */}
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-medium text-[#D4D3DC]">
+                Cross · Market
+              </span>
+              <span className="font-mono font-semibold text-white">10x</span>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="relative h-1.5 w-full rounded-full bg-white/[0.08]">
+                <div className="h-full w-[22%] rounded-full bg-white/80" />
+                <span className="absolute left-[22%] top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0B0B0F] bg-white" />
+              </div>
+              <div className="flex justify-between font-mono text-[10px] text-[#686778]">
+                <span>1x</span>
+                <span className="text-white">10x</span>
+                <span>25x</span>
+                <span>50x</span>
+              </div>
+            </div>
+
+            {/* Margin & Size readouts */}
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-lg border border-white/[0.08] bg-[#0B0B0F] px-2.5 py-2">
+                <div className="text-[10px] text-[#686778]">Margin (USDC)</div>
+                <div className="mt-0.5 font-mono text-xs font-semibold text-white">1,000.00</div>
+              </div>
+              <div className="rounded-lg border border-white/[0.08] bg-[#0B0B0F] px-2.5 py-2">
+                <div className="text-[10px] text-[#686778]">Size (USD)</div>
+                <div className="mt-0.5 font-mono text-xs font-semibold text-white">10,000</div>
+              </div>
+            </div>
+
+            {/* Compact risk breakdown */}
+            <div className="space-y-1 rounded-lg border border-white/[0.06] bg-[#0B0B0F]/70 p-2.5 font-mono text-[11px]">
+              <div className="flex justify-between">
+                <span className="font-sans text-[#686778]">Size</span>
+                <span className="text-white">3.783 ETH</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-sans text-[#686778]">Est. Liq.</span>
+                <span className="text-amber-300">$2,391.90</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-sans text-[#686778]">Fee (0.035%)</span>
+                <span className="text-[#A1A0AE]">$3.50</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3 rounded-lg bg-emerald-500 py-2 text-center text-xs font-bold text-[#07060A] transition group-hover:bg-emerald-400">
+            Open Long ETH-PERP
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Compact Position Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-[#0D0D12] px-4 py-2 font-mono text-[11px] text-[#A1A0AE]">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-sans font-semibold text-white">Positions (1)</span>
+          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-400">
+            ETH-PERP LONG 10x
+          </span>
+          <span className="hidden sm:inline">Entry $2,598.40</span>
+          <span className="hidden md:inline">Mark $2,643.10</span>
+        </div>
+        <span className="font-semibold text-emerald-400">PnL +$111.75 (+17.2%)</span>
+      </div>
+    </Link>
   );
 }

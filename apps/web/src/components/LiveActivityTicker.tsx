@@ -64,17 +64,17 @@ export function LiveActivityTicker() {
   const track = useMemo(() => [...items, ...items], [items]);
 
   return (
-    <div className="overflow-x-clip border-b border-[#23143B] bg-[#0E061B]/60 backdrop-blur-sm">
-      <div className="mx-auto flex h-10 max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center px-3 sm:px-6">
-        {/* Fixed non-scrolling Live Markets badge */}
-        <div className="relative z-10 flex h-full shrink-0 items-center bg-[#0E061B]/95 pr-2.5 sm:pr-4">
-          <span className="inline-flex shrink-0 items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-bold text-[#10B981]">
-            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#10B981] shadow-[0_0_10px_rgba(16,185,129,0.9)]" />
+    <div className="overflow-x-clip border-b border-white/[0.06] bg-[#07060A]/65 backdrop-blur-sm">
+      <div className="mx-auto flex h-9 max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center px-3 sm:px-6">
+        {/* Fixed Live badge */}
+        <div className="relative z-10 flex h-full shrink-0 items-center bg-[#07060A]/90 pr-2.5 sm:pr-4">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-[#A1A0AE]">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
             Live
           </span>
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -right-6 top-0 hidden h-full w-6 bg-gradient-to-r from-[#0E061B] to-transparent sm:block"
+            className="pointer-events-none absolute -right-6 top-0 hidden h-full w-6 bg-gradient-to-r from-[#07060A] to-transparent sm:block"
           />
         </div>
 
@@ -86,22 +86,16 @@ export function LiveActivityTicker() {
               <span key={it.id} className="inline-flex shrink-0 snap-start items-center gap-1.5 text-xs">
                 <Link
                   href={it.href}
-                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[#9D8BB5] transition hover:text-white"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[#A1A0AE] transition hover:text-white"
                 >
-                  <span className="font-bold text-white">{it.label}</span>
-                  <span className="font-mono font-semibold text-[#D4B3FF]">{it.priceText}</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                      up
-                        ? "border border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
-                        : "border border-[#F43F5E]/30 bg-[#F43F5E]/15 text-[#F43F5E]"
-                    }`}
-                  >
+                  <span className="font-semibold text-white">{it.label}</span>
+                  <span className="font-mono text-[#D4D3DC]">{it.priceText}</span>
+                  <span className={`font-mono text-[11px] font-semibold ${up ? "text-emerald-400" : "text-rose-400"}`}>
                     {up ? "+" : ""}
                     {it.change24h.toFixed(2)}%
                   </span>
                 </Link>
-                {idx < items.length - 1 && <span className="pl-1 text-[#64557A]/60">•</span>}
+                {idx < items.length - 1 && <span className="pl-1 text-white/15">•</span>}
               </span>
             );
           })}
@@ -109,43 +103,24 @@ export function LiveActivityTicker() {
 
         {/* Desktop (>= 640px): infinite marquee with edge masks */}
         <div className="hidden min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_28px,black_calc(100%-28px),transparent)] sm:block">
-          <div className="animate-marquee items-center gap-6 pl-4 text-sm whitespace-nowrap">
+          <div className="animate-marquee items-center gap-6 pl-4 text-xs whitespace-nowrap">
             {track.map((it, idx) => {
               const up = it.change24h >= 0;
               return (
-                <span key={`${it.id}-${idx}`} className="inline-flex items-center gap-2 text-[#9D8BB5]">
-                  <Link
-                    href={it.href}
-                    className="inline-flex items-center gap-2 transition hover:text-white"
-                  >
-                    <span
-                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                        it.tag === "PERP"
-                          ? "border border-[#8F3BFF]/40 bg-[#8F3BFF]/20 text-[#D4B3FF]"
-                          : it.tag === "DEX"
-                            ? "border border-[#2D194E] bg-[#150A27] text-[#9D8BB5]"
-                            : "border border-[#8F3BFF]/25 bg-[#1B0B30]/80 text-[#BC8AFF]"
-                      }`}
-                    >
+                <span key={`${it.id}-${idx}`} className="inline-flex items-center gap-2 text-[#A1A0AE]">
+                  <Link href={it.href} className="inline-flex items-center gap-2 transition hover:text-white">
+                    <span className="rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#A1A0AE]">
                       {it.tag}
                     </span>
-                    <span className="font-bold text-white">{it.label}</span>
-                    <span className="font-mono font-semibold text-[#E8D9FF]">{it.priceText}</span>
-                    <span
-                      className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-bold ${
-                        up
-                          ? "border border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
-                          : "border border-[#F43F5E]/30 bg-[#F43F5E]/15 text-[#F43F5E]"
-                      }`}
-                    >
+                    <span className="font-semibold text-white">{it.label}</span>
+                    <span className="font-mono text-[#D4D3DC]">{it.priceText}</span>
+                    <span className={`font-mono font-semibold ${up ? "text-emerald-400" : "text-rose-400"}`}>
                       {up ? "+" : ""}
                       {it.change24h.toFixed(2)}%
                     </span>
-                    {it.subLabel && (
-                      <span className="font-mono text-[11px] text-[#64557A]">{it.subLabel}</span>
-                    )}
+                    {it.subLabel && <span className="font-mono text-[11px] text-[#686778]">{it.subLabel}</span>}
                   </Link>
-                  <span className="ml-2 text-[#64557A]/60">•</span>
+                  <span className="ml-2 text-white/15">•</span>
                 </span>
               );
             })}
