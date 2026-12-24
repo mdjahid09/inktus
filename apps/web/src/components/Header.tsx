@@ -7,6 +7,7 @@ import { useSwitchChain } from "wagmi";
 import { BRAND } from "@/config/brand";
 import { DEFAULT_CHAIN_ID, getChain } from "@/lib/chains";
 import { InktusLogo } from "./InktusLogo";
+import { useTheme } from "./ThemeProvider";
 import { shortAddress } from "@/lib/format";
 
 const NAV = [
@@ -19,12 +20,13 @@ const NAV = [
 
 export function Header() {
   const pathname = usePathname();
+  const { theme, toggleTheme, mounted } = useTheme();
   const { switchChain, isPending: isSwitching } = useSwitchChain();
   const defaultChain = getChain(DEFAULT_CHAIN_ID);
 
   return (
-    <header className="sticky top-0 z-40 overflow-x-clip border-b border-white/[0.08] bg-[#07060A]/75 backdrop-blur-md">
-      <div className="mx-auto flex h-[58px] sm:h-[64px] max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center justify-between gap-2 px-3 sm:px-6 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-4">
+    <header className="sticky top-0 z-40 overflow-x-clip border-b border-line bg-surface/80 backdrop-blur-md">
+      <div className="mx-auto flex h-[58px] sm:h-[64px] max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center justify-between gap-2 px-3 sm:px-6 lg:grid lg:grid-cols-[auto_1fr_auto] xl:grid-cols-[1fr_auto_1fr] lg:gap-4">
         {/* Left: [Logo] Inktus */}
         <div className="flex min-w-0 items-center lg:justify-self-start">
           <Link
@@ -32,7 +34,7 @@ export function Header() {
             className="group flex min-w-0 shrink-0 items-center gap-1.5 pr-1 sm:pr-0 overflow-visible"
           >
             <InktusLogo size={30} className="max-sm:!h-6 transition-transform duration-200 group-hover:scale-105" />
-            <span className="font-display translate-y-[1px] truncate text-[17px] sm:text-[1.4rem] leading-none font-extrabold tracking-[-0.025em] text-white">
+            <span className="font-display translate-y-[1px] truncate text-[17px] sm:text-[1.4rem] leading-none font-extrabold tracking-[-0.025em] text-fg">
               {BRAND.name}
             </span>
           </Link>
@@ -41,7 +43,7 @@ export function Header() {
         {/* Center: Strictly centered 5 navigation links (Perp | Spot | Swap | Agent | Portfolio) */}
         <nav
           aria-label="Primary navigation"
-          className="hidden items-center justify-center gap-1 lg:flex lg:justify-self-center"
+          className="hidden items-center justify-center lg:flex lg:gap-2 xl:gap-4 2xl:gap-6 lg:justify-self-center"
         >
           {NAV.map((item) => {
             const active = pathname.startsWith(item.href);
@@ -49,10 +51,10 @@ export function Header() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-[13.5px] font-medium transition-colors ${
+                className={`whitespace-nowrap rounded-full px-3.5 py-2 text-[15px] xl:text-[15.5px] leading-none font-medium transition-colors ${
                   active
-                    ? "bg-white/[0.09] font-semibold text-white"
-                    : "text-[#A1A0AE] hover:bg-white/[0.04] hover:text-white"
+                    ? "bg-slate-900/[0.08] font-semibold text-fg dark:bg-white/[0.09] dark:text-white"
+                    : "text-fg-muted hover:bg-slate-900/[0.04] hover:text-fg dark:hover:bg-white/[0.04] dark:hover:text-white"
                 }`}
               >
                 {item.label}
@@ -61,15 +63,25 @@ export function Header() {
           })}
         </nav>
 
-        {/* Right: [X] [Wrong-network warning] [Start trading] [Connect wallet / Address] */}
+        {/* Right: [Theme toggle] [X] [Wrong-network warning] [Start trading] [Connect wallet] */}
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5 sm:gap-2 lg:justify-self-end">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={mounted && theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+            title={mounted && theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+            className="grid h-8 w-8 sm:h-9 sm:w-9 shrink-0 place-items-center rounded-full border border-line bg-panel text-fg-muted transition hover:border-slate-300 hover:text-fg dark:border-white/[0.1] dark:bg-white/[0.03] dark:hover:border-white/[0.22] dark:hover:text-white cursor-pointer"
+          >
+            {mounted && theme === "light" ? <MoonIcon /> : <SunIcon />}
+          </button>
+
           <a
             href={BRAND.xUrl}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Follow Inktus on X"
             title="Follow @inktusxyz on X"
-            className="grid h-8 w-8 sm:h-9 sm:w-9 shrink-0 place-items-center rounded-full border border-white/[0.1] bg-white/[0.03] text-[#A1A0AE] transition hover:border-white/[0.22] hover:text-white"
+            className="grid h-8 w-8 sm:h-9 sm:w-9 shrink-0 place-items-center rounded-full border border-line bg-panel text-fg-muted transition hover:border-slate-300 hover:text-fg dark:border-white/[0.1] dark:bg-white/[0.03] dark:hover:border-white/[0.22] dark:hover:text-white"
           >
             <XSocialIcon />
           </a>
@@ -99,9 +111,9 @@ export function Header() {
                           openChainModal();
                         }
                       }}
-                      className="inline-flex h-8 sm:h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-60 cursor-pointer"
+                      className="inline-flex h-8 sm:h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/40 bg-amber-500/12 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-amber-700 transition hover:bg-amber-500/20 disabled:opacity-60 dark:text-amber-300 cursor-pointer"
                     >
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400" />
                       <span className="hidden sm:inline">
                         {isSwitching ? "Switching…" : `Switch to ${defaultChain.name}`}
                       </span>
@@ -109,21 +121,21 @@ export function Header() {
                     </button>
                   )}
 
-                  {/* Compact crisp white primary pill CTA */}
+                  {/* Compact crisp primary pill CTA */}
                   <Link
                     href="/perp"
-                    className="inline-flex h-8 sm:h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-3 sm:px-4 text-xs sm:text-[13px] font-semibold text-[#07060A] transition hover:bg-white/90"
+                    className="inline-flex h-8 sm:h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#0F172A] px-3 sm:px-4 text-xs sm:text-[13px] font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90"
                   >
                     <span className="hidden sm:inline">Start trading</span>
                     <span className="sm:hidden">Trade</span>
                   </Link>
 
-                  {/* Restrained translucent outlined wallet pill */}
+                  {/* Restrained outlined wallet pill */}
                   {!connected ? (
                     <button
                       onClick={openConnectModal}
                       type="button"
-                      className="inline-flex h-8 sm:h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.14] bg-white/[0.04] px-3 sm:px-4 text-xs sm:text-[13px] font-semibold text-white transition hover:border-white/[0.26] hover:bg-white/[0.08] cursor-pointer"
+                      className="inline-flex h-8 sm:h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-panel px-3 sm:px-4 text-xs sm:text-[13px] font-semibold text-fg transition hover:border-slate-300 hover:bg-panel-2 dark:border-white/[0.14] dark:bg-white/[0.04] dark:text-white dark:hover:border-white/[0.26] dark:hover:bg-white/[0.08] cursor-pointer"
                     >
                       <WalletIcon />
                       <span className="hidden sm:inline">Connect wallet</span>
@@ -134,9 +146,9 @@ export function Header() {
                       onClick={openAccountModal}
                       type="button"
                       title={account.displayBalance ? `${account.displayBalance} · ${account.address}` : account.address}
-                      className="inline-flex h-8 sm:h-9 shrink-0 items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap rounded-full border border-white/[0.14] bg-white/[0.04] px-3 sm:px-4 font-mono text-[11px] sm:text-xs font-semibold text-white transition hover:border-white/[0.26] hover:bg-white/[0.08] cursor-pointer"
+                      className="inline-flex h-8 sm:h-9 shrink-0 items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap rounded-full border border-line bg-panel px-3 sm:px-4 font-mono text-[11px] sm:text-xs font-semibold text-fg transition hover:border-slate-300 hover:bg-panel-2 dark:border-white/[0.14] dark:bg-white/[0.04] dark:text-white dark:hover:border-white/[0.26] dark:hover:bg-white/[0.08] cursor-pointer"
                     >
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400" />
                       <span className="hidden sm:inline">{shortAddress(account.address, 4)}</span>
                       <span className="hidden min-[400px]:inline sm:hidden">{shortAddress(account.address, 3)}</span>
                       <span className="min-[400px]:hidden">{shortAddress(account.address, 2)}</span>
@@ -152,7 +164,7 @@ export function Header() {
       {/* Mobile & compact viewport centered/scrollable navigation strip */}
       <nav
         aria-label="Mobile navigation"
-        className="no-scrollbar flex flex-nowrap items-center justify-start gap-1 overflow-x-auto scroll-px-3 snap-x snap-proximity border-t border-white/[0.06] bg-[#07060A]/60 px-3 py-1.5 sm:justify-center lg:hidden"
+        className="no-scrollbar flex flex-nowrap items-center justify-start gap-1.5 sm:gap-2.5 overflow-x-auto scroll-px-3 snap-x snap-proximity border-t border-line bg-surface/75 px-3 py-2 sm:justify-center lg:hidden"
       >
         {NAV.map((item) => {
           const active = pathname.startsWith(item.href);
@@ -160,10 +172,10 @@ export function Header() {
             <Link
               key={item.href}
               href={item.href}
-              className={`shrink-0 snap-start whitespace-nowrap rounded-full px-3.5 py-1 text-xs font-medium transition-colors ${
+              className={`shrink-0 snap-start whitespace-nowrap rounded-full px-3.5 py-1.5 text-[13.5px] sm:text-[14px] leading-none font-medium transition-colors ${
                 active
-                  ? "bg-white/[0.1] font-semibold text-white"
-                  : "text-[#A1A0AE] hover:text-white"
+                  ? "bg-slate-900/[0.09] font-semibold text-fg dark:bg-white/[0.1] dark:text-white"
+                  : "text-fg-muted hover:text-fg"
               }`}
             >
               {item.label}
@@ -172,6 +184,23 @@ export function Header() {
         })}
       </nav>
     </header>
+  );
+}
+
+function SunIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </svg>
+  );
+}
+
+function MoonIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+    </svg>
   );
 }
 

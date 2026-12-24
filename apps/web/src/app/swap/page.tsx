@@ -1229,7 +1229,7 @@ function SwapContent() {
             <a
               href={uniswapFallbackUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-2 text-xs font-semibold text-ink-600 transition hover:border-ink-500/60 dark:text-ink-300"
             >
               Swap on Uniswap ↗
@@ -1340,7 +1340,7 @@ function SwapContent() {
                     <a
                       href={uniswapFallbackUrl}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs font-semibold text-ink-600 transition hover:border-ink-500/60 dark:text-ink-300"
                     >
                       Swap on Uniswap ↗

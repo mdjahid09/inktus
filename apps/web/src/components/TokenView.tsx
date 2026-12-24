@@ -257,7 +257,7 @@ function TokenViewInner({ token }: { token: Address }) {
               <a
                 href={explorerAddress(chainId, token)}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="font-medium hover:text-fg"
               >
                 Explorer ↗
@@ -579,16 +579,24 @@ function PoolIdRow({ poolId }: { poolId: string }) {
   );
 }
 
-function normalizeExternalUrl(raw: string): string {
+function normalizeExternalUrl(raw: string): string | undefined {
   const trimmed = raw.trim();
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
+  if (!trimmed) return undefined;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const u = new URL(candidate);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function AboutLink({ href, label, kind }: { href: string; label: string; kind: "website" | "x" | "telegram" }) {
+  const safeHref = normalizeExternalUrl(href);
+  if (!safeHref) return null;
   return (
     <a
-      href={normalizeExternalUrl(href)}
+      href={safeHref}
       target="_blank"
       rel="noopener noreferrer"
       className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel-2 px-3 py-1.5 text-xs font-semibold text-fg transition hover:border-ink-500/60 hover:text-ink-600 dark:hover:text-ink-300"

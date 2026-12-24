@@ -428,7 +428,7 @@ export function ActivityFeed({
                         <a
                           href={txUrl}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           title={row.txHash ? "View transaction on Ink Explorer" : "View address on Ink Explorer"}
                           className="inline-flex items-center gap-1 rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-medium text-fg-muted transition hover:border-ink-500/60 hover:text-fg"
                         >

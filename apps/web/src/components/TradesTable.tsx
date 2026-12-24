@@ -63,7 +63,7 @@ export function TradesTable({
                   <a
                     href={explorerTx(chainId, t.txHash)}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="text-fg-muted hover:text-fg"
                   >
                     {timeAgo(t.timestamp)} ↗

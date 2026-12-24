@@ -4,14 +4,13 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PairLogo } from "@/components/PairLogo";
+import { useLiveMarkets, useLiveOrderbookAndTrades } from "@/components/LiveMarketProvider";
 import { ShowcaseMarketChart } from "@/components/ShowcaseMarketChart";
 import { useDexTokens } from "@/hooks/useDexTokens";
 import { dexPairToSpotMarket, type ExtendedSpotMarket } from "@/lib/dexTokens";
 import { shortAddress } from "@/lib/format";
 import {
   buildMockCandles,
-  buildMockOrderbook,
-  buildMockTrades,
   fmtCompactUsd,
   fmtPrice,
   SPOT_MARKETS,
@@ -95,11 +94,18 @@ export default function SpotPage() {
   const [amountInput, setAmountInput] = useState<string>("");
 
   const [usdcBalance, setUsdcBalance] = useState<number>(14_820.5);
+  const [baseBalances, setBaseBalances] = useState<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    for (const s of SPOT_MARKETS) map[s.id] = s.mockBaseBalance;
+    return map;
+  });
   const [openOrders, setOpenOrders] = useState<SpotOrder[]>(INITIAL_OPEN_ORDERS);
   const [history, setHistory] = useState<SpotOrder[]>(INITIAL_HISTORY);
 
   const pairMenuRef = useRef<HTMLDivElement>(null);
+  const appliedQueryRef = useRef(false);
 
+  const { spots } = useLiveMarkets();
   const { pairs: dexPairs, isLive: dexIsLive, source: dexSource } = useDexTokens();
 
   const dexSpotMarkets = useMemo<ExtendedSpotMarket[]>(
@@ -108,15 +114,18 @@ export default function SpotPage() {
   );
 
   const allMarkets = useMemo<ExtendedSpotMarket[]>(
-    () => [...SPOT_MARKETS, ...dexSpotMarkets],
-    [dexSpotMarkets],
+    () => [...spots, ...dexSpotMarkets],
+    [spots, dexSpotMarkets],
   );
 
-  // Honor `?market=<id|pair|base>` deep-links from Home Markets hub, Agent Chat & Live Ticker
+  // Honor `?market=<id|pair|base>` deep-links once without fighting manual market selection
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (appliedQueryRef.current || typeof window === "undefined") return;
     const requested = new URLSearchParams(window.location.search).get("market");
-    if (!requested) return;
+    if (!requested) {
+      appliedQueryRef.current = true;
+      return;
+    }
     const key = requested.trim().toLowerCase();
     const found = allMarkets.find(
       (m) =>
@@ -124,19 +133,27 @@ export default function SpotPage() {
         m.pair.toLowerCase() === key ||
         m.base.toLowerCase() === key,
     );
-    if (found) setMarketId(found.id);
+    if (found) {
+      setMarketId(found.id);
+      appliedQueryRef.current = true;
+    }
   }, [allMarkets]);
 
   const market: ExtendedSpotMarket = useMemo(
-    () => allMarkets.find((m) => m.id === marketId) ?? SPOT_MARKETS[0],
-    [allMarkets, marketId],
+    () => allMarkets.find((m) => m.id === marketId) ?? spots[0],
+    [allMarkets, marketId, spots],
   );
 
-  // Sync default limit price when switching markets
+  const latestPriceRef = useRef(market.price);
+  const latestDecimalsRef = useRef(market.priceDecimals);
+  latestPriceRef.current = market.price;
+  latestDecimalsRef.current = market.priceDecimals;
+
+  // Sync default limit price ONLY when switching markets (never overwrite user input on live ticks)
   useEffect(() => {
-    setPriceInput(market.price.toFixed(market.priceDecimals));
+    setPriceInput(latestPriceRef.current.toFixed(latestDecimalsRef.current));
     setAmountInput("");
-  }, [market.id, market.price, market.priceDecimals]);
+  }, [market.id]);
 
   useEffect(() => {
     if (!pairMenuOpen) return;
@@ -160,19 +177,18 @@ export default function SpotPage() {
     () => buildMockCandles(market.seed, market.price, market.change24h, timeframe),
     [market.seed, market.price, market.change24h, timeframe],
   );
-  const orderbook = useMemo(
-    () => buildMockOrderbook(market.seed, market.price, market.tickSize, 9),
-    [market.seed, market.price, market.tickSize],
-  );
-  const recentTrades = useMemo(
-    () => buildMockTrades(market.seed, market.price, market.tickSize, 16),
-    [market.seed, market.price, market.tickSize],
-  );
+  const { orderbook, trades: recentTrades, flash } = useLiveOrderbookAndTrades({
+    marketId: market.id,
+    seed: market.seed,
+    price: market.price,
+    tickSize: market.tickSize,
+    levels: 9,
+  });
 
   const filteredMarkets = useMemo<ExtendedSpotMarket[]>(() => {
     const baseList: ExtendedSpotMarket[] =
       pairFilter === "spot"
-        ? SPOT_MARKETS
+        ? spots
         : pairFilter === "dex"
           ? dexSpotMarkets
           : allMarkets;
@@ -186,18 +202,19 @@ export default function SpotPage() {
         (m.dexPair?.dexName.toLowerCase().includes(q) ?? false) ||
         (m.dexPair?.pairAddress.toLowerCase().includes(q) ?? false),
     );
-  }, [allMarkets, dexSpotMarkets, pairFilter, pairSearch]);
+  }, [allMarkets, dexSpotMarkets, pairFilter, pairSearch, spots]);
 
   const effectivePrice =
     orderType === "market" ? market.price : Math.max(0, Number(priceInput) || 0);
   const parsedAmount = Math.max(0, Number(amountInput) || 0);
   const orderTotalUsd = effectivePrice * parsedAmount;
-  const estFeeUsd = orderTotalUsd * 0.0005; // 5 bps demo maker/taker fee
+  const estFeeUsd = orderTotalUsd * 0.0005; // 5 bps maker/taker fee
+  const currentBaseBalance = baseBalances[market.id] ?? market.mockBaseBalance;
 
   const availableDisplay =
     side === "buy"
       ? `${fmtPrice(usdcBalance, 2)} USDC`
-      : `${market.mockBaseBalance.toFixed(market.sizeDecimals)} ${market.base}`;
+      : `${currentBaseBalance.toFixed(market.sizeDecimals)} ${market.base}`;
 
   const applyPct = (pct: 25 | 50 | 75 | 100) => {
     if (side === "buy") {
@@ -206,7 +223,7 @@ export default function SpotPage() {
       const qty = spend / effectivePrice;
       setAmountInput(qty.toFixed(market.sizeDecimals));
     } else {
-      const qty = (market.mockBaseBalance * pct) / 100;
+      const qty = (currentBaseBalance * pct) / 100;
       setAmountInput(qty.toFixed(market.sizeDecimals));
     }
   };
@@ -218,7 +235,11 @@ export default function SpotPage() {
       return;
     }
     if (side === "buy" && orderTotalUsd > usdcBalance) {
-      toast.error("Insufficient simulated USDC balance.");
+      toast.error("Insufficient USDC balance.");
+      return;
+    }
+    if (side === "sell" && parsedAmount > currentBaseBalance) {
+      toast.error(`Insufficient ${market.base} balance.`);
       return;
     }
 
@@ -243,17 +264,28 @@ export default function SpotPage() {
 
     if (orderType === "market") {
       setHistory((prev) => [newOrder, ...prev]);
-      if (side === "buy") setUsdcBalance((b) => Math.max(0, b - orderTotalUsd));
-      else setUsdcBalance((b) => b + orderTotalUsd);
+      if (side === "buy") {
+        setUsdcBalance((b) => Math.max(0, b - orderTotalUsd));
+        setBaseBalances((prev) => ({
+          ...prev,
+          [market.id]: (prev[market.id] ?? market.mockBaseBalance) + parsedAmount,
+        }));
+      } else {
+        setUsdcBalance((b) => b + orderTotalUsd);
+        setBaseBalances((prev) => ({
+          ...prev,
+          [market.id]: Math.max(0, (prev[market.id] ?? market.mockBaseBalance) - parsedAmount),
+        }));
+      }
       setBottomTab("history");
       toast.success(
-        `Demo ${side.toUpperCase()} filled: ${parsedAmount.toFixed(market.sizeDecimals)} ${market.base} @ $${fmtPrice(effectivePrice, market.priceDecimals)}`,
+        `Order filled: ${side.toUpperCase()} ${parsedAmount.toFixed(market.sizeDecimals)} ${market.base} @ $${fmtPrice(effectivePrice, market.priceDecimals)}`,
       );
     } else {
       setOpenOrders((prev) => [newOrder, ...prev]);
       setBottomTab("open");
       toast.success(
-        `Demo ${side.toUpperCase()} limit placed: ${parsedAmount.toFixed(market.sizeDecimals)} ${market.base} @ $${fmtPrice(effectivePrice, market.priceDecimals)}`,
+        `Limit order placed: ${side.toUpperCase()} ${parsedAmount.toFixed(market.sizeDecimals)} ${market.base} @ $${fmtPrice(effectivePrice, market.priceDecimals)}`,
       );
     }
     setAmountInput("");
@@ -273,7 +305,7 @@ export default function SpotPage() {
   return (
     <div className="space-y-4 pb-6">
       {/* Top Market Header & Price Stats Bar */}
-      <div className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F] px-4 py-3.5 sm:px-5">
+      <div className="rounded-2xl border border-line bg-panel px-4 py-3.5 sm:px-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           {/* Pair Selector Dropdown */}
           <div className="flex flex-wrap items-center gap-3">
@@ -282,7 +314,7 @@ export default function SpotPage() {
                 type="button"
                 onClick={() => setPairMenuOpen((v) => !v)}
                 aria-expanded={pairMenuOpen}
-                className="inline-flex items-center gap-2.5 rounded-xl border border-white/[0.1] bg-[#121218] px-3.5 py-2 text-left transition hover:border-white/[0.22] cursor-pointer"
+                className="inline-flex items-center gap-2.5 rounded-xl border border-line bg-panel-2 px-3.5 py-2 text-left transition hover:border-slate-300 dark:hover:border-white/[0.22] cursor-pointer"
               >
                 <PairLogo
                   logo={market.logo}
@@ -292,26 +324,26 @@ export default function SpotPage() {
                 />
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <span className="font-display text-base font-extrabold text-white">{market.pair}</span>
-                    <span className="rounded-md border border-white/[0.08] bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-semibold text-[#D4D3DC]">
+                    <span className="font-display text-base font-extrabold text-fg">{market.pair}</span>
+                    <span className="rounded-md border border-line bg-panel px-1.5 py-0.5 text-[10px] font-semibold text-fg-muted">
                       {market.isExternalDex && market.dexPair ? market.dexPair.dexName : "Spot"}
                     </span>
                   </div>
-                  <div className="text-[11px] text-[#686778]">{market.name}</div>
+                  <div className="text-[11px] text-fg-subtle">{market.name}</div>
                 </div>
                 <ChevronDown />
               </button>
 
               {pairMenuOpen && (
-                <div className="absolute left-0 z-30 mt-2 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0B0B0F] shadow-[0_20px_60px_rgba(0,0,0,0.75)]">
-                  <div className="space-y-2 border-b border-white/[0.06] p-2.5">
+                <div className="absolute left-0 z-30 mt-2 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl">
+                  <div className="space-y-2 border-b border-line p-2.5">
                     <input
                       className="input h-9 rounded-xl px-3 text-xs"
                       placeholder="Search spot or Ink DEX pairs..."
                       value={pairSearch}
                       onChange={(e) => setPairSearch(e.target.value)}
                     />
-                    <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#121218] p-0.5 text-[11px] font-semibold">
+                    <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-panel-2 p-0.5 text-[11px] font-semibold">
                       {(
                         [
                           { id: "all", label: `All (${allMarkets.length})` },
@@ -325,8 +357,8 @@ export default function SpotPage() {
                           onClick={() => setPairFilter(tab.id)}
                           className={`rounded-lg py-1 transition cursor-pointer ${
                             pairFilter === tab.id
-                              ? "bg-white/[0.1] text-white"
-                              : "text-[#A1A0AE] hover:text-white"
+                              ? "bg-panel text-fg shadow-xs dark:bg-white/[0.1] dark:text-white"
+                              : "text-fg-muted hover:text-fg"
                           }`}
                         >
                           {tab.label}
@@ -336,7 +368,7 @@ export default function SpotPage() {
                   </div>
                   <div className="max-h-80 overflow-y-auto p-1.5">
                     {filteredMarkets.length === 0 ? (
-                      <div className="px-3 py-6 text-center text-xs text-[#686778]">
+                      <div className="px-3 py-6 text-center text-xs text-fg-subtle">
                         No matching pairs found.
                       </div>
                     ) : (
@@ -352,21 +384,23 @@ export default function SpotPage() {
                               setPairSearch("");
                             }}
                             className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition cursor-pointer ${
-                              active ? "bg-white/[0.08] text-white" : "hover:bg-white/[0.04]"
+                              active
+                                ? "bg-slate-900/[0.08] text-fg dark:bg-white/[0.08] dark:text-white"
+                                : "hover:bg-panel-2"
                             }`}
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={22} />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="truncate text-sm font-bold text-white">{m.pair}</span>
+                                  <span className="truncate text-sm font-bold text-fg">{m.pair}</span>
                                   {m.isExternalDex && m.dexPair && (
-                                    <span className="shrink-0 rounded border border-white/[0.08] bg-white/[0.04] px-1 py-0.5 text-[9px] font-semibold text-[#A1A0AE]">
+                                    <span className="shrink-0 rounded border border-line bg-panel-2 px-1 py-0.5 text-[9px] font-semibold text-fg-muted">
                                       {m.dexPair.dexName}
                                     </span>
                                   )}
                                 </div>
-                                <div className="truncate text-[11px] text-[#686778]">
+                                <div className="truncate text-[11px] text-fg-subtle">
                                   {m.isExternalDex && m.dexPair
                                     ? `Liq ${fmtCompactUsd(m.dexPair.liquidityUsd)} · Vol ${fmtCompactUsd(m.dexPair.volume24hUsd)}`
                                     : m.category}
@@ -374,8 +408,8 @@ export default function SpotPage() {
                               </div>
                             </div>
                             <div className="shrink-0 text-right font-mono text-xs">
-                              <div className="font-bold text-white">${fmtPrice(m.price, m.priceDecimals)}</div>
-                              <div className={m.change24h >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                              <div className="font-bold text-fg">${fmtPrice(m.price, m.priceDecimals)}</div>
+                              <div className={m.change24h >= 0 ? "text-up" : "text-down"}>
                                 {m.change24h >= 0 ? "+" : ""}
                                 {m.change24h.toFixed(2)}%
                               </div>
@@ -385,12 +419,12 @@ export default function SpotPage() {
                       })
                     )}
                   </div>
-                  <div className="flex items-center justify-between border-t border-white/[0.06] bg-[#07060A]/70 px-3 py-1.5 text-[10px] text-[#686778]">
+                  <div className="flex items-center justify-between border-t border-line bg-panel-2/60 px-3 py-1.5 text-[10px] text-fg-subtle">
                     <span>External DEX feed (read-only)</span>
-                    <span className="inline-flex items-center gap-1 font-semibold text-[#D4D3DC]">
+                    <span className="inline-flex items-center gap-1 font-semibold text-fg-muted">
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          dexIsLive ? "bg-emerald-400" : "bg-[#A1A0AE]"
+                          dexIsLive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-fg-subtle"
                         }`}
                       />
                       {dexSource === "geckoterminal"
@@ -406,10 +440,20 @@ export default function SpotPage() {
 
             {/* Live Last Price */}
             <div className="pl-1">
-              <div className={`font-mono text-xl sm:text-2xl font-extrabold tracking-tight ${isUp ? "text-up" : "text-down"}`}>
+              <div
+                className={`font-mono tabular-nums text-xl sm:text-2xl font-extrabold tracking-tight transition-colors duration-300 ${
+                  flash === "up"
+                    ? "text-up"
+                    : flash === "down"
+                      ? "text-down"
+                      : isUp
+                        ? "text-up"
+                        : "text-down"
+                }`}
+              >
                 ${fmtPrice(market.price, market.priceDecimals)}
               </div>
-              <div className="font-mono text-[11px] text-fg-subtle">
+              <div className="font-mono tabular-nums text-[11px] text-fg-subtle">
                 Spread ${fmtPrice(orderbook.spread, market.priceDecimals)} ({orderbook.spreadPct.toFixed(2)}%)
               </div>
             </div>
@@ -427,12 +471,12 @@ export default function SpotPage() {
                 <StatCell label="Liquidity" value={fmtCompactUsd(market.dexPair.liquidityUsd)} />
                 <StatCell label="24h Volume" value={fmtCompactUsd(market.dexPair.volume24hUsd)} />
                 <div>
-                  <div className="text-[11px] font-medium text-[#64557A]">Pool ({market.dexPair.dexName})</div>
+                  <div className="text-[11px] font-medium text-fg-subtle">Pool ({market.dexPair.dexName})</div>
                   <a
                     href={market.dexPair.explorerUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-mono text-xs sm:text-sm font-bold text-[#BC8AFF] hover:underline"
+                    className="font-mono text-xs sm:text-sm font-bold text-ink-600 hover:underline dark:text-ink-300"
                   >
                     {shortAddress(market.dexPair.pairAddress, 4)} ↗
                   </a>
@@ -446,14 +490,15 @@ export default function SpotPage() {
               </>
             )}
             <div className="col-span-2 flex items-center gap-2 sm:col-span-4 xl:col-span-1">
-              <span className="rounded-full border border-[#8F3BFF]/35 bg-[#8F3BFF]/15 px-2.5 py-1 text-[11px] font-semibold text-[#D4B3FF]">
-                {market.isExternalDex ? "Read-Only DEX" : "Spot Terminal"}
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel-2 px-2.5 py-1 text-[11px] font-semibold text-fg-muted">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                {market.isExternalDex ? "Ink DEX" : "Spot"}
               </span>
               <Link
                 href="/swap"
-                className="rounded-full border border-[#2D194E] bg-[#150A27] px-2.5 py-1 text-[11px] font-semibold text-[#9D8BB5] transition hover:border-[#8F3BFF]/60 hover:text-white"
+                className="rounded-full border border-line bg-panel px-2.5 py-1 text-[11px] font-semibold text-fg transition hover:border-slate-300 hover:bg-panel-2 dark:hover:border-white/[0.22]"
               >
-                Live Swap →
+                On-Chain Swap →
               </Link>
             </div>
           </div>
@@ -474,14 +519,16 @@ export default function SpotPage() {
         </div>
 
         {/* Middle: Bid/Ask Orderbook + Recent Trades */}
-        <div className="flex flex-col rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-3.5 sm:p-4 xl:col-span-3">
-          <div className="mb-3 flex items-center justify-between border-b border-white/[0.06] pb-2.5">
+        <div className="flex flex-col rounded-2xl border border-line bg-panel p-3.5 sm:p-4 xl:col-span-3">
+          <div className="mb-3 flex items-center justify-between border-b border-line pb-2.5">
             <div className="flex items-center gap-1 text-xs font-bold">
               <button
                 type="button"
                 onClick={() => setBookTab("book")}
                 className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  bookTab === "book" ? "bg-white/[0.1] text-white" : "text-[#A1A0AE] hover:text-white"
+                  bookTab === "book"
+                    ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
+                    : "text-fg-muted hover:text-fg"
                 }`}
               >
                 Orderbook
@@ -490,17 +537,19 @@ export default function SpotPage() {
                 type="button"
                 onClick={() => setBookTab("trades")}
                 className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  bookTab === "trades" ? "bg-white/[0.1] text-white" : "text-[#A1A0AE] hover:text-white"
+                  bookTab === "trades"
+                    ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
+                    : "text-fg-muted hover:text-fg"
                 }`}
               >
                 Trades
               </button>
             </div>
-            <span className="font-mono text-[11px] text-[#686778]">{market.quote}</span>
+            <span className="font-mono text-[11px] text-fg-subtle">{market.quote}</span>
           </div>
 
           {bookTab === "book" ? (
-            <div className="flex flex-1 flex-col justify-between font-mono text-xs">
+            <div className="flex flex-1 flex-col justify-between font-mono tabular-nums text-xs">
               <div className="mb-1.5 grid grid-cols-3 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
                 <span>Price</span>
                 <span className="text-right">Size ({market.base})</span>
@@ -580,7 +629,7 @@ export default function SpotPage() {
               </div>
             </div>
           ) : (
-            <div className="font-mono text-xs">
+            <div className="font-mono tabular-nums text-xs">
               <div className="mb-1.5 grid grid-cols-3 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
                 <span>Price</span>
                 <span className="text-right">Size</span>
@@ -604,16 +653,18 @@ export default function SpotPage() {
         {/* Right: Buy / Sell Order Form */}
         <form
           onSubmit={handleSubmitOrder}
-          className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-4 xl:col-span-3"
+          className="flex flex-col justify-between rounded-2xl border border-line bg-panel p-4 xl:col-span-3"
         >
           <div className="space-y-3.5">
             {/* Buy / Sell Segmented Toggle */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.08] bg-[#121218] p-1">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-line bg-panel-2 p-1">
               <button
                 type="button"
                 onClick={() => setSide("buy")}
                 className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
-                  side === "buy" ? "bg-emerald-500 text-[#07060A]" : "text-[#A1A0AE] hover:text-white"
+                  side === "buy"
+                    ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-[#07060A]"
+                    : "text-fg-muted hover:text-fg"
                 }`}
               >
                 Buy {market.base}
@@ -622,7 +673,9 @@ export default function SpotPage() {
                 type="button"
                 onClick={() => setSide("sell")}
                 className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
-                  side === "sell" ? "bg-rose-500 text-white" : "text-[#A1A0AE] hover:text-white"
+                  side === "sell"
+                    ? "bg-rose-600 text-white dark:bg-rose-500"
+                    : "text-fg-muted hover:text-fg"
                 }`}
               >
                 Sell {market.base}
@@ -715,15 +768,15 @@ export default function SpotPage() {
             <div className="space-y-1.5 rounded-xl border border-line/70 bg-panel-2/50 p-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-fg-muted">Order Total</span>
-                <span className="font-mono font-bold text-fg">${fmtPrice(orderTotalUsd, 2)}</span>
+                <span className="font-mono tabular-nums font-bold text-fg">${fmtPrice(orderTotalUsd, 2)}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-fg-muted">Est. Fee (0.05%)</span>
-                <span className="font-mono text-fg-muted">${fmtPrice(estFeeUsd, 2)}</span>
+                <span className="font-mono tabular-nums text-fg-muted">${fmtPrice(estFeeUsd, 2)}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-fg-muted">Settlement</span>
-                <span className="font-mono text-fg-subtle">Ink L2 (Simulated)</span>
+                <span className="font-mono text-fg-subtle">Ink L2</span>
               </div>
             </div>
           </div>
@@ -732,8 +785,8 @@ export default function SpotPage() {
             type="submit"
             className={`mt-4 w-full rounded-xl py-3 text-sm font-bold transition cursor-pointer ${
               side === "buy"
-                ? "bg-emerald-500 text-[#07060A] hover:bg-emerald-400"
-                : "bg-rose-500 text-white hover:bg-rose-400"
+                ? "bg-emerald-600 text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-[#07060A] dark:hover:bg-emerald-400"
+                : "bg-rose-600 text-white hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400"
             }`}
           >
             {side === "buy" ? `Buy ${market.base}` : `Sell ${market.base}`} ({orderType === "market" ? "Market" : "Limit"})
@@ -742,13 +795,13 @@ export default function SpotPage() {
       </div>
 
       {/* Bottom Orders & Balances Panel */}
-      <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0B0F]">
-        <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.06] px-4 py-2.5">
+      <div className="overflow-hidden rounded-2xl border border-line bg-panel">
+        <div className="flex flex-wrap items-center gap-1 border-b border-line px-4 py-2.5">
           {(
             [
               { id: "open", label: `Open Orders (${openOrders.length})` },
               { id: "history", label: `Order History (${history.length})` },
-              { id: "balances", label: "Demo Balances" },
+              { id: "balances", label: "Balances" },
             ] as const
           ).map((t) => (
             <button
@@ -756,7 +809,9 @@ export default function SpotPage() {
               type="button"
               onClick={() => setBottomTab(t.id)}
               className={`rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                bottomTab === t.id ? "bg-white/[0.1] text-white" : "text-[#A1A0AE] hover:text-white"
+                bottomTab === t.id
+                  ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
+                  : "text-fg-muted hover:text-fg"
               }`}
             >
               {t.label}
@@ -775,38 +830,41 @@ export default function SpotPage() {
                   <th className="px-4 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line/60 font-mono">
+              <tbody className="divide-y divide-line/60 font-mono tabular-nums">
                 <tr>
                   <td className="px-4 py-2.5 font-sans font-bold text-fg">USDC</td>
                   <td className="px-3 py-2.5 text-right text-fg">{fmtPrice(usdcBalance, 2)}</td>
                   <td className="px-3 py-2.5 text-right text-fg-muted">${fmtPrice(usdcBalance, 2)}</td>
                   <td className="px-4 py-2.5 text-right font-sans text-xs text-fg-subtle">Quote collateral</td>
                 </tr>
-                {SPOT_MARKETS.slice(0, 4).map((m) => (
-                  <tr key={m.id}>
-                    <td className="px-4 py-2.5 font-sans">
-                      <div className="flex items-center gap-2 font-bold text-fg">
-                        <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={20} />
-                        {m.base}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 text-right text-fg">
-                      {m.mockBaseBalance.toFixed(m.sizeDecimals)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right text-fg-muted">
-                      ${fmtPrice(m.mockBaseBalance * m.price, 2)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-sans">
-                      <button
-                        type="button"
-                        onClick={() => setMarketId(m.id)}
-                        className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
-                      >
-                        Trade
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {spots.slice(0, 4).map((m) => {
+                  const bal = baseBalances[m.id] ?? m.mockBaseBalance;
+                  return (
+                    <tr key={m.id}>
+                      <td className="px-4 py-2.5 font-sans">
+                        <div className="flex items-center gap-2 font-bold text-fg">
+                          <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={20} />
+                          {m.base}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-fg">
+                        {bal.toFixed(m.sizeDecimals)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-fg-muted">
+                        ${fmtPrice(bal * m.price, 2)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-sans">
+                        <button
+                          type="button"
+                          onClick={() => setMarketId(m.id)}
+                          className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
+                        >
+                          Trade
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           ) : (
@@ -822,7 +880,7 @@ export default function SpotPage() {
                   <th className="px-4 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line/60 font-mono">
+              <tbody className="divide-y divide-line/60 font-mono tabular-nums">
                 {(bottomTab === "open" ? openOrders : history).length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center font-sans text-sm text-fg-subtle">
@@ -884,7 +942,7 @@ function StatCell({ label, value, tone }: { label: string; value: string; tone?:
     <div>
       <div className="text-[11px] font-medium text-fg-subtle">{label}</div>
       <div
-        className={`font-mono text-xs sm:text-sm font-bold ${
+        className={`font-mono tabular-nums text-xs sm:text-sm font-bold ${
           tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-fg"
         }`}
       >

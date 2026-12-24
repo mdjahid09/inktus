@@ -57,9 +57,11 @@ export function resolveUri(uri: string): string {
   return uri;
 }
 
+const SAFE_RASTER_DATA_URI = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
 function safeUrl(v: unknown, allowData = false): string | undefined {
   if (typeof v !== "string" || !v) return undefined;
-  if (allowData && v.startsWith("data:image/")) return v;
+  if (allowData && SAFE_RASTER_DATA_URI.test(v)) return v;
   if (v.startsWith("ipfs://")) return resolveUri(v);
   try {
     const u = new URL(v);

@@ -45,8 +45,8 @@ const KNOWN_SYMBOL_LOGOS: Record<string, { logo: string; padded?: boolean }> = {
   WETH: { logo: "/pairs/eth.png", padded: true },
   USDC: { logo: "/pairs/usdc.png" },
   "USDC.E": { logo: "/pairs/usdc.png" },
-  USDT: { logo: "/pairs/usdt0.png" },
-  USDT0: { logo: "/pairs/usdt0.png" },
+  USDT: { logo: "/pairs/usdt0.jpg" },
+  USDT0: { logo: "/pairs/usdt0.jpg" },
   USDG: { logo: "/pairs/usdg.png" },
   WNVDAX: { logo: "/pairs/wnvdax.png" },
   WSPYX: { logo: "/pairs/wspyx.png" },
@@ -316,7 +316,7 @@ export function filterHiddenDexPairs(pairs: DexTokenPair[]): DexTokenPair[] {
 export async function fetchInkDexTokens(forceRefresh = false): Promise<DexTokensResponse> {
   try {
     const url = forceRefresh ? "/api/dex-tokens?refresh=1" : "/api/dex-tokens";
-    const res = await fetch(url, { cache: "no-store" });
+    const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as DexTokensResponse;
     if (data && Array.isArray(data.pairs) && data.pairs.length > 0) {

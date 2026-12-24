@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useMemo } from "react";
 import { PairLogo } from "@/components/PairLogo";
+import { useLiveMarkets } from "@/components/LiveMarketProvider";
 import { useDexTokens } from "@/hooks/useDexTokens";
 import { computePricePrecision } from "@/lib/dexTokens";
-import { fmtPrice, PERP_MARKETS, SPOT_MARKETS } from "@/lib/showcaseMarkets";
+import { fmtPrice } from "@/lib/showcaseMarkets";
 
 interface MarketTickerItem {
   id: string;
@@ -21,12 +22,13 @@ interface MarketTickerItem {
 }
 
 export function LiveActivityTicker() {
+  const { perps, spots } = useLiveMarkets();
   const { pairs: dexPairs } = useDexTokens();
 
   const items = useMemo<MarketTickerItem[]>(() => {
     const out: MarketTickerItem[] = [];
 
-    for (const p of PERP_MARKETS) {
+    for (const p of perps) {
       out.push({
         id: `perp-${p.id}`,
         href: `/perp?market=${encodeURIComponent(p.pair)}`,
@@ -41,7 +43,7 @@ export function LiveActivityTicker() {
       });
     }
 
-    for (const s of SPOT_MARKETS.slice(0, 4)) {
+    for (const s of spots.slice(0, 4)) {
       out.push({
         id: `spot-${s.id}`,
         href: `/spot?market=${encodeURIComponent(s.id)}`,
@@ -72,22 +74,22 @@ export function LiveActivityTicker() {
     }
 
     return out;
-  }, [dexPairs]);
+  }, [perps, spots, dexPairs]);
 
   const track = useMemo(() => [...items, ...items], [items]);
 
   return (
-    <div className="overflow-x-clip border-b border-white/[0.06] bg-[#07060A]/65 backdrop-blur-sm">
+    <div className="overflow-x-clip border-b border-line bg-surface/80 backdrop-blur-sm">
       <div className="mx-auto flex h-9 max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center px-3 sm:px-6">
         {/* Fixed Live badge */}
-        <div className="relative z-10 flex h-full shrink-0 items-center bg-[#07060A]/90 pr-2.5 sm:pr-4">
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-[#A1A0AE]">
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+        <div className="relative z-10 flex h-full shrink-0 items-center bg-surface pr-2.5 sm:pr-4">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-fg-muted">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400" />
             Live
           </span>
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -right-6 top-0 hidden h-full w-6 bg-gradient-to-r from-[#07060A] to-transparent sm:block"
+            className="pointer-events-none absolute -right-6 top-0 hidden h-full w-6 bg-gradient-to-r from-surface to-transparent sm:block"
           />
         </div>
 
@@ -99,17 +101,17 @@ export function LiveActivityTicker() {
               <span key={it.id} className="inline-flex shrink-0 snap-start items-center gap-1.5 text-xs">
                 <Link
                   href={it.href}
-                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[#A1A0AE] transition hover:text-white"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-fg-muted transition hover:text-fg"
                 >
                   <PairLogo logo={it.logo} symbol={it.symbol} padded={it.logoPadded} size={15} />
-                  <span className="font-semibold text-white">{it.label}</span>
-                  <span className="font-mono text-[#D4D3DC]">{it.priceText}</span>
-                  <span className={`font-mono text-[11px] font-semibold ${up ? "text-emerald-400" : "text-rose-400"}`}>
+                  <span className="font-semibold text-fg">{it.label}</span>
+                  <span className="font-mono tabular-nums text-fg-muted">{it.priceText}</span>
+                  <span className={`font-mono tabular-nums text-[11px] font-semibold ${up ? "text-up" : "text-down"}`}>
                     {up ? "+" : ""}
                     {it.change24h.toFixed(2)}%
                   </span>
                 </Link>
-                {idx < items.length - 1 && <span className="pl-1 text-white/15">•</span>}
+                {idx < items.length - 1 && <span className="pl-1 text-fg-subtle/40">•</span>}
               </span>
             );
           })}
@@ -121,18 +123,18 @@ export function LiveActivityTicker() {
             {track.map((it, idx) => {
               const up = it.change24h >= 0;
               return (
-                <span key={`${it.id}-${idx}`} className="inline-flex items-center gap-2 text-[#A1A0AE]">
-                  <Link href={it.href} className="inline-flex items-center gap-2 transition hover:text-white">
+                <span key={`${it.id}-${idx}`} className="inline-flex items-center gap-2 text-fg-muted">
+                  <Link href={it.href} className="inline-flex items-center gap-2 transition hover:text-fg">
                     <PairLogo logo={it.logo} symbol={it.symbol} padded={it.logoPadded} size={16} />
-                    <span className="font-semibold text-white">{it.label}</span>
-                    <span className="font-mono text-[#D4D3DC]">{it.priceText}</span>
-                    <span className={`font-mono font-semibold ${up ? "text-emerald-400" : "text-rose-400"}`}>
+                    <span className="font-semibold text-fg">{it.label}</span>
+                    <span className="font-mono tabular-nums text-fg-muted">{it.priceText}</span>
+                    <span className={`font-mono tabular-nums font-semibold ${up ? "text-up" : "text-down"}`}>
                       {up ? "+" : ""}
                       {it.change24h.toFixed(2)}%
                     </span>
-                    {it.subLabel && <span className="font-mono text-[11px] text-[#686778]">{it.subLabel}</span>}
+                    {it.subLabel && <span className="font-mono text-[11px] text-fg-subtle">{it.subLabel}</span>}
                   </Link>
-                  <span className="ml-2 text-white/15">•</span>
+                  <span className="ml-2 text-fg-subtle/40">•</span>
                 </span>
               );
             })}

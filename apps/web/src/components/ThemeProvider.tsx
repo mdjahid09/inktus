@@ -19,29 +19,69 @@ const ThemeContext = createContext<ThemeContextValue>({
   mounted: false,
 });
 
+function applyDomTheme(next: Theme) {
+  const root = document.documentElement;
+  if (next === "dark") {
+    root.classList.add("dark");
+  } else {
+    root.classList.remove("dark");
+  }
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
+  const [theme, setThemeState] = useState<Theme>("dark");
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    document.documentElement.classList.add("dark");
+    let initial: Theme = "dark";
     try {
-      localStorage.setItem(BRAND.themeStorageKey, "dark");
+      const stored = localStorage.getItem(BRAND.themeStorageKey);
+      if (stored === "light" || stored === "dark") {
+        initial = stored;
+      }
     } catch {
       /* ignore storage errors */
     }
+    applyDomTheme(initial);
+    setThemeState(initial);
     setMounted(true);
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== BRAND.themeStorageKey) return;
+      if (e.newValue === "light" || e.newValue === "dark") {
+        applyDomTheme(e.newValue);
+        setThemeState(e.newValue);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const setTheme = useCallback((_next: Theme) => {
-    document.documentElement.classList.add("dark");
+  const setTheme = useCallback((next: Theme) => {
+    applyDomTheme(next);
+    setThemeState(next);
+    try {
+      localStorage.setItem(BRAND.themeStorageKey, next);
+    } catch {
+      /* ignore storage errors */
+    }
   }, []);
 
   const toggleTheme = useCallback(() => {
-    document.documentElement.classList.add("dark");
+    setThemeState((prev) => {
+      const next: Theme = prev === "dark" ? "light" : "dark";
+      applyDomTheme(next);
+      try {
+        localStorage.setItem(BRAND.themeStorageKey, next);
+      } catch {
+        /* ignore storage errors */
+      }
+      return next;
+    });
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ theme: "dark", setTheme, toggleTheme, mounted }}>
+    <ThemeContext.Provider value={{ theme, setTheme, toggleTheme, mounted }}>
       {children}
     </ThemeContext.Provider>
   );

@@ -39,7 +39,21 @@ const EXPLORER_API: Record<763373 | 57073, string> = {
 };
 
 const CACHE_TTL_MS = 6_000;
+const MAX_CACHE_ENTRIES = 250;
 const cache = new Map<string, { data: WalletTelemetry; at: number }>();
+
+function pruneCache() {
+  if (cache.size <= MAX_CACHE_ENTRIES) return;
+  const now = Date.now();
+  for (const [k, v] of cache) {
+    if (now - v.at >= CACHE_TTL_MS) cache.delete(k);
+  }
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest) cache.delete(oldest);
+    else break;
+  }
+}
 
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url, {
@@ -170,6 +184,7 @@ export async function GET(req: NextRequest) {
     partial,
   };
 
+  pruneCache();
   cache.set(key, { data: payload, at: Date.now() });
   return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
 }

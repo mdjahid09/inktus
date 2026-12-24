@@ -2,15 +2,17 @@
 
 import "@rainbow-me/rainbowkit/styles.css";
 import { useState, type ReactNode } from "react";
-import { RainbowKitProvider, darkTheme } from "@rainbow-me/rainbowkit";
+import { RainbowKitProvider, darkTheme, lightTheme } from "@rainbow-me/rainbowkit";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WagmiProvider } from "wagmi";
 import { Toaster } from "sonner";
 import { wagmiConfig } from "@/lib/wagmi";
-import { ThemeProvider } from "@/components/ThemeProvider";
+import { ThemeProvider, useTheme } from "@/components/ThemeProvider";
+import { LiveMarketProvider } from "@/components/LiveMarketProvider";
 import { WatchlistProvider } from "@/components/WatchlistProvider";
 
 function Web3Providers({ children }: { children: ReactNode }) {
+  const { theme } = useTheme();
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -18,20 +20,30 @@ function Web3Providers({ children }: { children: ReactNode }) {
       }),
   );
 
-  const rkTheme = darkTheme({
-    accentColor: "#8F3BFF",
-    accentColorForeground: "#FFFFFF",
-    borderRadius: "large",
-    overlayBlur: "small",
-  });
+  const rkTheme =
+    theme === "light"
+      ? lightTheme({
+          accentColor: "#0F172A",
+          accentColorForeground: "#FFFFFF",
+          borderRadius: "large",
+          overlayBlur: "small",
+        })
+      : darkTheme({
+          accentColor: "#8B5CF6",
+          accentColorForeground: "#FFFFFF",
+          borderRadius: "large",
+          overlayBlur: "small",
+        });
 
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
         <RainbowKitProvider modalSize="compact" theme={rkTheme}>
           <WatchlistProvider>
-            {children}
-            <Toaster theme="dark" position="bottom-right" richColors closeButton />
+            <LiveMarketProvider>
+              {children}
+              <Toaster theme={theme} position="bottom-right" richColors closeButton />
+            </LiveMarketProvider>
           </WatchlistProvider>
         </RainbowKitProvider>
       </QueryClientProvider>

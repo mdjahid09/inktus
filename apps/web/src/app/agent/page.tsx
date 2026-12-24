@@ -717,13 +717,13 @@ export default function AgentPage() {
     <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-12">
       {/* Left Sidebar: Threads & Live Context */}
       <aside className="flex flex-col gap-4 lg:col-span-3">
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-4 space-y-3">
+        <div className="rounded-2xl border border-line bg-panel p-4 space-y-3 shadow-[var(--card-shadow)]">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <InktusLogo size={24} />
-              <span className="font-display text-base font-extrabold text-white">Agent</span>
+              <span className="font-display text-base font-extrabold text-fg">Agent</span>
             </div>
-            <span className="rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-[#A1A0AE]">
+            <span className="rounded-full border border-line bg-panel-2 px-2 py-0.5 text-[10px] font-semibold text-fg-muted">
               AI Copilot
             </span>
           </div>
@@ -731,13 +731,13 @@ export default function AgentPage() {
           <button
             type="button"
             onClick={handleNewChat}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-2.5 text-sm font-semibold text-[#07060A] transition hover:bg-white/90 cursor-pointer"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] py-2.5 text-sm font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90 cursor-pointer"
           >
             <span>+ New Chat</span>
           </button>
 
           <div className="pt-1">
-            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#686778]">
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
               Threads
             </div>
             <div className="space-y-1">
@@ -750,12 +750,12 @@ export default function AgentPage() {
                     onClick={() => handleSwitchThread(th.id)}
                     className={`w-full rounded-xl px-3 py-2 text-left transition cursor-pointer ${
                       active
-                        ? "bg-white/[0.09] text-white"
-                        : "text-[#A1A0AE] hover:bg-white/[0.04] hover:text-white"
+                        ? "bg-slate-900/[0.08] text-fg dark:bg-white/[0.09] dark:text-white"
+                        : "text-fg-muted hover:bg-panel-2 hover:text-fg"
                     }`}
                   >
                     <div className="truncate text-xs sm:text-sm font-semibold">{th.title}</div>
-                    <div className="truncate text-[11px] text-[#686778]">{th.subtitle}</div>
+                    <div className="truncate text-[11px] text-fg-subtle">{th.subtitle}</div>
                   </button>
                 );
               })}
@@ -764,57 +764,57 @@ export default function AgentPage() {
         </div>
 
         {/* Live Context & Quick Links */}
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-4 space-y-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#686778]">
+        <div className="rounded-2xl border border-line bg-panel p-4 space-y-3 shadow-[var(--card-shadow)]">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
             Connected Feeds
           </div>
           <div className="space-y-2 text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-[#A1A0AE]">Network</span>
-              <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-white">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className="text-fg-muted">Network</span>
+              <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-fg">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
                 Ink 57073
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[#A1A0AE]">DEX Telemetry</span>
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#D4D3DC]">
+              <span className="text-fg-muted">DEX Telemetry</span>
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-fg">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    dexIsLive ? "bg-emerald-400" : "bg-[#A1A0AE]"
+                    dexIsLive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-fg-subtle"
                   }`}
                 />
                 {dexStatusLabel}
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[#A1A0AE]">Perps</span>
-              <span className="font-mono text-[#A1A0AE]">{PERP_MARKETS.length} markets</span>
+              <span className="text-fg-muted">Perps</span>
+              <span className="font-mono text-fg-muted">{PERP_MARKETS.length} markets</span>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 border-t border-white/[0.06] pt-3 text-center text-xs font-semibold">
+          <div className="grid grid-cols-2 gap-1.5 border-t border-line pt-3 text-center text-xs font-semibold">
             <Link
               href="/perp"
-              className="rounded-lg border border-white/[0.08] bg-[#121218] py-1.5 text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white"
+              className="rounded-lg border border-line bg-panel-2 py-1.5 text-fg-muted transition hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2]"
             >
               Perp
             </Link>
             <Link
               href="/spot"
-              className="rounded-lg border border-white/[0.08] bg-[#121218] py-1.5 text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white"
+              className="rounded-lg border border-line bg-panel-2 py-1.5 text-fg-muted transition hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2]"
             >
               Spot
             </Link>
             <Link
               href="/swap"
-              className="rounded-lg border border-white/[0.08] bg-[#121218] py-1.5 text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white"
+              className="rounded-lg border border-line bg-panel-2 py-1.5 text-fg-muted transition hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2]"
             >
               Swap
             </Link>
             <Link
               href="/portfolio"
-              className="rounded-lg border border-white/[0.08] bg-[#121218] py-1.5 text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white"
+              className="rounded-lg border border-line bg-panel-2 py-1.5 text-fg-muted transition hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2]"
             >
               Portfolio
             </Link>
@@ -823,18 +823,18 @@ export default function AgentPage() {
       </aside>
 
       {/* Right Main Copilot Chat Workspace */}
-      <section className="flex min-h-[640px] flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0B0F] lg:col-span-9">
+      <section className="flex min-h-[640px] flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-[var(--card-shadow)] lg:col-span-9">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3.5 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-2.5">
-            <div className="grid h-9 w-9 place-items-center rounded-xl border border-white/[0.08] bg-[#121218]">
+            <div className="grid h-9 w-9 place-items-center rounded-xl border border-line bg-panel-2">
               <InktusLogo size={20} />
             </div>
             <div>
-              <h1 className="font-display text-base sm:text-lg font-extrabold leading-tight text-white">
+              <h1 className="font-display text-base sm:text-lg font-extrabold leading-tight text-fg">
                 Inktus Agent
               </h1>
-              <p className="text-xs text-[#686778]">
+              <p className="text-xs text-fg-subtle">
                 Interactive AI trading copilot · Perps, live Ink DEX pools &amp; risk sizing
               </p>
             </div>
@@ -843,7 +843,7 @@ export default function AgentPage() {
           <button
             type="button"
             onClick={handleClearActiveThread}
-            className="rounded-lg border border-white/[0.08] bg-[#121218] px-3 py-1.5 text-xs font-semibold text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white cursor-pointer"
+            className="rounded-lg border border-line bg-panel-2 px-3 py-1.5 text-xs font-semibold text-fg-muted transition hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2] cursor-pointer"
           >
             Clear chat
           </button>
@@ -859,7 +859,7 @@ export default function AgentPage() {
                 className={`flex gap-3 ${isUser ? "justify-end" : "justify-start"}`}
               >
                 {!isUser && (
-                  <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/[0.08] bg-[#121218]">
+                  <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-panel-2">
                     <InktusLogo size={17} />
                   </div>
                 )}
@@ -867,8 +867,8 @@ export default function AgentPage() {
                 <div
                   className={`max-w-[92%] sm:max-w-[84%] space-y-3 rounded-2xl px-4 py-3.5 text-sm leading-relaxed ${
                     isUser
-                      ? "bg-white font-medium text-[#07060A]"
-                      : "border border-white/[0.08] bg-[#111117] text-white"
+                      ? "bg-[#0F172A] font-medium text-white dark:bg-white dark:text-[#07060A]"
+                      : "border border-line bg-panel-2/60 text-fg dark:bg-[#111117]"
                   }`}
                 >
                   {/* Completed Tool Status Trail */}
@@ -877,9 +877,9 @@ export default function AgentPage() {
                       {msg.toolSteps.map((step) => (
                         <span
                           key={step}
-                          className="inline-flex items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[11px] font-medium text-[#A1A0AE]"
+                          className="inline-flex items-center gap-1 rounded-full border border-line bg-panel px-2 py-0.5 text-[11px] font-medium text-fg-muted dark:bg-white/[0.03]"
                         >
-                          <span className="text-emerald-400">✓</span>
+                          <span className="text-up">✓</span>
                           <span>{step.replace(/…$/, "")}</span>
                         </span>
                       ))}
@@ -917,7 +917,7 @@ export default function AgentPage() {
                   {/* Message Footer */}
                   <div
                     className={`flex items-center justify-between gap-3 pt-0.5 text-[11px] ${
-                      isUser ? "text-[#07060A]/60" : "text-[#686778]"
+                      isUser ? "text-white/70 dark:text-[#07060A]/60" : "text-fg-subtle"
                     }`}
                   >
                     <span className="font-mono">{msg.timestamp}</span>
@@ -925,7 +925,7 @@ export default function AgentPage() {
                       <button
                         type="button"
                         onClick={() => handleCopy(msg.id, formatMessageForCopy(msg))}
-                        className="font-semibold text-[#A1A0AE] transition hover:text-white cursor-pointer"
+                        className="font-semibold text-fg-muted transition hover:text-fg cursor-pointer"
                       >
                         {copiedId === msg.id ? "Copied ✓" : "Copy summary"}
                       </button>
@@ -944,10 +944,10 @@ export default function AgentPage() {
                   key={`empty-${prompt}`}
                   type="button"
                   onClick={() => sendMessage(prompt)}
-                  className="group flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#121218] px-3.5 py-2.5 text-left text-xs sm:text-[13px] font-medium text-[#D4D3DC] transition hover:border-white/[0.2] hover:bg-white/[0.04] hover:text-white cursor-pointer"
+                  className="group flex items-center justify-between gap-2 rounded-xl border border-line bg-panel-2/70 px-3.5 py-2.5 text-left text-xs sm:text-[13px] font-medium text-fg transition hover:border-slate-300 hover:bg-panel-2 dark:hover:border-white/[0.2] dark:hover:bg-white/[0.05] cursor-pointer"
                 >
                   <span>{prompt}</span>
-                  <span className="shrink-0 text-[#686778] transition group-hover:text-white">→</span>
+                  <span className="shrink-0 text-fg-subtle transition group-hover:text-fg">→</span>
                 </button>
               ))}
             </div>
@@ -956,10 +956,10 @@ export default function AgentPage() {
           {/* Active Multi-Step Tool Thinking + Streaming Reply */}
           {pending && pending.threadId === activeThread.id && (
             <div className="flex gap-3">
-              <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/[0.08] bg-[#121218]">
+              <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-panel-2">
                 <InktusLogo size={17} />
               </div>
-              <div className="max-w-[92%] sm:max-w-[84%] space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#111117] px-4 py-3.5 text-sm">
+              <div className="max-w-[92%] sm:max-w-[84%] space-y-2.5 rounded-2xl border border-line bg-panel-2/60 px-4 py-3.5 text-sm dark:bg-[#111117]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {pending.steps.map((step, idx) => {
                     const done = idx < pending.activeStepIdx;
@@ -970,14 +970,14 @@ export default function AgentPage() {
                         key={step}
                         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
                           done
-                            ? "border-white/[0.08] bg-white/[0.03] text-[#A1A0AE]"
-                            : "border-violet-400/30 bg-violet-500/10 text-white"
+                            ? "border-line bg-panel text-fg-muted dark:bg-white/[0.03]"
+                            : "border-violet-500/35 bg-violet-500/10 text-fg"
                         }`}
                       >
                         {done ? (
-                          <span className="text-emerald-400">✓</span>
+                          <span className="text-up">✓</span>
                         ) : active ? (
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-400" />
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-500 dark:bg-violet-400" />
                         ) : null}
                         <span>{done ? step.replace(/…$/, "") : step}</span>
                       </span>
@@ -986,15 +986,15 @@ export default function AgentPage() {
                 </div>
 
                 {pending.phase === "streaming" && pending.streamingText ? (
-                  <p className="leading-relaxed text-white">
+                  <p className="leading-relaxed text-fg">
                     {pending.streamingText}
-                    <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-white/75 align-middle" />
+                    <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-fg/75 align-middle" />
                   </p>
                 ) : (
-                  <div className="inline-flex items-center gap-1.5 text-xs text-[#A1A0AE]">
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#A1A0AE]" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#A1A0AE] [animation-delay:120ms]" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#A1A0AE] [animation-delay:240ms]" />
+                  <div className="inline-flex items-center gap-1.5 text-xs text-fg-muted">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-fg-muted" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-fg-muted [animation-delay:120ms]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-fg-muted [animation-delay:240ms]" />
                   </div>
                 )}
               </div>
@@ -1005,7 +1005,7 @@ export default function AgentPage() {
         </div>
 
         {/* Bottom Quick Chips & Composer */}
-        <div className="border-t border-white/[0.06] bg-[#0D0D12] p-3.5 sm:p-4 space-y-3">
+        <div className="border-t border-line bg-panel-2/40 p-3.5 sm:p-4 space-y-3 dark:bg-[#0D0D12]">
           <div className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5">
             {QUICK_PROMPTS.map((chip) => (
               <button
@@ -1013,7 +1013,7 @@ export default function AgentPage() {
                 type="button"
                 disabled={!!pending}
                 onClick={() => sendMessage(chip)}
-                className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.08] bg-[#121218] px-3 py-1.5 text-xs font-medium text-[#A1A0AE] transition hover:border-white/[0.2] hover:text-white disabled:opacity-50 cursor-pointer"
+                className="shrink-0 whitespace-nowrap rounded-full border border-line bg-panel px-3 py-1.5 text-xs font-medium text-fg-muted transition hover:border-slate-300 hover:text-fg disabled:opacity-50 dark:bg-[#121218] dark:hover:border-white/[0.2] cursor-pointer"
               >
                 {chip}
               </button>
@@ -1043,7 +1043,7 @@ export default function AgentPage() {
             <button
               type="submit"
               disabled={!input.trim() || !!pending}
-              className="inline-flex h-[44px] shrink-0 items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-[#07060A] transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              className="inline-flex h-[44px] shrink-0 items-center justify-center rounded-xl bg-[#0F172A] px-5 text-sm font-semibold text-white transition hover:bg-[#1E293B] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90 cursor-pointer"
             >
               Send
             </button>
@@ -1066,78 +1066,78 @@ function TradeSetupCard({
 }) {
   const isLong = setup.side === "long";
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0B0F]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
+    <div className="overflow-hidden rounded-xl border border-line bg-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel-2/60 px-3.5 py-2.5 dark:bg-white/[0.02]">
         <div className="flex items-center gap-2">
           <PairLogo logo={setup.logo} symbol={setup.base} padded={setup.logoPadded} size={22} />
-          <span className="font-display text-sm font-bold text-white">{setup.pair}</span>
+          <span className="font-display text-sm font-bold text-fg">{setup.pair}</span>
           <span
             className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
-              isLong ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
+              isLong ? "bg-emerald-500/15 text-up" : "bg-rose-500/15 text-down"
             }`}
           >
             {setup.side} {setup.suggestedLeverage}x
           </span>
-          <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[#A1A0AE]">
+          <span className="rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[10px] text-fg-muted">
             R:R {setup.riskReward}
           </span>
         </div>
 
-        <span className="font-mono text-[11px] text-[#686778]">
+        <span className="font-mono text-[11px] text-fg-subtle">
           8h FR{" "}
-          <strong className={setup.fundingRate8h >= 0 ? "text-emerald-400" : "text-rose-400"}>
+          <strong className={setup.fundingRate8h >= 0 ? "text-up" : "text-down"}>
             {setup.fundingRate8h >= 0 ? "+" : ""}
             {setup.fundingRate8h.toFixed(4)}%
           </strong>
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-px bg-white/[0.05] sm:grid-cols-4 font-mono text-xs">
-        <div className="bg-[#0B0B0F] p-3">
-          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#686778]">
+      <div className="grid grid-cols-2 divide-x divide-y divide-line sm:grid-cols-4 sm:divide-y-0 font-mono text-xs">
+        <div className="bg-panel p-3">
+          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
             Entry Zone
           </div>
-          <div className="mt-1 font-semibold text-white">{setup.entryZone}</div>
+          <div className="mt-1 font-semibold text-fg">{setup.entryZone}</div>
         </div>
-        <div className="bg-[#0B0B0F] p-3">
-          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#686778]">
+        <div className="bg-panel p-3">
+          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
             TP1 / TP2
           </div>
-          <div className="mt-1 font-semibold text-emerald-400">
+          <div className="mt-1 font-semibold text-up">
             ${fmtPrice(setup.tp1, setup.priceDecimals)} / ${fmtPrice(setup.tp2, setup.priceDecimals)}
           </div>
         </div>
-        <div className="bg-[#0B0B0F] p-3">
-          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#686778]">
+        <div className="bg-panel p-3">
+          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
             Stop Loss
           </div>
-          <div className="mt-1 font-semibold text-rose-400">
+          <div className="mt-1 font-semibold text-down">
             ${fmtPrice(setup.stopLoss, setup.priceDecimals)}
           </div>
         </div>
-        <div className="bg-[#0B0B0F] p-3">
-          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#686778]">
+        <div className="bg-panel p-3">
+          <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
             Est. Liq ({setup.suggestedLeverage}x)
           </div>
-          <div className="mt-1 font-semibold text-amber-300">
+          <div className="mt-1 font-semibold text-amber-600 dark:text-amber-300">
             ${fmtPrice(setup.estLiqPrice, setup.priceDecimals)}
           </div>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-3.5 py-2.5">
-        <span className="text-[11px] text-[#A1A0AE]">{setup.regimeNote}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3.5 py-2.5">
+        <span className="text-[11px] text-fg-muted">{setup.regimeNote}</span>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onCopy}
-            className="rounded-full border border-white/[0.1] bg-white/[0.03] px-3 py-1 text-xs font-medium text-[#D4D3DC] transition hover:border-white/[0.24] hover:text-white cursor-pointer"
+            className="rounded-full border border-line bg-panel-2 px-3 py-1 text-xs font-medium text-fg transition hover:border-slate-300 dark:bg-white/[0.03] dark:hover:border-white/[0.24] cursor-pointer"
           >
             {copied ? "Copied ✓" : "Copy setup"}
           </button>
           <Link
             href={setup.href}
-            className="inline-flex items-center justify-center rounded-full bg-white px-3.5 py-1 text-xs font-semibold text-[#07060A] transition hover:bg-white/90"
+            className="inline-flex items-center justify-center rounded-full bg-[#0F172A] px-3.5 py-1 text-xs font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90"
           >
             Trade {setup.pair} →
           </Link>
@@ -1160,15 +1160,15 @@ function MarketSnapshotCard({
   isLive?: boolean;
 }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0B0F]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.02] px-3.5 py-2">
+    <div className="overflow-hidden rounded-xl border border-line bg-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel-2/60 px-3.5 py-2 dark:bg-white/[0.02]">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-white">{snapshot.title}</span>
+          <span className="text-xs font-bold text-fg">{snapshot.title}</span>
           {liveLabel && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#D4D3DC]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-line bg-panel px-2 py-0.5 text-[10px] font-medium text-fg-muted">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  isLive ? "bg-emerald-400" : "bg-[#A1A0AE]"
+                  isLive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-fg-subtle"
                 }`}
               />
               {liveLabel}
@@ -1178,28 +1178,28 @@ function MarketSnapshotCard({
         {snapshot.action && (
           <Link
             href={snapshot.action.href}
-            className="text-xs font-semibold text-[#D4D3DC] transition hover:text-white hover:underline"
+            className="text-xs font-semibold text-fg-muted transition hover:text-fg hover:underline"
           >
             {snapshot.action.label}
           </Link>
         )}
       </div>
 
-      <div className="divide-y divide-white/[0.05]">
+      <div className="divide-y divide-line">
         {rows.map((row) => {
           const up = row.change24h >= 0;
           return (
             <Link
               key={row.id}
               href={row.href}
-              className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs transition hover:bg-white/[0.03]"
+              className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs transition hover:bg-panel-2/60 dark:hover:bg-white/[0.03]"
             >
               <div className="flex min-w-0 items-center gap-2.5">
                 <PairLogo logo={row.logo} symbol={row.symbol} padded={row.logoPadded} size={22} />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="truncate font-semibold text-white">{row.pair}</span>
-                    <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[#A1A0AE]">
+                    <span className="truncate font-semibold text-fg">{row.pair}</span>
+                    <span className="rounded border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] text-fg-muted">
                       {row.badge}
                     </span>
                   </div>
@@ -1208,19 +1208,19 @@ function MarketSnapshotCard({
 
               <div className="flex shrink-0 items-center gap-3 sm:gap-4 font-mono">
                 <div className="text-right">
-                  <div className="font-semibold text-white">{row.priceText}</div>
-                  <div className={`text-[11px] font-semibold ${up ? "text-emerald-400" : "text-rose-400"}`}>
+                  <div className="font-semibold text-fg">{row.priceText}</div>
+                  <div className={`text-[11px] font-semibold ${up ? "text-up" : "text-down"}`}>
                     {up ? "+" : ""}
                     {row.change24h.toFixed(2)}%
                   </div>
                 </div>
                 <div className="hidden text-right sm:block">
-                  <div className="text-[#D4D3DC]">{row.volumeText}</div>
-                  <div className="text-[10px] text-[#686778]">24h Vol</div>
+                  <div className="text-fg-muted">{row.volumeText}</div>
+                  <div className="text-[10px] text-fg-subtle">24h Vol</div>
                 </div>
                 <div className="text-right">
-                  <div className="text-[#D4D3DC]">{row.secondaryMetricValue}</div>
-                  <div className="text-[10px] text-[#686778]">{row.secondaryMetricLabel}</div>
+                  <div className="text-fg-muted">{row.secondaryMetricValue}</div>
+                  <div className="text-[10px] text-fg-subtle">{row.secondaryMetricLabel}</div>
                 </div>
               </div>
             </Link>
@@ -1258,12 +1258,12 @@ function RiskCalculatorCard({ preset }: { preset: RiskCalcPreset }) {
   const leverageChoices = [2, 5, 10, 20].filter((l) => l <= preset.maxLeverage);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-3.5 space-y-3">
+    <div className="overflow-hidden rounded-xl border border-line bg-panel p-3.5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-bold text-white">
+        <span className="text-xs font-bold text-fg">
           Position &amp; Risk Calculator · {preset.pair}
         </span>
-        <span className="font-mono text-[11px] text-[#686778]">
+        <span className="font-mono text-[11px] text-fg-subtle">
           Stop distance {(stopDistPct * 100).toFixed(1)}%
         </span>
       </div>
@@ -1271,7 +1271,7 @@ function RiskCalculatorCard({ preset }: { preset: RiskCalcPreset }) {
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
         {/* Account Size */}
         <div className="space-y-1.5">
-          <div className="text-[11px] font-medium text-[#A1A0AE]">Account Size (USD)</div>
+          <div className="text-[11px] font-medium text-fg-muted">Account Size (USD)</div>
           <div className="grid grid-cols-4 gap-1">
             {[1_000, 5_000, 10_000, 25_000].map((amt) => (
               <button
@@ -1280,8 +1280,8 @@ function RiskCalculatorCard({ preset }: { preset: RiskCalcPreset }) {
                 onClick={() => setAccountUsd(amt)}
                 className={`rounded-lg border py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
                   accountUsd === amt
-                    ? "border-white bg-white text-[#07060A]"
-                    : "border-white/[0.08] bg-[#121218] text-[#A1A0AE] hover:text-white"
+                    ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-white dark:bg-white dark:text-[#07060A]"
+                    : "border-line bg-panel-2 text-fg-muted hover:text-fg"
                 }`}
               >
                 ${amt / 1000}K
@@ -1292,7 +1292,7 @@ function RiskCalculatorCard({ preset }: { preset: RiskCalcPreset }) {
 
         {/* Risk % */}
         <div className="space-y-1.5">
-          <div className="text-[11px] font-medium text-[#A1A0AE]">Risk per Trade</div>
+          <div className="text-[11px] font-medium text-fg-muted">Risk per Trade</div>
           <div className="grid grid-cols-4 gap-1">
             {[0.5, 1, 2, 3].map((r) => (
               <button
@@ -1301,8 +1301,8 @@ function RiskCalculatorCard({ preset }: { preset: RiskCalcPreset }) {
                 onClick={() => setRiskPct(r)}
                 className={`rounded-lg border py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
                   riskPct === r
-                    ? "border-white bg-white text-[#07060A]"
-                    : "border-white/[0.08] bg-[#121218] text-[#A1A0AE] hover:text-white"
+                    ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-white dark:bg-white dark:text-[#07060A]"
+                    : "border-line bg-panel-2 text-fg-muted hover:text-fg"
                 }`}
               >
                 {r}%
@@ -1313,7 +1313,7 @@ function RiskCalculatorCard({ preset }: { preset: RiskCalcPreset }) {
 
         {/* Leverage */}
         <div className="space-y-1.5">
-          <div className="text-[11px] font-medium text-[#A1A0AE]">Leverage</div>
+          <div className="text-[11px] font-medium text-fg-muted">Leverage</div>
           <div className="grid grid-cols-4 gap-1">
             {leverageChoices.map((lev) => (
               <button
@@ -1322,8 +1322,8 @@ function RiskCalculatorCard({ preset }: { preset: RiskCalcPreset }) {
                 onClick={() => setLeverage(lev)}
                 className={`rounded-lg border py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
                   leverage === lev
-                    ? "border-white bg-white text-[#07060A]"
-                    : "border-white/[0.08] bg-[#121218] text-[#A1A0AE] hover:text-white"
+                    ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-white dark:bg-white dark:text-[#07060A]"
+                    : "border-line bg-panel-2 text-fg-muted hover:text-fg"
                 }`}
               >
                 {lev}x
@@ -1334,29 +1334,29 @@ function RiskCalculatorCard({ preset }: { preset: RiskCalcPreset }) {
       </div>
 
       {/* Live Computed Risk Output */}
-      <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/[0.06] bg-[#121218] p-2.5 sm:grid-cols-4 font-mono text-xs">
+      <div className="grid grid-cols-2 gap-2 rounded-lg border border-line bg-panel-2/70 p-2.5 sm:grid-cols-4 font-mono text-xs">
         <div>
-          <div className="font-sans text-[10px] text-[#686778]">Max Risk</div>
-          <div className="mt-0.5 font-semibold text-rose-400">${fmtPrice(maxRiskUsd, 2)}</div>
+          <div className="font-sans text-[10px] text-fg-subtle">Max Risk</div>
+          <div className="mt-0.5 font-semibold text-down">${fmtPrice(maxRiskUsd, 2)}</div>
         </div>
         <div>
-          <div className="font-sans text-[10px] text-[#686778]">
+          <div className="font-sans text-[10px] text-fg-subtle">
             Suggested Size {capped ? "(Max Lev)" : ""}
           </div>
-          <div className="mt-0.5 font-semibold text-white">
+          <div className="mt-0.5 font-semibold text-fg">
             ${fmtPrice(positionUsd, 0)}
-            <span className="ml-1 text-[10px] font-normal text-[#A1A0AE]">
+            <span className="ml-1 text-[10px] font-normal text-fg-muted">
               ({positionBase.toFixed(preset.entryPrice > 1000 ? 3 : 1)} {preset.base})
             </span>
           </div>
         </div>
         <div>
-          <div className="font-sans text-[10px] text-[#686778]">Req. Margin</div>
-          <div className="mt-0.5 font-semibold text-[#D4D3DC]">${fmtPrice(requiredMargin, 2)}</div>
+          <div className="font-sans text-[10px] text-fg-subtle">Req. Margin</div>
+          <div className="mt-0.5 font-semibold text-fg-muted">${fmtPrice(requiredMargin, 2)}</div>
         </div>
         <div>
-          <div className="font-sans text-[10px] text-[#686778]">Est. Liq ({leverage}x)</div>
-          <div className="mt-0.5 font-semibold text-amber-300">
+          <div className="font-sans text-[10px] text-fg-subtle">Est. Liq ({leverage}x)</div>
+          <div className="mt-0.5 font-semibold text-amber-600 dark:text-amber-300">
             ${fmtPrice(estLiq, preset.priceDecimals)}
           </div>
         </div>

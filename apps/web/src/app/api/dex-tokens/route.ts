@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getAddress, isAddress } from "viem";
 import {
   FALLBACK_INK_DEX_PAIRS,
   filterHiddenDexPairs,
@@ -11,6 +12,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const CACHE_TTL_MS = 60_000;
+const MIN_REFRESH_COOLDOWN_MS = 10_000;
 const STALE_MAX_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 6_000;
 const MAX_PAIRS = 14;
@@ -84,6 +86,28 @@ function toNum(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function cleanText(v: unknown, maxLen: number): string {
+  if (typeof v !== "string") return "";
+  return v.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, maxLen);
+}
+
+function safeHttpsUrl(v: unknown): string | undefined {
+  if (typeof v !== "string" || !v.trim()) return undefined;
+  try {
+    const u = new URL(v.trim());
+    return u.protocol === "https:" ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeEvmAddress(v: unknown): string {
+  if (typeof v !== "string") return "";
+  const trimmed = v.trim();
+  if (!isAddress(trimmed)) return "";
+  return getAddress(trimmed);
+}
+
 async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
   const payload = await fetchJsonWithTimeout<GeckoPoolsPayload>(
     "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&page=1",
@@ -110,8 +134,8 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
 
   for (const pool of payload.data) {
     const attrs = pool.attributes;
-    if (!attrs?.address) continue;
-    const pairAddress = attrs.address;
+    const pairAddress = normalizeEvmAddress(attrs?.address);
+    if (!attrs || !pairAddress) continue;
     const pairKey = pairAddress.toLowerCase();
     if (seenPairs.has(pairKey)) continue;
 
@@ -126,18 +150,18 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
 
     const baseMeta = tokensById.get(baseId);
     const quoteMeta = tokensById.get(quoteId);
-    const rawNameParts = (attrs.name ?? "").split("/").map((s) => s.trim());
+    const rawNameParts = cleanText(attrs.name, 96).split("/").map((s) => s.trim());
 
-    const baseSymbol = (baseMeta?.symbol || rawNameParts[0] || "").replace(/\s+\d+(\.\d+)?%$/, "").trim();
-    const quoteSymbol = (quoteMeta?.symbol || rawNameParts[1] || "USDC").replace(/\s+\d+(\.\d+)?%$/, "").trim();
+    const baseSymbol = cleanText((baseMeta?.symbol || rawNameParts[0] || "").replace(/\s+\d+(\.\d+)?%$/, ""), 24);
+    const quoteSymbol = cleanText((quoteMeta?.symbol || rawNameParts[1] || "USDC").replace(/\s+\d+(\.\d+)?%$/, ""), 24);
     if (!baseSymbol || !quoteSymbol) continue;
 
-    const baseAddress = baseMeta?.address || baseId.replace(/^ink_/i, "");
-    const quoteAddress = quoteMeta?.address || quoteId.replace(/^ink_/i, "");
-    const dexName = formatDexName(dexById.get(dexId) || dexId);
+    const baseAddress = normalizeEvmAddress(baseMeta?.address || baseId.replace(/^ink_/i, ""));
+    const quoteAddress = normalizeEvmAddress(quoteMeta?.address || quoteId.replace(/^ink_/i, ""));
+    const dexName = cleanText(formatDexName(dexById.get(dexId) || dexId), 32);
     const logoMeta = resolveDexSymbolLogo(baseSymbol, baseMeta?.image_url);
-    const buys = attrs.transactions?.h24?.buys ?? 0;
-    const sells = attrs.transactions?.h24?.sells ?? 0;
+    const buys = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.buys)));
+    const sells = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.sells)));
 
     seenPairs.add(pairKey);
     out.push({
@@ -145,7 +169,7 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       pair: `${baseSymbol} / ${quoteSymbol}`,
       baseSymbol,
       quoteSymbol,
-      baseName: baseMeta?.name || baseSymbol,
+      baseName: cleanText(baseMeta?.name, 64) || baseSymbol,
       baseAddress,
       quoteAddress,
       pairAddress,
@@ -198,7 +222,7 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
 
   for (const item of payload) {
     if (item.chainId?.toLowerCase() !== "ink") continue;
-    const pairAddress = item.pairAddress;
+    const pairAddress = normalizeEvmAddress(item.pairAddress);
     if (!pairAddress) continue;
     const pairKey = pairAddress.toLowerCase();
     if (seenPairs.has(pairKey)) continue;
@@ -206,15 +230,15 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
     const priceUsd = toNum(item.priceUsd);
     const liquidityUsd = toNum(item.liquidity?.usd);
     const volume24hUsd = toNum(item.volume?.h24);
-    const baseSymbol = item.baseToken?.symbol?.trim() ?? "";
-    const quoteSymbol = item.quoteToken?.symbol?.trim() ?? "";
+    const baseSymbol = cleanText(item.baseToken?.symbol, 24);
+    const quoteSymbol = cleanText(item.quoteToken?.symbol, 24);
     if (priceUsd <= 0 || !baseSymbol || !quoteSymbol || (liquidityUsd < 1_000 && volume24hUsd < 500)) {
       continue;
     }
 
     const logoMeta = resolveDexSymbolLogo(baseSymbol, item.info?.imageUrl);
-    const buys = item.txns?.h24?.buys ?? 0;
-    const sells = item.txns?.h24?.sells ?? 0;
+    const buys = Math.max(0, Math.floor(toNum(item.txns?.h24?.buys)));
+    const sells = Math.max(0, Math.floor(toNum(item.txns?.h24?.sells)));
 
     seenPairs.add(pairKey);
     out.push({
@@ -222,11 +246,11 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
       pair: `${baseSymbol} / ${quoteSymbol}`,
       baseSymbol,
       quoteSymbol,
-      baseName: item.baseToken?.name || baseSymbol,
-      baseAddress: item.baseToken?.address || "",
-      quoteAddress: item.quoteToken?.address || "",
+      baseName: cleanText(item.baseToken?.name, 64) || baseSymbol,
+      baseAddress: normalizeEvmAddress(item.baseToken?.address),
+      quoteAddress: normalizeEvmAddress(item.quoteToken?.address),
       pairAddress,
-      dexName: formatDexName(item.dexId || "Ink DEX"),
+      dexName: cleanText(formatDexName(item.dexId || "Ink DEX"), 32),
       priceUsd,
       change24h: toNum(item.priceChange?.h24),
       volume24hUsd,
@@ -236,7 +260,7 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
       explorerUrl: `https://explorer.inkonchain.com/address/${pairAddress}`,
-      dexUrl: item.url,
+      dexUrl: safeHttpsUrl(item.url),
       source: "dexscreener",
     });
   }
@@ -249,8 +273,10 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
 export async function GET(req: NextRequest) {
   const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
   const now = Date.now();
+  const cacheAge = now - cachedAt;
 
-  if (!forceRefresh && cachedResponse && now - cachedAt < CACHE_TTL_MS) {
+  // Enforce TTL normally and a minimum cooldown even on `?refresh=1` to protect upstream rate limits
+  if (cachedResponse && (cacheAge < MIN_REFRESH_COOLDOWN_MS || (!forceRefresh && cacheAge < CACHE_TTL_MS))) {
     return NextResponse.json(cachedResponse, {
       headers: { "Cache-Control": "public, s-maxage=45, stale-while-revalidate=120" },
     });

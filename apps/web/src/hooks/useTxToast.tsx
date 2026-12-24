@@ -11,7 +11,7 @@ function ExplorerLink({ chainId, hash }: { chainId: SupportedChainId; hash: Hash
     <a
       href={explorerTx(chainId, hash)}
       target="_blank"
-      rel="noreferrer"
+      rel="noopener noreferrer"
       className="underline text-ink-600 hover:text-ink-500 dark:text-ink-300 dark:hover:text-white"
     >
       View on explorer ↗

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   fmtPrice,
   type MarketTimeframe,
@@ -34,6 +34,8 @@ export function ShowcaseMarketChart({
   onTimeframeChange,
   markPrice,
 }: Props) {
+  const uid = useId().replace(/:/g, "");
+  const areaGradId = `showcaseAreaGrad-${uid}`;
   const [chartType, setChartType] = useState<"candles" | "area">("candles");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -94,9 +96,9 @@ export function ShowcaseMarketChart({
   const currentLinePrice = markPrice ?? last?.close ?? 0;
 
   return (
-    <div className="flex flex-col rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-3.5 sm:p-4">
+    <div className="flex flex-col rounded-2xl border border-line bg-panel p-3.5 sm:p-4">
       {/* Toolbar: Timeframes + Chart Type */}
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
         <div className="flex flex-wrap items-center gap-1">
           {TIMEFRAMES.map((tf) => {
             const selected = timeframe === tf;
@@ -107,8 +109,8 @@ export function ShowcaseMarketChart({
                 onClick={() => onTimeframeChange(tf)}
                 className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition cursor-pointer ${
                   selected
-                    ? "bg-white/[0.1] text-white"
-                    : "text-[#A1A0AE] hover:bg-white/[0.04] hover:text-white"
+                    ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
+                    : "text-fg-muted hover:bg-panel-2 hover:text-fg"
                 }`}
               >
                 {tf}
@@ -117,14 +119,14 @@ export function ShowcaseMarketChart({
           })}
         </div>
 
-        <div className="inline-flex items-center rounded-lg border border-white/[0.08] bg-[#121218] p-0.5 text-xs font-semibold">
+        <div className="inline-flex items-center rounded-lg border border-line bg-panel-2 p-0.5 text-xs font-semibold">
           <button
             type="button"
             onClick={() => setChartType("candles")}
             className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
               chartType === "candles"
-                ? "bg-white text-[#07060A]"
-                : "text-[#A1A0AE] hover:text-white"
+                ? "bg-[#0F172A] text-white dark:bg-white dark:text-[#07060A]"
+                : "text-fg-muted hover:text-fg"
             }`}
           >
             Candles
@@ -134,8 +136,8 @@ export function ShowcaseMarketChart({
             onClick={() => setChartType("area")}
             className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
               chartType === "area"
-                ? "bg-white text-[#07060A]"
-                : "text-[#A1A0AE] hover:text-white"
+                ? "bg-[#0F172A] text-white dark:bg-white dark:text-[#07060A]"
+                : "text-fg-muted hover:text-fg"
             }`}
           >
             Area
@@ -145,7 +147,7 @@ export function ShowcaseMarketChart({
 
       {/* OHLCV Header Strip */}
       {active && (
-        <div className="mb-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 font-mono text-[11px] sm:text-xs">
+        <div className="mb-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 font-mono tabular-nums text-[11px] sm:text-xs">
           <span className="font-bold text-fg">{pair}</span>
           <span className="text-fg-subtle">{active.label}</span>
           <span className="text-fg-muted">
@@ -175,7 +177,7 @@ export function ShowcaseMarketChart({
         aria-label={`${pair} ${timeframe} market chart`}
       >
         <defs>
-          <linearGradient id="showcaseAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#8F3BFF" stopOpacity="0.38" />
             <stop offset="100%" stopColor="#5A189A" stopOpacity="0.01" />
           </linearGradient>
@@ -238,7 +240,7 @@ export function ShowcaseMarketChart({
         {/* Price Series: Candles OR Area */}
         {chartType === "area" ? (
           <>
-            {areaFill && <path d={areaFill} fill="url(#showcaseAreaGrad)" />}
+            {areaFill && <path d={areaFill} fill={`url(#${areaGradId})`} />}
             {areaLine && (
               <path
                 d={areaLine}

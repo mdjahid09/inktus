@@ -458,7 +458,7 @@ function PortfolioContent() {
               >
                 {copied ? "✓ Copied" : "Copy Address"}
               </button>
-              <a href={explorerAddress(chainId, address)} target="_blank" rel="noreferrer" className="chip">
+              <a href={explorerAddress(chainId, address)} target="_blank" rel="noopener noreferrer" className="chip">
                 Explorer ↗
               </a>
               <span className="rounded-xl border border-line bg-panel-2 px-3 py-1.5 text-xs font-semibold text-fg-muted">
@@ -588,7 +588,7 @@ function PortfolioContent() {
             <a
               href={explorerAddress(chainId, v4.taxHook)}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="font-mono text-xs text-ink-600 hover:underline dark:text-ink-300"
             >
               Hook {shortAddress(v4.taxHook, 4)} ↗
@@ -762,7 +762,7 @@ function PortfolioContent() {
                             <a
                               href={explorerAddress(chainId, tx.to)}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="text-fg-muted hover:text-ink-600 dark:hover:text-ink-300"
                             >
                               {labelKnownContract(tx.to)}
@@ -794,7 +794,7 @@ function PortfolioContent() {
                           <a
                             href={explorerTx(chainId, tx.hash)}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-medium text-fg-muted transition hover:border-ink-500/60 hover:text-fg"
                           >
                             Tx ↗
@@ -946,7 +946,7 @@ function PortfolioContent() {
                             <a
                               href={explorerAddress(chainId, tk.address)}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="text-xs text-ink-600 hover:underline dark:text-ink-300"
                             >
                               Explorer ↗

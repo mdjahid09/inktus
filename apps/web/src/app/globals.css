@@ -22,15 +22,35 @@
   --color-fg-muted: var(--text-secondary);
   --color-fg-subtle: var(--text-muted);
 
-  --color-up: #10b981;
-  --color-down: #f43f5e;
+  --color-up: var(--pnl-up);
+  --color-down: var(--pnl-down);
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
   --font-display: var(--font-nunito), "Nunito", ui-rounded, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-/* Inktus Minimal Institutional Dark Palette */
-:root,
+/* Light Mode — Crisp Institutional Palette */
+:root {
+  color-scheme: light;
+  --bg-surface: #f8f9fb;
+  --bg-panel: #ffffff;
+  --bg-panel-2: #f1f5f9;
+  --border-line: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #7c3aed;
+  --accent-strong: #6d28d9;
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
+  --pnl-up: #059669;
+  --pnl-down: #e11d48;
+  --slider-thumb-bg: #0f172a;
+  --slider-thumb-ring: #ffffff;
+  --slider-track-rest: #cbd5e1;
+  --slider-track-fill: #0f172a;
+}
+
+/* Dark Mode (Default) — Minimal Dark Ink-Wash Palette */
 .dark {
   color-scheme: dark;
   --bg-surface: #07060a;
@@ -43,8 +63,12 @@
   --accent: #8b5cf6;
   --accent-strong: #7c3aed;
   --card-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
-  --color-up: #10b981;
-  --color-down: #f43f5e;
+  --pnl-up: #10b981;
+  --pnl-down: #f43f5e;
+  --slider-thumb-bg: #ffffff;
+  --slider-thumb-ring: #0b0b0f;
+  --slider-track-rest: rgba(255, 255, 255, 0.12);
+  --slider-track-fill: rgba(255, 255, 255, 0.85);
 }
 
 /* Device-adaptive root typography scale */
@@ -52,7 +76,7 @@ html {
   scroll-behavior: smooth;
   font-size: 15.5px;
   overflow-x: clip;
-  background-color: #07060a;
+  background-color: var(--bg-surface);
 }
 
 @media (min-width: 640px) {
@@ -80,15 +104,21 @@ html {
 }
 
 body {
+  background-color: var(--bg-surface);
+  background-image:
+    radial-gradient(ellipse 75% 42% at 50% -10%, rgba(124, 58, 237, 0.06), transparent 65%);
+  background-attachment: fixed;
+  color: var(--text-primary);
+  min-height: 100vh;
+  overflow-x: clip;
+}
+
+.dark body {
   background-color: #07060a;
   background-image:
     radial-gradient(ellipse 75% 48% at 50% -12%, rgba(76, 36, 118, 0.28), transparent 65%),
     radial-gradient(ellipse 50% 42% at 15% 18%, rgba(56, 22, 82, 0.22), transparent 62%),
     radial-gradient(ellipse 52% 40% at 86% 14%, rgba(64, 28, 102, 0.18), transparent 62%);
-  background-attachment: fixed;
-  color: var(--text-primary);
-  min-height: 100vh;
-  overflow-x: clip;
 }
 
 @layer base {
@@ -112,7 +142,7 @@ body {
 .animate-marquee {
   display: flex;
   width: max-content;
-  animation: marquee 46s linear infinite;
+  animation: marquee 56s linear infinite;
 }
 
 .animate-marquee:hover {
@@ -127,7 +157,7 @@ body {
   display: none;
 }
 
-/* Understated dark range slider */
+/* Understated adaptive range slider */
 .ink-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -142,9 +172,9 @@ body {
   width: 16px;
   height: 16px;
   border-radius: 9999px;
-  background: #ffffff;
-  border: 2px solid #0b0b0f;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  background: var(--slider-thumb-bg);
+  border: 2px solid var(--slider-thumb-ring);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   cursor: pointer;
   transition: transform 120ms ease;
 }
@@ -157,9 +187,9 @@ body {
   width: 16px;
   height: 16px;
   border-radius: 9999px;
-  background: #ffffff;
-  border: 2px solid #0b0b0f;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  background: var(--slider-thumb-bg);
+  border: 2px solid var(--slider-thumb-ring);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
 
@@ -168,19 +198,24 @@ body {
   position: relative;
   border-radius: 1.5rem;
   padding: 1px;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.12), rgba(15, 23, 42, 0.04));
+  box-shadow: 0 20px 56px -12px rgba(15, 23, 42, 0.16);
+}
+
+.dark .ink-fluid-shell {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
   box-shadow: 0 20px 56px -12px rgba(0, 0, 0, 0.72);
 }
 
 @utility card {
   border-radius: 1rem;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background-color: #0b0b0f;
+  border: 1px solid var(--border-line);
+  background-color: var(--bg-panel);
   box-shadow: var(--card-shadow);
 }
 
 @utility input {
-  @apply w-full rounded-xl border border-white/[0.1] bg-[#121218] px-3.5 py-2.5 text-sm sm:text-base text-white placeholder:text-[#686778] outline-none transition focus:border-white/25 focus:ring-2 focus:ring-white/10;
+  @apply w-full rounded-xl border border-line bg-panel-2 px-3.5 py-2.5 text-sm sm:text-base text-fg placeholder:text-fg-subtle outline-none transition focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10 dark:focus:border-white/25 dark:focus:ring-white/10;
 }
 
 @utility btn {
@@ -188,21 +223,21 @@ body {
 }
 
 @utility btn-primary {
-  @apply btn bg-white text-[#07060A] hover:bg-white/90;
+  @apply btn bg-[#0F172A] text-white hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90;
 }
 
 @utility btn-ghost {
-  @apply btn border border-white/[0.12] bg-white/[0.03] text-white hover:border-white/[0.22] hover:bg-white/[0.07];
+  @apply btn border border-line bg-panel text-fg hover:border-slate-300 hover:bg-panel-2 dark:border-white/[0.12] dark:bg-white/[0.03] dark:hover:border-white/[0.22] dark:hover:bg-white/[0.07];
 }
 
 @utility chip {
-  @apply inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#121218] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#A1A0AE] transition cursor-pointer hover:border-white/[0.18] hover:text-white;
+  @apply inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel-2 px-3.5 py-2 text-xs sm:text-sm font-semibold text-fg-muted transition cursor-pointer hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.18];
 }
 
 @utility chip-active {
-  @apply border-white/[0.2] bg-white/[0.1] text-white;
+  @apply border-slate-900 bg-slate-900 text-white dark:border-white/[0.2] dark:bg-white/[0.1] dark:text-white;
 }
 
 @utility label {
-  @apply mb-1.5 block text-xs sm:text-sm font-semibold uppercase tracking-wide text-[#A1A0AE];
+  @apply mb-1.5 block text-xs sm:text-sm font-semibold uppercase tracking-wide text-fg-muted;
 }

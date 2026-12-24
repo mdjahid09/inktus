@@ -17,7 +17,9 @@ export function useWalletTelemetry(address: Address | undefined, chainId: Suppor
     refetchInterval: 4_000,
     retry: 1,
     queryFn: async () => {
-      const res = await fetch(`/api/wallet?address=${address}&chainId=${chainId}`);
+      const res = await fetch(`/api/wallet?address=${address}&chainId=${chainId}`, {
+        signal: AbortSignal.timeout(8_000),
+      });
       if (!res.ok) throw new Error(`Wallet telemetry error (${res.status})`);
       return (await res.json()) as WalletTelemetry;
     },
