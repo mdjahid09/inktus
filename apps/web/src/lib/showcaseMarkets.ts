@@ -25,20 +25,17 @@ export interface ShowcaseTrade {
   time: string;
 }
 
-export interface SpotMarket {
+export interface SpotMarketMeta {
   id: string;
   pair: string;
   base: string;
   quote: string;
+  /** Canonical symbol key in `/api/prices` (e.g. "ETH", "BTC", "HYPE", "NVDA", "SPY", "TSLA"). */
+  priceKey: string;
   name: string;
   category: "Crypto" | "xStocks";
   logo: string;
   logoPadded?: boolean;
-  price: number;
-  change24h: number;
-  high24h: number;
-  low24h: number;
-  volume24hUsd: number;
   tickSize: number;
   sizeDecimals: number;
   priceDecimals: number;
@@ -46,22 +43,25 @@ export interface SpotMarket {
   seed: number;
 }
 
-export interface PerpMarket {
+export interface SpotMarket extends SpotMarketMeta {
+  price: number | null;
+  change24h: number | null;
+  high24h: number | null;
+  low24h: number | null;
+  volume24hUsd: number | null;
+  priceSource?: "hyperliquid" | "pyth";
+}
+
+export interface PerpMarketMeta {
   id: string;
   pair: string;
   base: string;
+  /** Canonical symbol key in `/api/prices`. */
+  priceKey: string;
   name: string;
   category: "Crypto" | "xStocks";
   logo?: string;
   logoPadded?: boolean;
-  markPrice: number;
-  indexPrice: number;
-  change24h: number;
-  high24h: number;
-  low24h: number;
-  volume24hUsd: number;
-  openInterestUsd: number;
-  fundingRate8h: number; // percent, e.g. 0.0108 => +0.0108%
   maxLeverage: number;
   tickSize: number;
   priceDecimals: number;
@@ -69,41 +69,79 @@ export interface PerpMarket {
   seed: number;
 }
 
-export const SPOT_MARKETS: SpotMarket[] = [
+export interface PerpMarket extends PerpMarketMeta {
+  markPrice: number | null;
+  indexPrice: number | null;
+  change24h: number | null;
+  high24h: number | null;
+  low24h: number | null;
+  volume24hUsd: number | null;
+  openInterestUsd: number | null;
+  fundingRate8h: number | null; // percent, e.g. 0.0100 => +0.0100%
+  priceSource?: "hyperliquid" | "pyth";
+}
+
+/**
+ * Static metadata catalog for Ink Spot markets (zero hardcoded prices).
+ * All prices, 24h changes, and volumes hydrate live from `/api/prices`.
+ */
+export const SPOT_MARKETS: SpotMarketMeta[] = [
   {
     id: "eth-usdc",
     pair: "ETH / USDC",
     base: "ETH",
     quote: "USDC",
+    priceKey: "ETH",
     name: "Ether",
     category: "Crypto",
     logo: "/pairs/eth.png",
     logoPadded: true,
-    price: 2642.85,
-    change24h: 4.18,
-    high24h: 2688.4,
-    low24h: 2518.1,
-    volume24hUsd: 48_920_400,
-    tickSize: 0.25,
+    tickSize: 0.1,
     priceDecimals: 2,
     sizeDecimals: 4,
     mockBaseBalance: 3.45,
     seed: 101,
   },
   {
+    id: "kbtc-usdc",
+    pair: "kBTC / USDC",
+    base: "kBTC",
+    quote: "USDC",
+    priceKey: "BTC",
+    name: "Kraken Wrapped Bitcoin",
+    category: "Crypto",
+    logo: "",
+    tickSize: 1,
+    priceDecimals: 1,
+    sizeDecimals: 4,
+    mockBaseBalance: 0.25,
+    seed: 151,
+  },
+  {
+    id: "khype-usdc",
+    pair: "kHYPE / USDC",
+    base: "kHYPE",
+    quote: "USDC",
+    priceKey: "HYPE",
+    name: "Kraken Wrapped HYPE",
+    category: "Crypto",
+    logo: "",
+    tickSize: 0.01,
+    priceDecimals: 2,
+    sizeDecimals: 2,
+    mockBaseBalance: 40,
+    seed: 161,
+  },
+  {
     id: "wnvdax-usdc",
     pair: "wNVDAx / USDC",
     base: "wNVDAx",
     quote: "USDC",
+    priceKey: "NVDA",
     name: "Wrapped NVIDIA",
     category: "xStocks",
     logo: "/pairs/wnvdax.png",
-    price: 144.62,
-    change24h: 3.42,
-    high24h: 147.15,
-    low24h: 138.9,
-    volume24hUsd: 16_480_200,
-    tickSize: 0.02,
+    tickSize: 0.01,
     priceDecimals: 2,
     sizeDecimals: 2,
     mockBaseBalance: 24.5,
@@ -114,15 +152,11 @@ export const SPOT_MARKETS: SpotMarket[] = [
     pair: "wSPYx / USDC",
     base: "wSPYx",
     quote: "USDC",
+    priceKey: "SPY",
     name: "Wrapped S&P 500",
     category: "xStocks",
     logo: "/pairs/wspyx.png",
-    price: 738.4,
-    change24h: 0.86,
-    high24h: 742.1,
-    low24h: 730.25,
-    volume24hUsd: 21_310_800,
-    tickSize: 0.1,
+    tickSize: 0.05,
     priceDecimals: 2,
     sizeDecimals: 3,
     mockBaseBalance: 4.2,
@@ -133,14 +167,10 @@ export const SPOT_MARKETS: SpotMarket[] = [
     pair: "wTSLAx / USDC",
     base: "wTSLAx",
     quote: "USDC",
+    priceKey: "TSLA",
     name: "Wrapped Tesla",
     category: "xStocks",
     logo: "/pairs/wtslax.png",
-    price: 398.15,
-    change24h: -1.64,
-    high24h: 409.5,
-    low24h: 391.2,
-    volume24hUsd: 12_890_000,
     tickSize: 0.05,
     priceDecimals: 2,
     sizeDecimals: 2,
@@ -152,14 +182,10 @@ export const SPOT_MARKETS: SpotMarket[] = [
     pair: "wAAPLx / USDC",
     base: "wAAPLx",
     quote: "USDC",
+    priceKey: "AAPL",
     name: "Wrapped Apple",
     category: "xStocks",
     logo: "/pairs/waaplx.png",
-    price: 340.9,
-    change24h: 1.24,
-    high24h: 343.6,
-    low24h: 335.4,
-    volume24hUsd: 8_420_500,
     tickSize: 0.05,
     priceDecimals: 2,
     sizeDecimals: 2,
@@ -171,15 +197,11 @@ export const SPOT_MARKETS: SpotMarket[] = [
     pair: "wPLTRx / USDC",
     base: "wPLTRx",
     quote: "USDC",
+    priceKey: "PLTR",
     name: "Wrapped Palantir",
     category: "xStocks",
     logo: "/pairs/wpltrx.png",
-    price: 205.35,
-    change24h: 5.71,
-    high24h: 208.9,
-    low24h: 193.2,
-    volume24hUsd: 9_760_300,
-    tickSize: 0.05,
+    tickSize: 0.02,
     priceDecimals: 2,
     sizeDecimals: 2,
     mockBaseBalance: 14.0,
@@ -190,15 +212,11 @@ export const SPOT_MARKETS: SpotMarket[] = [
     pair: "wSPCXx / USDC",
     base: "wSPCXx",
     quote: "USDC",
+    priceKey: "SPCX",
     name: "Wrapped SpaceX",
     category: "xStocks",
     logo: "/pairs/wspcxx.png",
-    price: 154.8,
-    change24h: 2.38,
-    high24h: 157.4,
-    low24h: 150.1,
-    volume24hUsd: 6_140_900,
-    tickSize: 0.05,
+    tickSize: 0.02,
     priceDecimals: 2,
     sizeDecimals: 2,
     mockBaseBalance: 12.0,
@@ -206,25 +224,22 @@ export const SPOT_MARKETS: SpotMarket[] = [
   },
 ];
 
-export const PERP_MARKETS: PerpMarket[] = [
+/**
+ * Static metadata catalog for the 14 Perpetual markets (zero hardcoded prices).
+ * All mark prices, 24h changes, funding rates, open interest, and 24h volumes hydrate live from `/api/prices`.
+ */
+export const PERP_MARKETS: PerpMarketMeta[] = [
   {
     id: "eth-perp",
     pair: "ETH-PERP",
     base: "ETH",
+    priceKey: "ETH",
     name: "Ether Perpetual",
     category: "Crypto",
     logo: "/pairs/eth.png",
     logoPadded: true,
-    markPrice: 2643.1,
-    indexPrice: 2642.85,
-    change24h: 4.21,
-    high24h: 2689.0,
-    low24h: 2516.5,
-    volume24hUsd: 184_600_000,
-    openInterestUsd: 62_450_000,
-    fundingRate8h: 0.0114,
     maxLeverage: 50,
-    tickSize: 0.25,
+    tickSize: 0.1,
     priceDecimals: 2,
     sizeDecimals: 3,
     seed: 801,
@@ -233,18 +248,11 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "btc-perp",
     pair: "BTC-PERP",
     base: "BTC",
+    priceKey: "BTC",
     name: "Bitcoin Perpetual",
     category: "Crypto",
-    markPrice: 91_420.5,
-    indexPrice: 91_408.2,
-    change24h: 2.84,
-    high24h: 92_180.0,
-    low24h: 88_640.0,
-    volume24hUsd: 342_100_000,
-    openInterestUsd: 118_900_000,
-    fundingRate8h: 0.0098,
     maxLeverage: 50,
-    tickSize: 5,
+    tickSize: 1,
     priceDecimals: 1,
     sizeDecimals: 4,
     seed: 802,
@@ -253,18 +261,11 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "sol-perp",
     pair: "SOL-PERP",
     base: "SOL",
+    priceKey: "SOL",
     name: "Solana Perpetual",
     category: "Crypto",
-    markPrice: 178.45,
-    indexPrice: 178.39,
-    change24h: 6.12,
-    high24h: 182.2,
-    low24h: 166.8,
-    volume24hUsd: 94_200_000,
-    openInterestUsd: 31_800_000,
-    fundingRate8h: 0.0142,
     maxLeverage: 50,
-    tickSize: 0.05,
+    tickSize: 0.01,
     priceDecimals: 2,
     sizeDecimals: 2,
     seed: 803,
@@ -273,16 +274,9 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "hype-perp",
     pair: "HYPE-PERP",
     base: "HYPE",
+    priceKey: "HYPE",
     name: "Hyperliquid Perpetual",
     category: "Crypto",
-    markPrice: 24.85,
-    indexPrice: 24.82,
-    change24h: 8.64,
-    high24h: 25.92,
-    low24h: 22.4,
-    volume24hUsd: 128_400_000,
-    openInterestUsd: 44_200_000,
-    fundingRate8h: 0.0168,
     maxLeverage: 25,
     tickSize: 0.01,
     priceDecimals: 2,
@@ -293,18 +287,11 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "zec-perp",
     pair: "ZEC-PERP",
     base: "ZEC",
+    priceKey: "ZEC",
     name: "Zcash Perpetual",
     category: "Crypto",
-    markPrice: 48.62,
-    indexPrice: 48.59,
-    change24h: 5.18,
-    high24h: 50.15,
-    low24h: 45.8,
-    volume24hUsd: 41_900_000,
-    openInterestUsd: 16_300_000,
-    fundingRate8h: 0.0084,
     maxLeverage: 20,
-    tickSize: 0.01,
+    tickSize: 0.05,
     priceDecimals: 2,
     sizeDecimals: 2,
     seed: 808,
@@ -313,19 +300,12 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "sui-perp",
     pair: "SUI-PERP",
     base: "SUI",
+    priceKey: "SUI",
     name: "Sui Perpetual",
     category: "Crypto",
-    markPrice: 3.685,
-    indexPrice: 3.682,
-    change24h: 7.24,
-    high24h: 3.79,
-    low24h: 3.412,
-    volume24hUsd: 86_900_000,
-    openInterestUsd: 29_100_000,
-    fundingRate8h: 0.0128,
     maxLeverage: 25,
-    tickSize: 0.001,
-    priceDecimals: 3,
+    tickSize: 0.0001,
+    priceDecimals: 4,
     sizeDecimals: 0,
     seed: 810,
   },
@@ -333,18 +313,11 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "bnb-perp",
     pair: "BNB-PERP",
     base: "BNB",
+    priceKey: "BNB",
     name: "BNB Perpetual",
     category: "Crypto",
-    markPrice: 648.4,
-    indexPrice: 648.25,
-    change24h: 1.92,
-    high24h: 656.8,
-    low24h: 632.1,
-    volume24hUsd: 112_500_000,
-    openInterestUsd: 48_300_000,
-    fundingRate8h: 0.0086,
     maxLeverage: 50,
-    tickSize: 0.1,
+    tickSize: 0.05,
     priceDecimals: 2,
     sizeDecimals: 2,
     seed: 811,
@@ -353,19 +326,12 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "avax-perp",
     pair: "AVAX-PERP",
     base: "AVAX",
+    priceKey: "AVAX",
     name: "Avalanche Perpetual",
     category: "Crypto",
-    markPrice: 34.72,
-    indexPrice: 34.69,
-    change24h: 3.85,
-    high24h: 35.64,
-    low24h: 33.05,
-    volume24hUsd: 52_400_000,
-    openInterestUsd: 18_700_000,
-    fundingRate8h: 0.0094,
     maxLeverage: 25,
-    tickSize: 0.01,
-    priceDecimals: 2,
+    tickSize: 0.001,
+    priceDecimals: 3,
     sizeDecimals: 1,
     seed: 812,
   },
@@ -373,19 +339,12 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "doge-perp",
     pair: "DOGE-PERP",
     base: "DOGE",
+    priceKey: "DOGE",
     name: "Dogecoin Perpetual",
     category: "Crypto",
-    markPrice: 0.384,
-    indexPrice: 0.3838,
-    change24h: 6.48,
-    high24h: 0.3965,
-    low24h: 0.359,
-    volume24hUsd: 146_200_000,
-    openInterestUsd: 53_800_000,
-    fundingRate8h: 0.0136,
     maxLeverage: 20,
-    tickSize: 0.0001,
-    priceDecimals: 4,
+    tickSize: 0.00001,
+    priceDecimals: 5,
     sizeDecimals: 0,
     seed: 813,
   },
@@ -393,18 +352,11 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "arb-perp",
     pair: "ARB-PERP",
     base: "ARB",
+    priceKey: "ARB",
     name: "Arbitrum Perpetual",
     category: "Crypto",
-    markPrice: 0.7845,
-    indexPrice: 0.7841,
-    change24h: -1.18,
-    high24h: 0.809,
-    low24h: 0.769,
-    volume24hUsd: 44_800_000,
-    openInterestUsd: 17_200_000,
-    fundingRate8h: -0.0024,
     maxLeverage: 25,
-    tickSize: 0.0005,
+    tickSize: 0.0001,
     priceDecimals: 4,
     sizeDecimals: 0,
     seed: 814,
@@ -413,19 +365,12 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "op-perp",
     pair: "OP-PERP",
     base: "OP",
+    priceKey: "OP",
     name: "Optimism Perpetual",
     category: "Crypto",
-    markPrice: 1.548,
-    indexPrice: 1.546,
-    change24h: 2.74,
-    high24h: 1.592,
-    low24h: 1.491,
-    volume24hUsd: 49_300_000,
-    openInterestUsd: 19_600_000,
-    fundingRate8h: 0.0068,
     maxLeverage: 25,
-    tickSize: 0.001,
-    priceDecimals: 3,
+    tickSize: 0.00001,
+    priceDecimals: 5,
     sizeDecimals: 0,
     seed: 815,
   },
@@ -433,19 +378,12 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "nvda-perp",
     pair: "NVDA-PERP",
     base: "wNVDAx",
+    priceKey: "NVDA",
     name: "NVIDIA Perpetual",
     category: "xStocks",
     logo: "/pairs/wnvdax.png",
-    markPrice: 144.68,
-    indexPrice: 144.62,
-    change24h: 3.46,
-    high24h: 147.2,
-    low24h: 138.85,
-    volume24hUsd: 54_700_000,
-    openInterestUsd: 19_400_000,
-    fundingRate8h: 0.0076,
     maxLeverage: 25,
-    tickSize: 0.02,
+    tickSize: 0.01,
     priceDecimals: 2,
     sizeDecimals: 2,
     seed: 804,
@@ -454,17 +392,10 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "tsla-perp",
     pair: "TSLA-PERP",
     base: "wTSLAx",
+    priceKey: "TSLA",
     name: "Tesla Perpetual",
     category: "xStocks",
     logo: "/pairs/wtslax.png",
-    markPrice: 398.05,
-    indexPrice: 398.15,
-    change24h: -1.68,
-    high24h: 409.8,
-    low24h: 390.9,
-    volume24hUsd: 39_100_000,
-    openInterestUsd: 14_250_000,
-    fundingRate8h: -0.0042,
     maxLeverage: 25,
     tickSize: 0.05,
     priceDecimals: 2,
@@ -475,24 +406,31 @@ export const PERP_MARKETS: PerpMarket[] = [
     id: "spy-perp",
     pair: "SPY-PERP",
     base: "wSPYx",
+    priceKey: "SPY",
     name: "S&P 500 Perpetual",
     category: "xStocks",
     logo: "/pairs/wspyx.png",
-    markPrice: 738.55,
-    indexPrice: 738.4,
-    change24h: 0.89,
-    high24h: 742.4,
-    low24h: 730.1,
-    volume24hUsd: 68_300_000,
-    openInterestUsd: 28_600_000,
-    fundingRate8h: 0.0051,
     maxLeverage: 50,
-    tickSize: 0.1,
+    tickSize: 0.05,
     priceDecimals: 2,
     sizeDecimals: 3,
     seed: 806,
   },
 ];
+
+/** Derives clean display decimals & tick size dynamically from any live price magnitude. */
+export function computeDynamicPrecision(price: number): {
+  priceDecimals: number;
+  tickSize: number;
+} {
+  if (price >= 10_000) return { priceDecimals: 1, tickSize: 1 };
+  if (price >= 100) return { priceDecimals: 2, tickSize: 0.05 };
+  if (price >= 10) return { priceDecimals: 2, tickSize: 0.01 };
+  if (price >= 1) return { priceDecimals: 3, tickSize: 0.001 };
+  if (price >= 0.1) return { priceDecimals: 4, tickSize: 0.0001 };
+  if (price >= 0.01) return { priceDecimals: 5, tickSize: 0.00001 };
+  return { priceDecimals: 6, tickSize: 0.000001 };
+}
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -521,20 +459,24 @@ const TF_VOLATILITY: Record<MarketTimeframe, number> = {
   "1D": 0.021,
 };
 
-/** Generates deterministic, realistic OHLCV candles ending cleanly at `targetClose`. */
+/** Generates deterministic OHLCV candles ending strictly at the live `targetClose` (returns [] while loading/offline). */
 export function buildMockCandles(
   seed: number,
-  targetClose: number,
-  change24h: number,
+  targetClose: number | null,
+  change24h: number | null,
   timeframe: MarketTimeframe,
   count = 44,
 ): ShowcaseCandle[] {
+  if (targetClose === null || !Number.isFinite(targetClose) || targetClose <= 0) {
+    return [];
+  }
+
+  const safeChange = change24h !== null && Number.isFinite(change24h) ? change24h : 0;
   const rand = mulberry32(seed * 97 + TF_OFFSET[timeframe]);
   const vol = TF_VOLATILITY[timeframe];
-  const trendRatio = 1 / (1 + change24h / 100);
+  const trendRatio = 1 / Math.max(0.25, 1 + safeChange / 100);
   const startPrice = targetClose * trendRatio;
 
-  // Build normalized random walk then anchor start and end prices smoothly
   const rawCloses: number[] = [];
   let cursor = startPrice;
   for (let i = 0; i < count; i++) {
@@ -562,8 +504,7 @@ export function buildMockCandles(
             ? 240
             : 1440;
 
-  // Anchor timeline deterministically so SSR and client match cleanly
-  const anchorMs = Date.UTC(2026, 11, 24, 14, 0, 0);
+  const anchorMs = Date.UTC(2026, 11, 25, 0, 0, 0);
 
   for (let i = 0; i < count; i++) {
     const close = rawCloses[i];
@@ -574,7 +515,7 @@ export function buildMockCandles(
     const wickDown = (0.15 + rand() * 0.85) * targetClose * vol * 0.65;
     const high = bodyHi + wickUp;
     const low = Math.max(targetClose * 0.5, bodyLo - wickDown);
-    const bodyMove = Math.abs(close - open) / Math.max(targetClose, 1);
+    const bodyMove = Math.abs(close - open) / Math.max(targetClose, 1e-6);
     const volume = Math.round((80 + rand() * 240 + bodyMove * 28_000) * 100) / 100;
 
     const ts = new Date(anchorMs - (count - 1 - i) * stepMin * 60_000);
@@ -594,18 +535,23 @@ export function buildMockCandles(
   return candles;
 }
 
-/** Deterministic mock bid/ask orderbook around midPrice. */
+/** Deterministic bid/ask orderbook ladder anchored strictly around the live `midPrice`. */
 export function buildMockOrderbook(
   seed: number,
-  midPrice: number,
+  midPrice: number | null,
   tickSize: number,
   levels = 10,
   tickSeq = 0,
 ): { asks: OrderbookLevel[]; bids: OrderbookLevel[]; spread: number; spreadPct: number } {
+  if (midPrice === null || !Number.isFinite(midPrice) || midPrice <= 0) {
+    return { asks: [], bids: [], spread: 0, spreadPct: 0 };
+  }
+
+  const safeTick = tickSize > 0 ? tickSize : computeDynamicPrecision(midPrice).tickSize;
   const rand = mulberry32(seed * 313 + 17 + tickSeq * 997);
-  const halfSpread = Math.max(tickSize, Math.round((midPrice * 0.00012) / tickSize) * tickSize);
+  const halfSpread = Math.max(safeTick, Math.round((midPrice * 0.00012) / safeTick) * safeTick);
   const bestAsk = midPrice + halfSpread * 0.5;
-  const bestBid = Math.max(tickSize, midPrice - halfSpread * 0.5);
+  const bestBid = Math.max(safeTick, midPrice - halfSpread * 0.5);
 
   const baseSizeScale =
     midPrice > 10_000 ? 0.35 : midPrice > 1_000 ? 6.5 : midPrice > 10 ? 85 : midPrice > 1 ? 1_200 : 12_000;
@@ -613,7 +559,7 @@ export function buildMockOrderbook(
   const asksRaw: Omit<OrderbookLevel, "depthPct">[] = [];
   let askCum = 0;
   for (let i = 0; i < levels; i++) {
-    const price = bestAsk + i * tickSize * (1 + (i > 4 ? 1 : 0));
+    const price = bestAsk + i * safeTick * (1 + (i > 4 ? 1 : 0));
     const size = (0.25 + rand() * 1.9 + i * 0.14) * baseSizeScale;
     askCum += size;
     asksRaw.push({ price, size, total: askCum });
@@ -622,14 +568,13 @@ export function buildMockOrderbook(
   const bidsRaw: Omit<OrderbookLevel, "depthPct">[] = [];
   let bidCum = 0;
   for (let i = 0; i < levels; i++) {
-    const price = Math.max(tickSize, bestBid - i * tickSize * (1 + (i > 4 ? 1 : 0)));
+    const price = Math.max(safeTick, bestBid - i * safeTick * (1 + (i > 4 ? 1 : 0)));
     const size = (0.25 + rand() * 1.9 + i * 0.14) * baseSizeScale;
     bidCum += size;
     bidsRaw.push({ price, size, total: bidCum });
   }
 
   const maxCum = Math.max(askCum, bidCum, 1);
-  // Asks displayed highest-price at top down to best ask right above spread
   const asks: OrderbookLevel[] = asksRaw
     .map((a) => ({ ...a, depthPct: Math.min(100, (a.total / maxCum) * 100) }))
     .reverse();
@@ -643,13 +588,18 @@ export function buildMockOrderbook(
   return { asks, bids, spread, spreadPct };
 }
 
-/** Deterministic mock recent trades feed. */
+/** Deterministic recent trades tape anchored around the live `midPrice`. */
 export function buildMockTrades(
   seed: number,
-  midPrice: number,
+  midPrice: number | null,
   tickSize: number,
   count = 16,
 ): ShowcaseTrade[] {
+  if (midPrice === null || !Number.isFinite(midPrice) || midPrice <= 0) {
+    return [];
+  }
+
+  const safeTick = tickSize > 0 ? tickSize : computeDynamicPrecision(midPrice).tickSize;
   const rand = mulberry32(seed * 719 + 41);
   const baseSizeScale =
     midPrice > 10_000 ? 0.18 : midPrice > 1_000 ? 2.4 : midPrice > 10 ? 32 : midPrice > 1 ? 420 : 4_500;
@@ -658,8 +608,8 @@ export function buildMockTrades(
 
   for (let i = 0; i < count; i++) {
     const side: "buy" | "sell" = rand() > 0.47 ? "buy" : "sell";
-    const ticks = Math.floor((rand() - 0.5) * 6);
-    const price = Math.max(tickSize, midPrice + ticks * tickSize);
+    const ticks = Math.floor((rand() - 0.5) * 4);
+    const price = Math.max(safeTick, midPrice + ticks * safeTick);
     const size = (0.08 + rand() * 1.65) * baseSizeScale;
     sec -= 2 + Math.floor(rand() * 14);
     const hh = String(Math.floor(sec / 3600) % 24).padStart(2, "0");
@@ -676,16 +626,28 @@ export function buildMockTrades(
   return out;
 }
 
-export function fmtCompactUsd(n: number): string {
+export function fmtCompactUsd(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
   if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(2)}B`;
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `$${(n / 1_000).toFixed(1)}K`;
   return `$${n.toFixed(2)}`;
 }
 
-export function fmtPrice(n: number, decimals = 2): string {
+export function fmtPrice(n: number | null | undefined, decimals = 2): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
   return n.toLocaleString("en-US", {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
+}
+
+export function fmtUsdPrice(n: number | null | undefined, decimals = 2): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  return `$${fmtPrice(n, decimals)}`;
+}
+
+export function fmtChangePct(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  return `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
 }

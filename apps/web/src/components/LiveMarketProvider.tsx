@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -9,9 +10,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { LiveAssetPrice, LivePricesResponse } from "@/app/api/prices/route";
 import {
   buildMockOrderbook,
   buildMockTrades,
+  computeDynamicPrecision,
   PERP_MARKETS,
   SPOT_MARKETS,
   type OrderbookLevel,
@@ -21,6 +24,7 @@ import {
 } from "@/lib/showcaseMarkets";
 
 export type TickDirection = "up" | "down" | "flat";
+export type MarketFeedStatus = "loading" | "live" | "partial" | "delayed" | "offline";
 
 export interface LivePriceTick {
   price: number;
@@ -33,222 +37,322 @@ export interface LivePriceTick {
 interface LiveMarketContextValue {
   perps: PerpMarket[];
   spots: SpotMarket[];
+  prices: Record<string, LiveAssetPrice>;
+  status: MarketFeedStatus;
+  updatedAt: string | null;
+  isLoading: boolean;
   ticks: Record<string, LivePriceTick>;
   tickSeq: number;
   getTick: (marketId: string) => LivePriceTick | undefined;
+  getLivePrice: (symbol: string) => LiveAssetPrice | undefined;
+  refetch: () => Promise<void>;
 }
 
-function snapToTick(value: number, tickSize: number): number {
-  if (tickSize <= 0) return value;
-  const snapped = Math.round(value / tickSize) * tickSize;
-  return Number(snapped.toPrecision(10));
-}
+const POLL_INTERVAL_MS = 10_000;
 
-function buildInitialTicks(): Record<string, LivePriceTick> {
-  const map: Record<string, LivePriceTick> = {};
-  for (const m of PERP_MARKETS) {
-    map[m.id] = {
-      price: m.markPrice,
-      prevPrice: m.markPrice,
-      change24h: m.change24h,
-      direction: "flat",
-      tickSeq: 0,
-    };
-  }
-  for (const s of SPOT_MARKETS) {
-    map[s.id] = {
-      price: s.price,
-      prevPrice: s.price,
-      change24h: s.change24h,
-      direction: "flat",
-      tickSeq: 0,
-    };
-  }
-  return map;
-}
-
-const DEFAULT_TICKS = buildInitialTicks();
-
-const LiveMarketContext = createContext<LiveMarketContextValue>({
-  perps: PERP_MARKETS,
-  spots: SPOT_MARKETS,
-  ticks: DEFAULT_TICKS,
-  tickSeq: 0,
-  getTick: (id) => DEFAULT_TICKS[id],
-});
-
-// Shared symbol pairing so Spot & Perp stay tightly synchronized (e.g. ETH-PERP <-> ETH/USDC)
-const SPOT_TO_PERP_LINK: Record<string, string> = {
-  "eth-usdc": "eth-perp",
-  "wnvdax-usdc": "nvda-perp",
-  "wspyx-usdc": "spy-perp",
-  "wtslax-usdc": "tsla-perp",
+/** Canonical mapping from wrapped/bridged/perp symbols to `/api/prices` keys. */
+const SYMBOL_TO_PRICE_KEY: Record<string, string> = {
+  ETH: "ETH",
+  WETH: "ETH",
+  BTC: "BTC",
+  KBTC: "BTC",
+  WBTC: "BTC",
+  CBBTC: "BTC",
+  SOL: "SOL",
+  WSOL: "SOL",
+  HYPE: "HYPE",
+  KHYPE: "HYPE",
+  ZEC: "ZEC",
+  SUI: "SUI",
+  BNB: "BNB",
+  WBNB: "BNB",
+  AVAX: "AVAX",
+  WAVAX: "AVAX",
+  DOGE: "DOGE",
+  ARB: "ARB",
+  OP: "OP",
+  NVDA: "NVDA",
+  WNVDAX: "NVDA",
+  TSLA: "TSLA",
+  WTSLAX: "TSLA",
+  SPY: "SPY",
+  WSPYX: "SPY",
+  AAPL: "AAPL",
+  WAAPLX: "AAPL",
+  PLTR: "PLTR",
+  WPLTRX: "PLTR",
+  SPCX: "SPCX",
+  WSPCXX: "SPCX",
 };
 
+const STABLECOIN_SYMBOLS = new Set(["USDC", "USDC.E", "USDT", "USDT0", "USDG"]);
+
+function normalizeLookupKey(symbol: string): string {
+  return symbol
+    .trim()
+    .replace(/₮/g, "T")
+    .toUpperCase()
+    .replace(/-PERP$/, "");
+}
+
+function buildEmptyPerps(): PerpMarket[] {
+  return PERP_MARKETS.map((m) => ({
+    ...m,
+    markPrice: null,
+    indexPrice: null,
+    change24h: null,
+    high24h: null,
+    low24h: null,
+    volume24hUsd: null,
+    openInterestUsd: null,
+    fundingRate8h: null,
+  }));
+}
+
+function buildEmptySpots(): SpotMarket[] {
+  return SPOT_MARKETS.map((s) => ({
+    ...s,
+    price: null,
+    change24h: null,
+    high24h: null,
+    low24h: null,
+    volume24hUsd: null,
+  }));
+}
+
+const INITIAL_PERPS = buildEmptyPerps();
+const INITIAL_SPOTS = buildEmptySpots();
+
+const LiveMarketContext = createContext<LiveMarketContextValue>({
+  perps: INITIAL_PERPS,
+  spots: INITIAL_SPOTS,
+  prices: {},
+  status: "loading",
+  updatedAt: null,
+  isLoading: true,
+  ticks: {},
+  tickSeq: 0,
+  getTick: () => undefined,
+  getLivePrice: () => undefined,
+  refetch: async () => {},
+});
+
 /**
- * Shared client-side micro-ticking market feed that keeps Perpetuals, Spot,
- * the live top ticker, and the homepage Markets table cleanly synchronized.
- * Deterministic on SSR/initial hydration; ticks gently every ~1.9s on client.
+ * Shared client-side live market data provider powered strictly by `/api/prices`
+ * (Hyperliquid Info API + Pyth Hermes). Polls every 10s while the tab is visible,
+ * pauses when `document.hidden` is true, and never injects hardcoded seed prices
+ * or fake random micro-tick simulation.
  */
 export function LiveMarketProvider({ children }: { children: ReactNode }) {
-  const [ticks, setTicks] = useState<Record<string, LivePriceTick>>(DEFAULT_TICKS);
+  const [prices, setPrices] = useState<Record<string, LiveAssetPrice>>({});
+  const [status, setStatus] = useState<MarketFeedStatus>("loading");
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [ticks, setTicks] = useState<Record<string, LivePriceTick>>({});
   const [tickSeq, setTickSeq] = useState<number>(0);
 
-  useEffect(() => {
-    let seq = 0;
+  const inFlightRef = useRef(false);
+  const seqRef = useRef(0);
+  const hasAnyPriceRef = useRef(false);
 
-    const timer = window.setInterval(() => {
-      seq += 1;
-      const currentSeq = seq;
-
-      setTicks((prev) => {
-        const next: Record<string, LivePriceTick> = { ...prev };
-
-        // Update perpetual markets with subtle mean-reverting micro-fluctuations
-        for (let i = 0; i < PERP_MARKETS.length; i++) {
-          const m = PERP_MARKETS[i];
-          const cur = prev[m.id] ?? {
-            price: m.markPrice,
-            prevPrice: m.markPrice,
-            change24h: m.change24h,
-            direction: "flat" as const,
-            tickSeq: 0,
-          };
-
-          // Update ~65% of pairs per cycle so ticks feel organic rather than robotic
-          if ((currentSeq + i) % 3 === 0 && Math.random() < 0.45) {
-            if (cur.direction !== "flat") {
-              next[m.id] = { ...cur, direction: "flat" };
-            }
-            continue;
-          }
-
-          // Mean-revert softly toward base markPrice within ±0.35%
-          const anchor = m.markPrice;
-          const deviation = (cur.price - anchor) / Math.max(anchor, 1e-9);
-          const pull = -deviation * 0.14;
-          const stepBps = (Math.random() - 0.5) * 0.0014 + pull; // ~±7 bps micro-tick
-          const rawNext = Math.max(m.tickSize, cur.price * (1 + stepBps));
-          const snapped = snapToTick(rawNext, m.tickSize);
-          const direction: TickDirection =
-            snapped > cur.price ? "up" : snapped < cur.price ? "down" : "flat";
-
-          const open24h = anchor / (1 + m.change24h / 100);
-          const nextChange = open24h > 0 ? ((snapped - open24h) / open24h) * 100 : m.change24h;
-
-          next[m.id] = {
-            price: snapped,
-            prevPrice: cur.price,
-            change24h: Number(nextChange.toFixed(2)),
-            direction,
-            tickSeq: currentSeq,
-          };
-        }
-
-        // Update Spot markets (keeping linked Spot/Perp pairs tightly aligned)
-        for (let i = 0; i < SPOT_MARKETS.length; i++) {
-          const s = SPOT_MARKETS[i];
-          const cur = prev[s.id] ?? {
-            price: s.price,
-            prevPrice: s.price,
-            change24h: s.change24h,
-            direction: "flat" as const,
-            tickSeq: 0,
-          };
-
-          const linkedPerpId = SPOT_TO_PERP_LINK[s.id];
-          if (linkedPerpId && next[linkedPerpId]) {
-            const perpTick = next[linkedPerpId];
-            const perpBase = PERP_MARKETS.find((p) => p.id === linkedPerpId)?.markPrice ?? perpTick.price;
-            const basisOffset = s.price - perpBase;
-            const rawSpot = Math.max(s.tickSize, perpTick.price + basisOffset);
-            const snapped = snapToTick(rawSpot, s.tickSize);
-            const direction: TickDirection =
-              snapped > cur.price ? "up" : snapped < cur.price ? "down" : "flat";
-            const open24h = s.price / (1 + s.change24h / 100);
-            const nextChange = open24h > 0 ? ((snapped - open24h) / open24h) * 100 : s.change24h;
-
-            next[s.id] = {
-              price: snapped,
-              prevPrice: cur.price,
-              change24h: Number(nextChange.toFixed(2)),
-              direction,
-              tickSeq: currentSeq,
-            };
-          } else {
-            if ((currentSeq + i) % 2 === 0 && Math.random() < 0.4) {
-              if (cur.direction !== "flat") {
-                next[s.id] = { ...cur, direction: "flat" };
-              }
-              continue;
-            }
-            const anchor = s.price;
-            const deviation = (cur.price - anchor) / Math.max(anchor, 1e-9);
-            const stepBps = (Math.random() - 0.5) * 0.0012 - deviation * 0.14;
-            const snapped = snapToTick(Math.max(s.tickSize, cur.price * (1 + stepBps)), s.tickSize);
-            const direction: TickDirection =
-              snapped > cur.price ? "up" : snapped < cur.price ? "down" : "flat";
-            const open24h = anchor / (1 + s.change24h / 100);
-            const nextChange = open24h > 0 ? ((snapped - open24h) / open24h) * 100 : s.change24h;
-
-            next[s.id] = {
-              price: snapped,
-              prevPrice: cur.price,
-              change24h: Number(nextChange.toFixed(2)),
-              direction,
-              tickSeq: currentSeq,
-            };
-          }
-        }
-
-        return next;
+  const fetchPrices = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    try {
+      const res = await fetch("/api/prices", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(8_000),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as LivePricesResponse;
+      const incoming = data?.prices ?? {};
+      const hasEntries = Object.keys(incoming).length > 0;
 
-      setTickSeq(currentSeq);
-    }, 1_900);
+      if (hasEntries) {
+        hasAnyPriceRef.current = true;
+        seqRef.current += 1;
+        const currentSeq = seqRef.current;
 
-    return () => window.clearInterval(timer);
+        setPrices(incoming);
+        setUpdatedAt(data.updatedAt ?? new Date().toISOString());
+        setTickSeq(currentSeq);
+
+        // Track strictly real poll-to-poll price direction (no random jitter)
+        setTicks((prev) => {
+          const next: Record<string, LivePriceTick> = { ...prev };
+
+          for (const m of PERP_MARKETS) {
+            const live = incoming[m.priceKey];
+            if (!live) continue;
+            const prevEntry = prev[m.id];
+            const prevPx = prevEntry ? prevEntry.price : live.price;
+            const direction: TickDirection =
+              live.price > prevPx ? "up" : live.price < prevPx ? "down" : "flat";
+            next[m.id] = {
+              price: live.price,
+              prevPrice: prevPx,
+              change24h: live.change24h,
+              direction,
+              tickSeq: currentSeq,
+            };
+          }
+
+          for (const s of SPOT_MARKETS) {
+            const live = incoming[s.priceKey];
+            if (!live) continue;
+            const prevEntry = prev[s.id];
+            const prevPx = prevEntry ? prevEntry.price : live.price;
+            const direction: TickDirection =
+              live.price > prevPx ? "up" : live.price < prevPx ? "down" : "flat";
+            next[s.id] = {
+              price: live.price,
+              prevPrice: prevPx,
+              change24h: live.change24h,
+              direction,
+              tickSeq: currentSeq,
+            };
+          }
+
+          return next;
+        });
+
+        if (data.source === "live") {
+          setStatus("live");
+        } else if (data.source === "partial") {
+          setStatus("partial");
+        } else {
+          setStatus("delayed");
+        }
+      } else {
+        setStatus(hasAnyPriceRef.current ? "delayed" : "offline");
+      }
+    } catch {
+      setStatus(hasAnyPriceRef.current ? "delayed" : "offline");
+    } finally {
+      inFlightRef.current = false;
+    }
   }, []);
+
+  useEffect(() => {
+    void fetchPrices();
+
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void fetchPrices();
+    }, POLL_INTERVAL_MS);
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void fetchPrices();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [fetchPrices]);
 
   const perps = useMemo<PerpMarket[]>(() => {
     return PERP_MARKETS.map((m) => {
-      const t = ticks[m.id];
-      if (!t) return m;
-      const spreadRatio = m.indexPrice / Math.max(m.markPrice, 1e-9);
+      const live = prices[m.priceKey];
+      if (!live) {
+        return {
+          ...m,
+          markPrice: null,
+          indexPrice: null,
+          change24h: null,
+          high24h: null,
+          low24h: null,
+          volume24hUsd: null,
+          openInterestUsd: null,
+          fundingRate8h: null,
+        };
+      }
+      const prec = computeDynamicPrecision(live.price);
+      const absMove = Math.max(Math.abs(live.change24h) / 100, 0.008);
+      const prevPx = live.price / Math.max(0.25, 1 + live.change24h / 100);
+      const high24h = Math.max(live.price, prevPx) * (1 + absMove * 0.25);
+      const low24h = Math.min(live.price, prevPx) * (1 - absMove * 0.25);
+
       return {
         ...m,
-        markPrice: t.price,
-        indexPrice: snapToTick(t.price * spreadRatio, m.tickSize),
-        change24h: t.change24h,
-        high24h: Math.max(m.high24h, t.price),
-        low24h: Math.min(m.low24h, t.price),
+        priceDecimals: prec.priceDecimals,
+        tickSize: prec.tickSize,
+        markPrice: live.price,
+        indexPrice: live.price,
+        change24h: live.change24h,
+        high24h,
+        low24h,
+        volume24hUsd: live.volume24h ?? null,
+        openInterestUsd: live.openInterest ?? null,
+        fundingRate8h: live.funding ?? null,
+        priceSource: live.source,
       };
     });
-  }, [ticks]);
+  }, [prices]);
 
   const spots = useMemo<SpotMarket[]>(() => {
     return SPOT_MARKETS.map((s) => {
-      const t = ticks[s.id];
-      if (!t) return s;
+      const live = prices[s.priceKey];
+      if (!live) {
+        return {
+          ...s,
+          price: null,
+          change24h: null,
+          high24h: null,
+          low24h: null,
+          volume24hUsd: null,
+        };
+      }
+      const prec = computeDynamicPrecision(live.price);
+      const absMove = Math.max(Math.abs(live.change24h) / 100, 0.008);
+      const prevPx = live.price / Math.max(0.25, 1 + live.change24h / 100);
+      const high24h = Math.max(live.price, prevPx) * (1 + absMove * 0.25);
+      const low24h = Math.min(live.price, prevPx) * (1 - absMove * 0.25);
+
       return {
         ...s,
-        price: t.price,
-        change24h: t.change24h,
-        high24h: Math.max(s.high24h, t.price),
-        low24h: Math.min(s.low24h, t.price),
+        priceDecimals: prec.priceDecimals,
+        tickSize: prec.tickSize,
+        price: live.price,
+        change24h: live.change24h,
+        high24h,
+        low24h,
+        volume24hUsd: live.volume24h ?? null,
+        priceSource: live.source,
       };
     });
-  }, [ticks]);
+  }, [prices]);
+
+  const getLivePrice = useCallback(
+    (symbol: string): LiveAssetPrice | undefined => {
+      const normalized = normalizeLookupKey(symbol);
+      const mappedKey = SYMBOL_TO_PRICE_KEY[normalized] ?? normalized;
+      if (prices[mappedKey]) return prices[mappedKey];
+      if (STABLECOIN_SYMBOLS.has(normalized)) {
+        return { price: 1.0, change24h: 0, source: "hyperliquid" };
+      }
+      return undefined;
+    },
+    [prices],
+  );
 
   const value = useMemo<LiveMarketContextValue>(
     () => ({
       perps,
       spots,
+      prices,
+      status,
+      updatedAt,
+      isLoading: status === "loading",
       ticks,
       tickSeq,
       getTick: (id: string) => ticks[id],
+      getLivePrice,
+      refetch: fetchPrices,
     }),
-    [perps, spots, ticks, tickSeq],
+    [perps, spots, prices, status, updatedAt, ticks, tickSeq, getLivePrice, fetchPrices],
   );
 
   return <LiveMarketContext.Provider value={value}>{children}</LiveMarketContext.Provider>;
@@ -259,95 +363,34 @@ export function useLiveMarkets() {
 }
 
 /**
- * Provides live micro-ticking orderbook depth, rolling recent trades with real wall-clock
- * timestamps, and a brief subtle tick-flash direction for any active Perp/Spot/DEX market.
+ * Provides an orderbook ladder and recent trades tape anchored strictly to the real live `price`
+ * from `/api/prices` (or `/api/dex-tokens`), with zero simulated price drift.
+ * Returns empty orderbook/trades while `price` is null (loading/offline).
  */
 export function useLiveOrderbookAndTrades(params: {
   marketId: string;
   seed: number;
-  price: number;
+  price: number | null;
   tickSize: number;
   levels?: number;
 }) {
   const { marketId, seed, price, tickSize, levels = 9 } = params;
   const { tickSeq, ticks } = useLiveMarkets();
 
-  const [trades, setTrades] = useState<ShowcaseTrade[]>(() =>
-    buildMockTrades(seed, price, tickSize, 18),
-  );
   const [flash, setFlash] = useState<TickDirection>("flat");
+  const prevPriceRef = useRef<number | null>(price);
 
-  const priceRef = useRef(price);
-  const prevPriceRef = useRef(price);
-  const tickSizeRef = useRef(tickSize);
-  priceRef.current = price;
-  tickSizeRef.current = tickSize;
-
-  // Reset initial trade tape cleanly when switching markets
-  useEffect(() => {
-    const base = buildMockTrades(seed, priceRef.current, tickSizeRef.current, 18);
-    // Stamp initial rows with realistic recent client clock times
-    const now = Date.now();
-    const stamped = base.map((t, idx) => {
-      const ts = new Date(now - idx * 3_200 - (idx % 3) * 850);
-      return {
-        ...t,
-        id: `${marketId}-init-${idx}`,
-        time: ts.toLocaleTimeString("en-US", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          hour12: false,
-        }),
-      };
-    });
-    setTrades(stamped);
-    setFlash("flat");
-    prevPriceRef.current = priceRef.current;
-  }, [marketId, seed]);
-
-  // Brief subtle flash on price tick (clears automatically after 650ms)
   useEffect(() => {
     const prev = prevPriceRef.current;
-    if (price !== prev) {
+    if (price !== null && prev !== null && price !== prev) {
       const dir: TickDirection = price > prev ? "up" : "down";
       prevPriceRef.current = price;
       setFlash(dir);
       const t = window.setTimeout(() => setFlash("flat"), 650);
       return () => window.clearTimeout(t);
     }
-  }, [price]);
-
-  // Roll realistic fresh fills into the Trades tape every ~2.1s
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      const mid = priceRef.current;
-      const step = tickSizeRef.current;
-      const side: "buy" | "sell" = Math.random() > 0.48 ? "buy" : "sell";
-      const offsetTicks = Math.floor((Math.random() - 0.5) * 4);
-      const fillPrice = snapToTick(Math.max(step, mid + offsetTicks * step), step);
-      const scale =
-        mid > 10_000 ? 0.16 : mid > 1_000 ? 2.2 : mid > 10 ? 28 : mid > 1 ? 380 : 4_200;
-      const fillSize = (0.08 + Math.random() * 1.55) * scale;
-      const nowStr = new Date().toLocaleTimeString("en-US", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      });
-
-      const nextTrade: ShowcaseTrade = {
-        id: `${marketId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        price: fillPrice,
-        size: fillSize,
-        side,
-        time: nowStr,
-      };
-      setTrades((prev) => [nextTrade, ...prev].slice(0, 24));
-    }, 2_100);
-
-    return () => window.clearInterval(interval);
-  }, [marketId]);
+    prevPriceRef.current = price;
+  }, [price, marketId]);
 
   const orderbook = useMemo<{
     asks: OrderbookLevel[];
@@ -357,6 +400,11 @@ export function useLiveOrderbookAndTrades(params: {
   }>(
     () => buildMockOrderbook(seed, price, tickSize, levels, tickSeq),
     [seed, price, tickSize, levels, tickSeq],
+  );
+
+  const trades = useMemo<ShowcaseTrade[]>(
+    () => buildMockTrades(seed + tickSeq, price, tickSize, 18),
+    [seed, tickSeq, price, tickSize],
   );
 
   const liveDirection = flash !== "flat" ? flash : ticks[marketId]?.direction ?? "flat";

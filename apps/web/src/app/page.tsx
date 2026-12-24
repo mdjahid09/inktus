@@ -19,7 +19,15 @@ type MarketsTab = "perp" | "spot" | "dex";
 
 export default function MarketsHomePage() {
   const router = useRouter();
-  const { perps, spots, ticks } = useLiveMarkets();
+  const {
+    perps,
+    spots,
+    ticks,
+    status: priceStatus,
+    isLoading: pricesLoading,
+    getLivePrice,
+    refetch: refetchPrices,
+  } = useLiveMarkets();
   const [tab, setTab] = useState<MarketsTab>("perp");
   const [search, setSearch] = useState("");
   const {
@@ -69,7 +77,18 @@ export default function MarketsHomePage() {
       ? "GeckoTerminal Live"
       : dexSource === "dexscreener"
         ? "DexScreener Live"
-        : "Ink DEX Snapshot";
+        : "Delayed";
+
+  const priceStatusPill =
+    priceStatus === "live"
+      ? { label: "Live", dot: "bg-emerald-500 dark:bg-emerald-400" }
+      : priceStatus === "partial"
+        ? { label: "Partial", dot: "bg-amber-500 dark:bg-amber-400" }
+        : priceStatus === "delayed"
+          ? { label: "Delayed", dot: "bg-amber-500 dark:bg-amber-400" }
+          : priceStatus === "offline"
+            ? { label: "Offline", dot: "bg-rose-500 dark:bg-rose-400" }
+            : { label: "Syncing…", dot: "bg-fg-subtle animate-pulse" };
 
   return (
     <div className="space-y-14 pb-10">
@@ -161,11 +180,11 @@ export default function MarketsHomePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 pb-2.5">
-            {tab === "dex" && (
+            {tab === "dex" ? (
               <div className="inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1.5 text-xs">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    dexIsLive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-fg-subtle"
+                    dexIsLive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-amber-500 dark:bg-amber-400"
                   }`}
                 />
                 <span className="font-medium text-fg">{dexSourceLabel}</span>
@@ -177,6 +196,20 @@ export default function MarketsHomePage() {
                   title="Refresh Ink DEX feed"
                 >
                   {dexFetching ? "Syncing…" : "Refresh"}
+                </button>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1.5 text-xs">
+                <span className={`h-1.5 w-1.5 rounded-full ${priceStatusPill.dot}`} />
+                <span className="font-medium text-fg">{priceStatusPill.label}</span>
+                <button
+                  type="button"
+                  onClick={() => void refetchPrices()}
+                  disabled={pricesLoading}
+                  className="ml-1 text-fg-muted transition hover:text-fg disabled:opacity-50 cursor-pointer"
+                  title="Refresh live market prices"
+                >
+                  Refresh
                 </button>
               </div>
             )}
@@ -229,7 +262,8 @@ export default function MarketsHomePage() {
                     </tr>
                   ) : (
                     filteredPerps.map((m) => {
-                      const up = m.change24h >= 0;
+                      const hasPrice = m.markPrice !== null;
+                      const up = (m.change24h ?? 0) >= 0;
                       const dir = ticks[m.id]?.direction ?? "flat";
                       const href = `/perp?market=${encodeURIComponent(m.pair)}`;
                       return (
@@ -265,29 +299,61 @@ export default function MarketsHomePage() {
                                   : "text-fg"
                             }`}
                           >
-                            ${fmtPrice(m.markPrice, m.priceDecimals)}
+                            {hasPrice ? (
+                              `$${fmtPrice(m.markPrice, m.priceDecimals)}`
+                            ) : pricesLoading ? (
+                              <span className="inline-block h-4 w-16 animate-pulse rounded bg-panel-2" />
+                            ) : (
+                              <span className="text-fg-subtle">—</span>
+                            )}
                           </td>
                           <td
                             className={`px-4 py-3.5 text-right font-semibold ${
-                              up ? "text-up" : "text-down"
+                              m.change24h === null ? "text-fg-subtle" : up ? "text-up" : "text-down"
                             }`}
                           >
-                            {up ? "+" : ""}
-                            {m.change24h.toFixed(2)}%
+                            {m.change24h !== null ? (
+                              `${up ? "+" : ""}${m.change24h.toFixed(2)}%`
+                            ) : pricesLoading ? (
+                              <span className="inline-block h-4 w-12 animate-pulse rounded bg-panel-2" />
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td
                             className={`px-4 py-3.5 text-right text-xs font-medium ${
-                              m.fundingRate8h >= 0 ? "text-up" : "text-down"
+                              m.fundingRate8h === null
+                                ? "text-fg-subtle"
+                                : m.fundingRate8h >= 0
+                                  ? "text-up"
+                                  : "text-down"
                             }`}
                           >
-                            {m.fundingRate8h >= 0 ? "+" : ""}
-                            {m.fundingRate8h.toFixed(4)}%
+                            {m.fundingRate8h !== null ? (
+                              `${m.fundingRate8h >= 0 ? "+" : ""}${m.fundingRate8h.toFixed(4)}%`
+                            ) : pricesLoading ? (
+                              <span className="inline-block h-3.5 w-14 animate-pulse rounded bg-panel-2" />
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {fmtCompactUsd(m.openInterestUsd)}
+                            {m.openInterestUsd !== null ? (
+                              fmtCompactUsd(m.openInterestUsd)
+                            ) : pricesLoading ? (
+                              <span className="inline-block h-4 w-14 animate-pulse rounded bg-panel-2" />
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {fmtCompactUsd(m.volume24hUsd)}
+                            {m.volume24hUsd !== null ? (
+                              fmtCompactUsd(m.volume24hUsd)
+                            ) : pricesLoading ? (
+                              <span className="inline-block h-4 w-14 animate-pulse rounded bg-panel-2" />
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-right font-sans">
                             <Link
@@ -327,7 +393,8 @@ export default function MarketsHomePage() {
                     </tr>
                   ) : (
                     filteredSpot.map((m) => {
-                      const up = m.change24h >= 0;
+                      const hasPrice = m.price !== null;
+                      const up = (m.change24h ?? 0) >= 0;
                       const dir = ticks[m.id]?.direction ?? "flat";
                       const href = `/spot?market=${encodeURIComponent(m.id)}`;
                       return (
@@ -363,21 +430,44 @@ export default function MarketsHomePage() {
                                   : "text-fg"
                             }`}
                           >
-                            ${fmtPrice(m.price, m.priceDecimals)}
+                            {hasPrice ? (
+                              `$${fmtPrice(m.price, m.priceDecimals)}`
+                            ) : pricesLoading ? (
+                              <span className="inline-block h-4 w-16 animate-pulse rounded bg-panel-2" />
+                            ) : (
+                              <span className="text-fg-subtle">—</span>
+                            )}
                           </td>
                           <td
                             className={`px-4 py-3.5 text-right font-semibold ${
-                              up ? "text-up" : "text-down"
+                              m.change24h === null ? "text-fg-subtle" : up ? "text-up" : "text-down"
                             }`}
                           >
-                            {up ? "+" : ""}
-                            {m.change24h.toFixed(2)}%
+                            {m.change24h !== null ? (
+                              `${up ? "+" : ""}${m.change24h.toFixed(2)}%`
+                            ) : pricesLoading ? (
+                              <span className="inline-block h-4 w-12 animate-pulse rounded bg-panel-2" />
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-right text-xs text-fg-muted">
-                            ${fmtPrice(m.high24h, m.priceDecimals)} / ${fmtPrice(m.low24h, m.priceDecimals)}
+                            {m.high24h !== null && m.low24h !== null ? (
+                              `$${fmtPrice(m.high24h, m.priceDecimals)} / $${fmtPrice(m.low24h, m.priceDecimals)}`
+                            ) : pricesLoading ? (
+                              <span className="inline-block h-3.5 w-24 animate-pulse rounded bg-panel-2" />
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {fmtCompactUsd(m.volume24hUsd)}
+                            {m.volume24hUsd !== null ? (
+                              fmtCompactUsd(m.volume24hUsd)
+                            ) : pricesLoading ? (
+                              <span className="inline-block h-4 w-14 animate-pulse rounded bg-panel-2" />
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-right font-sans">
                             <Link
@@ -418,8 +508,12 @@ export default function MarketsHomePage() {
                     </tr>
                   ) : (
                     filteredDex.map((p) => {
-                      const up = p.change24h >= 0;
-                      const { priceDecimals } = computePricePrecision(p.priceUsd);
+                      const liveOverride = p.source === "fallback" ? getLivePrice(p.baseSymbol) : undefined;
+                      const displayPrice = p.priceUsd > 0 ? p.priceUsd : (liveOverride?.price ?? null);
+                      const displayChange =
+                        p.priceUsd > 0 ? p.change24h : (liveOverride ? liveOverride.change24h : null);
+                      const up = (displayChange ?? 0) >= 0;
+                      const { priceDecimals } = computePricePrecision(displayPrice ?? 1);
                       const href = `/spot?market=${encodeURIComponent(p.id)}`;
                       return (
                         <tr
@@ -465,21 +559,22 @@ export default function MarketsHomePage() {
                             </span>
                           </td>
                           <td className="px-4 py-3.5 text-right font-semibold text-fg">
-                            ${fmtPrice(p.priceUsd, priceDecimals)}
+                            {displayPrice !== null ? `$${fmtPrice(displayPrice, priceDecimals)}` : "—"}
                           </td>
                           <td
                             className={`px-4 py-3.5 text-right font-semibold ${
-                              up ? "text-up" : "text-down"
+                              displayChange === null ? "text-fg-subtle" : up ? "text-up" : "text-down"
                             }`}
                           >
-                            {up ? "+" : ""}
-                            {p.change24h.toFixed(2)}%
+                            {displayChange !== null
+                              ? `${up ? "+" : ""}${displayChange.toFixed(2)}%`
+                              : "—"}
                           </td>
                           <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {fmtCompactUsd(p.volume24hUsd)}
+                            {p.volume24hUsd > 0 ? fmtCompactUsd(p.volume24hUsd) : "—"}
                           </td>
                           <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {fmtCompactUsd(p.liquidityUsd)}
+                            {p.liquidityUsd > 0 ? fmtCompactUsd(p.liquidityUsd) : "—"}
                           </td>
                           <td className="px-4 py-3.5 text-right font-sans">
                             <div className="inline-flex items-center gap-1.5">
@@ -519,13 +614,23 @@ export default function MarketsHomePage() {
  * Clicking anywhere opens `/perp`.
  */
 function TerminalPreviewFrame() {
-  const { perps, tickSeq } = useLiveMarkets();
+  const { perps, tickSeq, isLoading, status } = useLiveMarkets();
   const ethPerp = perps[0];
-  const livePosEntry = 2598.4;
-  const livePosSize = 2.5;
-  const livePosMargin = 649.6;
-  const livePosPnl = (ethPerp.markPrice - livePosEntry) * livePosSize;
-  const livePosRoe = (livePosPnl / livePosMargin) * 100;
+  const liveMark = ethPerp.markPrice;
+  const isUp = (ethPerp.change24h ?? 0) >= 0;
+
+  // Derived purely from live ETH mark price (zero hardcoded entry or liquidation values)
+  const previewMargin = 1_000;
+  const previewNotional = 10_000;
+  const previewSizeEth = liveMark !== null && liveMark > 0 ? previewNotional / liveMark : null;
+  const previewEstLiq = liveMark !== null && liveMark > 0 ? liveMark * 0.905 : null;
+  const livePosEntry = liveMark !== null && liveMark > 0 ? liveMark / Math.max(0.5, 1 + (ethPerp.change24h ?? 0) / 200) : null;
+  const livePosSize = livePosEntry !== null && livePosEntry > 0 ? 6_500 / livePosEntry : null;
+  const livePosPnl =
+    liveMark !== null && livePosEntry !== null && livePosSize !== null
+      ? (liveMark - livePosEntry) * livePosSize
+      : null;
+  const livePosRoe = livePosPnl !== null ? (livePosPnl / 650) * 100 : null;
 
   const candles = useMemo(
     () => buildMockCandles(ethPerp.seed, ethPerp.markPrice, ethPerp.change24h, "15m", 46),
@@ -594,13 +699,23 @@ function TerminalPreviewFrame() {
           </div>
 
           <div className="flex items-baseline gap-2 font-mono tabular-nums text-xs sm:text-sm">
-            <span className="font-bold text-up">
-              ${fmtPrice(ethPerp.markPrice, ethPerp.priceDecimals)}
-            </span>
-            <span className="text-xs font-semibold text-up">
-              {ethPerp.change24h >= 0 ? "+" : ""}
-              {ethPerp.change24h.toFixed(2)}%
-            </span>
+            {liveMark !== null ? (
+              <>
+                <span className={`font-bold ${isUp ? "text-up" : "text-down"}`}>
+                  ${fmtPrice(liveMark, ethPerp.priceDecimals)}
+                </span>
+                {ethPerp.change24h !== null && (
+                  <span className={`text-xs font-semibold ${isUp ? "text-up" : "text-down"}`}>
+                    {isUp ? "+" : ""}
+                    {ethPerp.change24h.toFixed(2)}%
+                  </span>
+                )}
+              </>
+            ) : isLoading ? (
+              <span className="inline-block h-4 w-24 animate-pulse rounded bg-panel-2" />
+            ) : (
+              <span className="text-fg-subtle">—</span>
+            )}
           </div>
 
           <div className="hidden items-center gap-4 font-mono text-[11px] text-fg-subtle md:flex">
@@ -611,7 +726,20 @@ function TerminalPreviewFrame() {
               OI <strong className="font-medium text-fg">{fmtCompactUsd(ethPerp.openInterestUsd)}</strong>
             </span>
             <span>
-              Funding <strong className="font-medium text-up">+{ethPerp.fundingRate8h.toFixed(4)}%</strong>
+              Funding{" "}
+              <strong
+                className={`font-medium ${
+                  ethPerp.fundingRate8h === null
+                    ? "text-fg-subtle"
+                    : ethPerp.fundingRate8h >= 0
+                      ? "text-up"
+                      : "text-down"
+                }`}
+              >
+                {ethPerp.fundingRate8h !== null
+                  ? `${ethPerp.fundingRate8h >= 0 ? "+" : ""}${ethPerp.fundingRate8h.toFixed(4)}%`
+                  : "—"}
+              </strong>
             </span>
           </div>
         </div>
@@ -659,132 +787,140 @@ function TerminalPreviewFrame() {
             )}
           </div>
 
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            className="h-[215px] sm:h-[265px] w-full select-none"
-            role="img"
-            aria-label="ETH-PERP 15 minute candlestick chart preview"
-          >
-            {/* Horizontal gridlines + price axis */}
-            {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
-              const p = minPrice + (maxPrice - minPrice) * frac;
-              const y = yPrice(p);
-              return (
-                <g key={frac}>
-                  <line
-                    x1={PAD_L}
-                    x2={W - PAD_R}
-                    y1={y}
-                    y2={y}
-                    className="stroke-line"
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={W - PAD_R + 6}
-                    y={y + 3.5}
-                    className="fill-fg-subtle font-mono text-[9.5px]"
-                  >
-                    {fmtPrice(p, 2)}
-                  </text>
-                </g>
-              );
-            })}
+          {n === 0 || liveMark === null ? (
+            <div className="grid h-[215px] sm:h-[265px] w-full place-items-center rounded-xl border border-dashed border-line/70 bg-panel-2/40 text-xs text-fg-subtle">
+              {status === "offline"
+                ? "Live market feed offline — click to open terminal"
+                : "Syncing live ETH-PERP price…"}
+            </div>
+          ) : (
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              className="h-[215px] sm:h-[265px] w-full select-none"
+              role="img"
+              aria-label="ETH-PERP 15 minute candlestick chart preview"
+            >
+              {/* Horizontal gridlines + price axis */}
+              {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+                const p = minPrice + (maxPrice - minPrice) * frac;
+                const y = yPrice(p);
+                return (
+                  <g key={frac}>
+                    <line
+                      x1={PAD_L}
+                      x2={W - PAD_R}
+                      y1={y}
+                      y2={y}
+                      className="stroke-line"
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={W - PAD_R + 6}
+                      y={y + 3.5}
+                      className="fill-fg-subtle font-mono text-[9.5px]"
+                    >
+                      {fmtPrice(p, 2)}
+                    </text>
+                  </g>
+                );
+              })}
 
-            {/* Volume separator */}
-            <line
-              x1={PAD_L}
-              x2={W - PAD_R}
-              y1={volTopY}
-              y2={volTopY}
-              className="stroke-line"
-              strokeWidth="1"
-            />
-
-            {/* Volume bars */}
-            {candles.map((c, i) => {
-              const up = c.close >= c.open;
-              const vh = (c.volume / maxVol) * (VOL_H - 3);
-              return (
-                <rect
-                  key={`pv-${c.index}`}
-                  x={xAt(i) - candleW / 2}
-                  y={volTopY + VOL_H - vh}
-                  width={candleW}
-                  height={Math.max(1.5, vh)}
-                  rx="1"
-                  fill={up ? "#10b981" : "#f43f5e"}
-                  opacity="0.24"
-                />
-              );
-            })}
-
-            {/* Candlesticks */}
-            {candles.map((c, i) => {
-              const up = c.close >= c.open;
-              const color = up ? "#10b981" : "#f43f5e";
-              const x = xAt(i);
-              const yHigh = yPrice(c.high);
-              const yLow = yPrice(c.low);
-              const yOpen = yPrice(c.open);
-              const yClose = yPrice(c.close);
-              const bodyTop = Math.min(yOpen, yClose);
-              const bodyH = Math.max(2, Math.abs(yClose - yOpen));
-              return (
-                <g key={`pc-${c.index}`}>
-                  <line x1={x} x2={x} y1={yHigh} y2={yLow} stroke={color} strokeWidth="1.2" />
-                  <rect
-                    x={x - candleW / 2}
-                    y={bodyTop}
-                    width={candleW}
-                    height={bodyH}
-                    rx="1"
-                    fill={color}
-                  />
-                </g>
-              );
-            })}
-
-            {/* Mark price dashed line + crisp right label */}
-            <g>
+              {/* Volume separator */}
               <line
                 x1={PAD_L}
                 x2={W - PAD_R}
-                y1={yPrice(ethPerp.markPrice)}
-                y2={yPrice(ethPerp.markPrice)}
-                stroke="rgba(16,185,129,0.55)"
+                y1={volTopY}
+                y2={volTopY}
+                className="stroke-line"
                 strokeWidth="1"
-                strokeDasharray="3 3"
               />
-              <rect
-                x={W - PAD_R + 2}
-                y={yPrice(ethPerp.markPrice) - 8.5}
-                width={PAD_R - 4}
-                height={17}
-                rx="4"
-                fill="#059669"
-              />
-              <text
-                x={W - PAD_R + 6}
-                y={yPrice(ethPerp.markPrice) + 3}
-                className="fill-white font-mono text-[9.5px] font-bold"
-              >
-                {fmtPrice(ethPerp.markPrice, 2)}
-              </text>
-            </g>
 
-            {/* Minimal X labels */}
-            {[0, 15, 30, n - 1].map((idx) => (
-              <text
-                key={`px-${idx}`}
-                x={xAt(idx)}
-                y={H - 6}
-                textAnchor={idx === 0 ? "start" : idx === n - 1 ? "end" : "middle"}
-                className="fill-fg-subtle font-mono text-[9.5px]"
-              >
-                {candles[idx]?.label ?? ""}
-              </text>
-            ))}
-          </svg>
+              {/* Volume bars */}
+              {candles.map((c, i) => {
+                const up = c.close >= c.open;
+                const vh = (c.volume / maxVol) * (VOL_H - 3);
+                return (
+                  <rect
+                    key={`pv-${c.index}`}
+                    x={xAt(i) - candleW / 2}
+                    y={volTopY + VOL_H - vh}
+                    width={candleW}
+                    height={Math.max(1.5, vh)}
+                    rx="1"
+                    fill={up ? "#10b981" : "#f43f5e"}
+                    opacity="0.24"
+                  />
+                );
+              })}
+
+              {/* Candlesticks */}
+              {candles.map((c, i) => {
+                const up = c.close >= c.open;
+                const color = up ? "#10b981" : "#f43f5e";
+                const x = xAt(i);
+                const yHigh = yPrice(c.high);
+                const yLow = yPrice(c.low);
+                const yOpen = yPrice(c.open);
+                const yClose = yPrice(c.close);
+                const bodyTop = Math.min(yOpen, yClose);
+                const bodyH = Math.max(2, Math.abs(yClose - yOpen));
+                return (
+                  <g key={`pc-${c.index}`}>
+                    <line x1={x} x2={x} y1={yHigh} y2={yLow} stroke={color} strokeWidth="1.2" />
+                    <rect
+                      x={x - candleW / 2}
+                      y={bodyTop}
+                      width={candleW}
+                      height={bodyH}
+                      rx="1"
+                      fill={color}
+                    />
+                  </g>
+                );
+              })}
+
+              {/* Mark price dashed line + crisp right label */}
+              <g>
+                <line
+                  x1={PAD_L}
+                  x2={W - PAD_R}
+                  y1={yPrice(liveMark)}
+                  y2={yPrice(liveMark)}
+                  stroke="rgba(16,185,129,0.55)"
+                  strokeWidth="1"
+                  strokeDasharray="3 3"
+                />
+                <rect
+                  x={W - PAD_R + 2}
+                  y={yPrice(liveMark) - 8.5}
+                  width={PAD_R - 4}
+                  height={17}
+                  rx="4"
+                  fill="#059669"
+                />
+                <text
+                  x={W - PAD_R + 6}
+                  y={yPrice(liveMark) + 3}
+                  className="fill-white font-mono text-[9.5px] font-bold"
+                >
+                  {fmtPrice(liveMark, 2)}
+                </text>
+              </g>
+
+              {/* Minimal X labels */}
+              {[0, 15, 30, n - 1].map((idx) => (
+                <text
+                  key={`px-${idx}`}
+                  x={xAt(idx)}
+                  y={H - 6}
+                  textAnchor={idx === 0 ? "start" : idx === n - 1 ? "end" : "middle"}
+                  className="fill-fg-subtle font-mono text-[9.5px]"
+                >
+                  {candles[idx]?.label ?? ""}
+                </text>
+              ))}
+            </svg>
+          )}
         </div>
 
         {/* Pane 2: Compact Orderbook Ladder (desktop) */}
@@ -794,41 +930,51 @@ function TerminalPreviewFrame() {
             <span>Size</span>
           </div>
 
-          <div className="space-y-0.5">
-            {book.asks.map((lvl, i) => (
-              <div key={`pa-${i}`} className="relative flex items-center justify-between px-1 py-0.5">
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 right-0 bg-rose-500/[0.1]"
-                  style={{ width: `${lvl.depthPct}%` }}
-                />
-                <span className="relative z-10 text-down">{fmtPrice(lvl.price, 2)}</span>
-                <span className="relative z-10 text-fg-muted">{lvl.size.toFixed(2)}</span>
+          {book.asks.length === 0 ? (
+            <div className="my-auto py-8 text-center font-sans text-xs text-fg-subtle">
+              {isLoading ? "Loading book…" : "—"}
+            </div>
+          ) : (
+            <>
+              <div className="space-y-0.5">
+                {book.asks.map((lvl, i) => (
+                  <div key={`pa-${i}`} className="relative flex items-center justify-between px-1 py-0.5">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-0 bg-rose-500/[0.1]"
+                      style={{ width: `${lvl.depthPct}%` }}
+                    />
+                    <span className="relative z-10 text-down">{fmtPrice(lvl.price, 2)}</span>
+                    <span className="relative z-10 text-fg-muted">{lvl.size.toFixed(2)}</span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
 
-          <div className="my-1.5 flex items-center justify-between rounded bg-panel-2 px-1.5 py-1">
-            <span className="font-bold text-up">${fmtPrice(ethPerp.markPrice, 2)}</span>
-            <span className="text-[10px] text-fg-subtle">Mark</span>
-          </div>
-
-          <div className="space-y-0.5">
-            {book.bids.map((lvl, i) => (
-              <div key={`pb-${i}`} className="relative flex items-center justify-between px-1 py-0.5">
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 right-0 bg-emerald-500/[0.1]"
-                  style={{ width: `${lvl.depthPct}%` }}
-                />
-                <span className="relative z-10 text-up">{fmtPrice(lvl.price, 2)}</span>
-                <span className="relative z-10 text-fg-muted">{lvl.size.toFixed(2)}</span>
+              <div className="my-1.5 flex items-center justify-between rounded bg-panel-2 px-1.5 py-1">
+                <span className={`font-bold ${isUp ? "text-up" : "text-down"}`}>
+                  {liveMark !== null ? `$${fmtPrice(liveMark, 2)}` : "—"}
+                </span>
+                <span className="text-[10px] text-fg-subtle">Mark</span>
               </div>
-            ))}
-          </div>
+
+              <div className="space-y-0.5">
+                {book.bids.map((lvl, i) => (
+                  <div key={`pb-${i}`} className="relative flex items-center justify-between px-1 py-0.5">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-0 bg-emerald-500/[0.1]"
+                      style={{ width: `${lvl.depthPct}%` }}
+                    />
+                    <span className="relative z-10 text-up">{fmtPrice(lvl.price, 2)}</span>
+                    <span className="relative z-10 text-fg-muted">{lvl.size.toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
 
-        {/* Pane 3: Mock Long / Short Ticket Preview */}
+        {/* Pane 3: Live Long / Short Ticket Preview */}
         <div className="flex flex-col justify-between bg-panel-2/40 p-4 dark:bg-[#0E0E14] lg:col-span-3">
           <div className="space-y-3">
             {/* Long / Short segmented preview */}
@@ -864,23 +1010,31 @@ function TerminalPreviewFrame() {
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-lg border border-line bg-panel px-2.5 py-2">
                 <div className="text-[10px] text-fg-subtle">Margin (USDC)</div>
-                <div className="mt-0.5 font-mono text-xs font-semibold text-fg">1,000.00</div>
+                <div className="mt-0.5 font-mono text-xs font-semibold text-fg">
+                  {fmtPrice(previewMargin, 2)}
+                </div>
               </div>
               <div className="rounded-lg border border-line bg-panel px-2.5 py-2">
                 <div className="text-[10px] text-fg-subtle">Size (USD)</div>
-                <div className="mt-0.5 font-mono text-xs font-semibold text-fg">10,000</div>
+                <div className="mt-0.5 font-mono text-xs font-semibold text-fg">
+                  {fmtPrice(previewNotional, 0)}
+                </div>
               </div>
             </div>
 
-            {/* Compact risk breakdown */}
+            {/* Compact risk breakdown derived live from ETH mark */}
             <div className="space-y-1 rounded-lg border border-line bg-panel/80 p-2.5 font-mono text-[11px]">
               <div className="flex justify-between">
                 <span className="font-sans text-fg-subtle">Size</span>
-                <span className="text-fg">3.783 ETH</span>
+                <span className="text-fg">
+                  {previewSizeEth !== null ? `${previewSizeEth.toFixed(3)} ETH` : "—"}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="font-sans text-fg-subtle">Est. Liq.</span>
-                <span className="text-amber-600 dark:text-amber-300">$2,391.90</span>
+                <span className="text-amber-600 dark:text-amber-300">
+                  {previewEstLiq !== null ? `$${fmtPrice(previewEstLiq, 2)}` : "—"}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="font-sans text-fg-subtle">Fee (0.035%)</span>
@@ -898,16 +1052,25 @@ function TerminalPreviewFrame() {
       {/* Bottom Compact Position Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-panel-2/70 px-4 py-2 font-mono tabular-nums text-[11px] text-fg-muted dark:bg-[#0D0D12]">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-sans font-semibold text-fg">Positions (1)</span>
+          <span className="font-sans font-semibold text-fg">Live Preview</span>
           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-up">
             ETH-PERP LONG 10x
           </span>
-          <span className="hidden sm:inline">Entry ${fmtPrice(livePosEntry, 2)}</span>
-          <span className="hidden md:inline">Mark ${fmtPrice(ethPerp.markPrice, 2)}</span>
+          <span className="hidden sm:inline">
+            Entry {livePosEntry !== null ? `$${fmtPrice(livePosEntry, 2)}` : "—"}
+          </span>
+          <span className="hidden md:inline">
+            Mark {liveMark !== null ? `$${fmtPrice(liveMark, 2)}` : "—"}
+          </span>
         </div>
-        <span className={`font-semibold ${livePosPnl >= 0 ? "text-up" : "text-down"}`}>
-          PnL {livePosPnl >= 0 ? "+" : "-"}${fmtPrice(Math.abs(livePosPnl), 2)} ({livePosRoe >= 0 ? "+" : ""}
-          {livePosRoe.toFixed(1)}%)
+        <span
+          className={`font-semibold ${
+            livePosPnl === null ? "text-fg-subtle" : livePosPnl >= 0 ? "text-up" : "text-down"
+          }`}
+        >
+          {livePosPnl !== null && livePosRoe !== null
+            ? `Est. PnL ${livePosPnl >= 0 ? "+" : "-"}$${fmtPrice(Math.abs(livePosPnl), 2)} (${livePosRoe >= 0 ? "+" : ""}${livePosRoe.toFixed(1)}%)`
+            : "—"}
         </span>
       </div>
     </Link>

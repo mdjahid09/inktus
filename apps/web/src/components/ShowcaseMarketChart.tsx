@@ -15,7 +15,9 @@ interface Props {
   priceDecimals: number;
   timeframe: MarketTimeframe;
   onTimeframeChange: (tf: MarketTimeframe) => void;
-  markPrice?: number;
+  markPrice?: number | null;
+  loading?: boolean;
+  offline?: boolean;
 }
 
 const W = 780;
@@ -33,6 +35,8 @@ export function ShowcaseMarketChart({
   timeframe,
   onTimeframeChange,
   markPrice,
+  loading = false,
+  offline = false,
 }: Props) {
   const uid = useId().replace(/:/g, "");
   const areaGradId = `showcaseAreaGrad-${uid}`;
@@ -94,6 +98,49 @@ export function ShowcaseMarketChart({
   }, [n]);
 
   const currentLinePrice = markPrice ?? last?.close ?? 0;
+
+  if (n === 0) {
+    return (
+      <div className="flex flex-col rounded-2xl border border-line bg-panel p-3.5 sm:p-4">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+          <div className="flex flex-wrap items-center gap-1">
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => onTimeframeChange(tf)}
+                className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition cursor-pointer ${
+                  timeframe === tf
+                    ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
+                    : "text-fg-muted hover:bg-panel-2 hover:text-fg"
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+          <span className="font-mono text-xs text-fg-subtle">{pair}</span>
+        </div>
+        <div className="grid h-[260px] sm:h-[340px] place-items-center rounded-xl border border-dashed border-line/80 bg-panel-2/40 text-center">
+          {offline ? (
+            <div className="space-y-1 px-4">
+              <div className="text-sm font-semibold text-fg">Live market feed unavailable</div>
+              <div className="text-xs text-fg-subtle">
+                Waiting for live price telemetry from Hyperliquid &amp; Pyth…
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-2.5">
+              <div className="h-5 w-32 animate-pulse rounded-md bg-panel-2" />
+              <div className="text-xs text-fg-subtle">
+                {loading ? `Loading live ${pair} price…` : `Syncing ${pair} chart…`}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col rounded-2xl border border-line bg-panel p-3.5 sm:p-4">

@@ -29,56 +29,6 @@ interface SpotOrder {
   time: string;
 }
 
-const INITIAL_OPEN_ORDERS: SpotOrder[] = [
-  {
-    id: "sp-101",
-    pair: "ETH / USDC",
-    side: "buy",
-    type: "limit",
-    price: 2595.0,
-    amount: 0.75,
-    filledPct: 0,
-    status: "Open",
-    time: "14:18:04",
-  },
-  {
-    id: "sp-102",
-    pair: "wNVDAx / USDC",
-    side: "sell",
-    type: "limit",
-    price: 149.5,
-    amount: 10,
-    filledPct: 30,
-    status: "Open",
-    time: "13:52:41",
-  },
-];
-
-const INITIAL_HISTORY: SpotOrder[] = [
-  {
-    id: "sp-98",
-    pair: "wSPYx / USDC",
-    side: "buy",
-    type: "market",
-    price: 737.9,
-    amount: 2.0,
-    filledPct: 100,
-    status: "Filled",
-    time: "12:41:19",
-  },
-  {
-    id: "sp-97",
-    pair: "ETH / USDC",
-    side: "sell",
-    type: "limit",
-    price: 2635.5,
-    amount: 0.5,
-    filledPct: 100,
-    status: "Filled",
-    time: "11:05:33",
-  },
-];
-
 export default function SpotPage() {
   const [marketId, setMarketId] = useState<string>(SPOT_MARKETS[0].id);
   const [pairMenuOpen, setPairMenuOpen] = useState(false);
@@ -90,7 +40,7 @@ export default function SpotPage() {
 
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [orderType, setOrderType] = useState<"limit" | "market">("limit");
-  const [priceInput, setPriceInput] = useState<string>(SPOT_MARKETS[0].price.toFixed(2));
+  const [priceInput, setPriceInput] = useState<string>("");
   const [amountInput, setAmountInput] = useState<string>("");
 
   const [usdcBalance, setUsdcBalance] = useState<number>(14_820.5);
@@ -99,18 +49,34 @@ export default function SpotPage() {
     for (const s of SPOT_MARKETS) map[s.id] = s.mockBaseBalance;
     return map;
   });
-  const [openOrders, setOpenOrders] = useState<SpotOrder[]>(INITIAL_OPEN_ORDERS);
-  const [history, setHistory] = useState<SpotOrder[]>(INITIAL_HISTORY);
+  const [openOrders, setOpenOrders] = useState<SpotOrder[]>([]);
+  const [history, setHistory] = useState<SpotOrder[]>([]);
 
   const pairMenuRef = useRef<HTMLDivElement>(null);
   const appliedQueryRef = useRef(false);
+  const lastSeededMarketRef = useRef<string | null>(null);
 
-  const { spots } = useLiveMarkets();
+  const { spots, status: feedStatus, isLoading: pricesLoading, getLivePrice } = useLiveMarkets();
   const { pairs: dexPairs, isLive: dexIsLive, source: dexSource } = useDexTokens();
 
   const dexSpotMarkets = useMemo<ExtendedSpotMarket[]>(
-    () => dexPairs.map(dexPairToSpotMarket),
-    [dexPairs],
+    () =>
+      dexPairs.map((pair) => {
+        const mapped = dexPairToSpotMarket(pair);
+        // When DEX feed falls back while /api/prices is live, align major/bridged/stablecoin tokens to live prices
+        if (pair.source === "fallback") {
+          const live = getLivePrice(pair.baseSymbol);
+          if (live) {
+            return {
+              ...mapped,
+              price: live.price,
+              change24h: live.change24h,
+            };
+          }
+        }
+        return mapped;
+      }),
+    [dexPairs, getLivePrice],
   );
 
   const allMarkets = useMemo<ExtendedSpotMarket[]>(
@@ -144,16 +110,20 @@ export default function SpotPage() {
     [allMarkets, marketId, spots],
   );
 
-  const latestPriceRef = useRef(market.price);
-  const latestDecimalsRef = useRef(market.priceDecimals);
-  latestPriceRef.current = market.price;
-  latestDecimalsRef.current = market.priceDecimals;
-
-  // Sync default limit price ONLY when switching markets (never overwrite user input on live ticks)
+  // Reset limit price & amount when switching markets
   useEffect(() => {
-    setPriceInput(latestPriceRef.current.toFixed(latestDecimalsRef.current));
+    lastSeededMarketRef.current = null;
+    setPriceInput("");
     setAmountInput("");
   }, [market.id]);
+
+  // Seed limit price input once real live price arrives for the selected market
+  useEffect(() => {
+    if (market.price !== null && lastSeededMarketRef.current !== market.id) {
+      lastSeededMarketRef.current = market.id;
+      setPriceInput(market.price.toFixed(market.priceDecimals));
+    }
+  }, [market.id, market.price, market.priceDecimals]);
 
   useEffect(() => {
     if (!pairMenuOpen) return;
@@ -205,7 +175,7 @@ export default function SpotPage() {
   }, [allMarkets, dexSpotMarkets, pairFilter, pairSearch, spots]);
 
   const effectivePrice =
-    orderType === "market" ? market.price : Math.max(0, Number(priceInput) || 0);
+    orderType === "market" ? (market.price ?? 0) : Math.max(0, Number(priceInput) || 0);
   const parsedAmount = Math.max(0, Number(amountInput) || 0);
   const orderTotalUsd = effectivePrice * parsedAmount;
   const estFeeUsd = orderTotalUsd * 0.0005; // 5 bps maker/taker fee
@@ -300,7 +270,11 @@ export default function SpotPage() {
     }
   };
 
-  const isUp = market.change24h >= 0;
+  const isUp = (market.change24h ?? 0) >= 0;
+  const activeFeedOffline = !market.isExternalDex && feedStatus === "offline";
+  const activeFeedDelayed = market.isExternalDex
+    ? !dexIsLive
+    : feedStatus === "delayed" || feedStatus === "partial";
 
   return (
     <div className="space-y-4 pb-6">
@@ -408,10 +382,21 @@ export default function SpotPage() {
                               </div>
                             </div>
                             <div className="shrink-0 text-right font-mono text-xs">
-                              <div className="font-bold text-fg">${fmtPrice(m.price, m.priceDecimals)}</div>
-                              <div className={m.change24h >= 0 ? "text-up" : "text-down"}>
-                                {m.change24h >= 0 ? "+" : ""}
-                                {m.change24h.toFixed(2)}%
+                              <div className="font-bold text-fg">
+                                {m.price !== null ? `$${fmtPrice(m.price, m.priceDecimals)}` : "—"}
+                              </div>
+                              <div
+                                className={
+                                  m.change24h === null
+                                    ? "text-fg-subtle"
+                                    : m.change24h >= 0
+                                      ? "text-up"
+                                      : "text-down"
+                                }
+                              >
+                                {m.change24h !== null
+                                  ? `${m.change24h >= 0 ? "+" : ""}${m.change24h.toFixed(2)}%`
+                                  : "—"}
                               </div>
                             </div>
                           </button>
@@ -442,19 +427,29 @@ export default function SpotPage() {
             <div className="pl-1">
               <div
                 className={`font-mono tabular-nums text-xl sm:text-2xl font-extrabold tracking-tight transition-colors duration-300 ${
-                  flash === "up"
-                    ? "text-up"
-                    : flash === "down"
-                      ? "text-down"
-                      : isUp
-                        ? "text-up"
-                        : "text-down"
+                  market.price === null
+                    ? "text-fg-subtle"
+                    : flash === "up"
+                      ? "text-up"
+                      : flash === "down"
+                        ? "text-down"
+                        : isUp
+                          ? "text-up"
+                          : "text-down"
                 }`}
               >
-                ${fmtPrice(market.price, market.priceDecimals)}
+                {market.price !== null ? (
+                  `$${fmtPrice(market.price, market.priceDecimals)}`
+                ) : pricesLoading ? (
+                  <span className="inline-block h-6 w-24 animate-pulse rounded-md bg-panel-2" />
+                ) : (
+                  "—"
+                )}
               </div>
               <div className="font-mono tabular-nums text-[11px] text-fg-subtle">
-                Spread ${fmtPrice(orderbook.spread, market.priceDecimals)} ({orderbook.spreadPct.toFixed(2)}%)
+                {market.price !== null
+                  ? `Spread $${fmtPrice(orderbook.spread, market.priceDecimals)} (${orderbook.spreadPct.toFixed(2)}%)`
+                  : "Spread —"}
               </div>
             </div>
           </div>
@@ -463,8 +458,12 @@ export default function SpotPage() {
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4 xl:flex xl:items-center xl:gap-6">
             <StatCell
               label="24h Change"
-              value={`${isUp ? "+" : ""}${market.change24h.toFixed(2)}%`}
-              tone={isUp ? "up" : "down"}
+              value={
+                market.change24h !== null
+                  ? `${isUp ? "+" : ""}${market.change24h.toFixed(2)}%`
+                  : "—"
+              }
+              tone={market.change24h === null ? undefined : isUp ? "up" : "down"}
             />
             {market.isExternalDex && market.dexPair ? (
               <>
@@ -484,14 +483,44 @@ export default function SpotPage() {
               </>
             ) : (
               <>
-                <StatCell label="24h High" value={`$${fmtPrice(market.high24h, market.priceDecimals)}`} />
-                <StatCell label="24h Low" value={`$${fmtPrice(market.low24h, market.priceDecimals)}`} />
+                <StatCell
+                  label="24h High"
+                  value={market.high24h !== null ? `$${fmtPrice(market.high24h, market.priceDecimals)}` : "—"}
+                />
+                <StatCell
+                  label="24h Low"
+                  value={market.low24h !== null ? `$${fmtPrice(market.low24h, market.priceDecimals)}` : "—"}
+                />
                 <StatCell label="24h Volume" value={fmtCompactUsd(market.volume24hUsd)} />
               </>
             )}
             <div className="col-span-2 flex items-center gap-2 sm:col-span-4 xl:col-span-1">
+              {(activeFeedOffline || activeFeedDelayed) && (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                    activeFeedOffline
+                      ? "border-rose-500/35 bg-rose-500/10 text-down"
+                      : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-300"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      activeFeedOffline ? "bg-rose-500" : "bg-amber-500"
+                    }`}
+                  />
+                  {activeFeedOffline ? "Offline" : "Delayed"}
+                </span>
+              )}
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel-2 px-2.5 py-1 text-[11px] font-semibold text-fg-muted">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    activeFeedOffline
+                      ? "bg-rose-500"
+                      : activeFeedDelayed
+                        ? "bg-amber-500"
+                        : "bg-emerald-500 dark:bg-emerald-400"
+                  }`}
+                />
                 {market.isExternalDex ? "Ink DEX" : "Spot"}
               </span>
               <Link
@@ -515,6 +544,9 @@ export default function SpotPage() {
             priceDecimals={market.priceDecimals}
             timeframe={timeframe}
             onTimeframeChange={setTimeframe}
+            markPrice={market.price}
+            loading={pricesLoading && !market.isExternalDex}
+            offline={activeFeedOffline}
           />
         </div>
 
@@ -589,11 +621,11 @@ export default function SpotPage() {
 
               {/* Mid Spread Bar */}
               <div className="my-2 flex items-center justify-between rounded-lg border border-line/70 bg-panel-2/70 px-2.5 py-1.5">
-                <span className={`text-sm font-extrabold ${isUp ? "text-up" : "text-down"}`}>
-                  ${fmtPrice(market.price, market.priceDecimals)}
+                <span className={`text-sm font-extrabold ${market.price === null ? "text-fg-subtle" : isUp ? "text-up" : "text-down"}`}>
+                  {market.price !== null ? `$${fmtPrice(market.price, market.priceDecimals)}` : "—"}
                 </span>
                 <span className="text-[11px] text-fg-subtle">
-                  Spread {orderbook.spreadPct.toFixed(2)}%
+                  {market.price !== null ? `Spread ${orderbook.spreadPct.toFixed(2)}%` : "—"}
                 </span>
               </div>
 
@@ -710,8 +742,13 @@ export default function SpotPage() {
                 {orderType === "limit" && (
                   <button
                     type="button"
-                    onClick={() => setPriceInput(market.price.toFixed(market.priceDecimals))}
-                    className="font-mono text-[11px] font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
+                    disabled={market.price === null}
+                    onClick={() => {
+                      if (market.price !== null) {
+                        setPriceInput(market.price.toFixed(market.priceDecimals));
+                      }
+                    }}
+                    className="font-mono text-[11px] font-semibold text-ink-600 hover:underline disabled:opacity-40 dark:text-ink-300 cursor-pointer"
                   >
                     Mid
                   </button>
@@ -851,7 +888,7 @@ export default function SpotPage() {
                         {bal.toFixed(m.sizeDecimals)}
                       </td>
                       <td className="px-3 py-2.5 text-right text-fg-muted">
-                        ${fmtPrice(bal * m.price, 2)}
+                        {m.price !== null ? `$${fmtPrice(bal * m.price, 2)}` : "—"}
                       </td>
                       <td className="px-4 py-2.5 text-right font-sans">
                         <button

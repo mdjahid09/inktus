@@ -41,50 +41,6 @@ interface PerpOrder {
   time: string;
 }
 
-const INITIAL_POSITIONS: PerpPosition[] = [
-  {
-    id: "pos-1",
-    marketId: "eth-perp",
-    pair: "ETH-PERP",
-    side: "long",
-    marginMode: "cross",
-    leverage: 10,
-    sizeBase: 2.5,
-    entryPrice: 2598.4,
-    markPrice: 2643.1,
-    liqPrice: 2364.5,
-    marginUsd: 649.6,
-  },
-  {
-    id: "pos-2",
-    marketId: "nvda-perp",
-    pair: "NVDA-PERP",
-    side: "short",
-    marginMode: "isolated",
-    leverage: 5,
-    sizeBase: 35,
-    entryPrice: 143.9,
-    markPrice: 144.68,
-    liqPrice: 171.24,
-    marginUsd: 1007.3,
-  },
-];
-
-const INITIAL_PERP_ORDERS: PerpOrder[] = [
-  {
-    id: "po-1",
-    pair: "BTC-PERP",
-    side: "long",
-    type: "limit",
-    leverage: 15,
-    price: 89_850.0,
-    sizeBase: 0.12,
-    marginUsd: 718.8,
-    status: "Open",
-    time: "14:09:12",
-  },
-];
-
 const LEVERAGE_PRESETS = [1, 5, 10, 25, 50] as const;
 
 export default function PerpPage() {
@@ -99,20 +55,21 @@ export default function PerpPage() {
   const [marginMode, setMarginMode] = useState<"cross" | "isolated">("cross");
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [leverage, setLeverage] = useState<number>(10);
-  const [limitPriceInput, setLimitPriceInput] = useState<string>(PERP_MARKETS[0].markPrice.toFixed(2));
+  const [limitPriceInput, setLimitPriceInput] = useState<string>("");
   const [marginInput, setMarginInput] = useState<string>("500");
   const [tpInput, setTpInput] = useState<string>("");
   const [slInput, setSlInput] = useState<string>("");
   const [showTpSl, setShowTpSl] = useState(false);
 
   const [collateralUsd, setCollateralUsd] = useState<number>(24_850.0);
-  const [positions, setPositions] = useState<PerpPosition[]>(INITIAL_POSITIONS);
-  const [openOrders, setOpenOrders] = useState<PerpOrder[]>(INITIAL_PERP_ORDERS);
+  const [positions, setPositions] = useState<PerpPosition[]>([]);
+  const [openOrders, setOpenOrders] = useState<PerpOrder[]>([]);
   const [history, setHistory] = useState<PerpOrder[]>([]);
   const [fundingCountdown, setFundingCountdown] = useState<string>("00:41:28");
 
   const pairMenuRef = useRef<HTMLDivElement>(null);
-  const { perps } = useLiveMarkets();
+  const lastSeededMarketRef = useRef<string | null>(null);
+  const { perps, status: feedStatus, isLoading: pricesLoading } = useLiveMarkets();
 
   const market: PerpMarket = useMemo(
     () => perps.find((m) => m.id === marketId) ?? perps[0],
@@ -121,15 +78,13 @@ export default function PerpPage() {
 
   const liveMarkById = useMemo(() => {
     const map = new Map<string, number>();
-    for (const p of perps) map.set(p.id, p.markPrice);
+    for (const p of perps) {
+      if (p.markPrice !== null) map.set(p.id, p.markPrice);
+    }
     return map;
   }, [perps]);
 
-  const latestMarkRef = useRef(market.markPrice);
-  const latestDecimalsRef = useRef(market.priceDecimals);
   const latestMaxLevRef = useRef(market.maxLeverage);
-  latestMarkRef.current = market.markPrice;
-  latestDecimalsRef.current = market.priceDecimals;
   latestMaxLevRef.current = market.maxLeverage;
 
   // Honor `?market=<id|pair|base>` deep-links (e.g. ?market=HYPE-PERP, ?market=ZEC-PERP, ?market=eth-perp)
@@ -147,11 +102,20 @@ export default function PerpPage() {
     if (found) setMarketId(found.id);
   }, []);
 
-  // Sync limit price & clamp leverage ONLY when switching markets (never overwrite while typing on price ticks)
+  // Clamp leverage on market switch
   useEffect(() => {
-    setLimitPriceInput(latestMarkRef.current.toFixed(latestDecimalsRef.current));
+    lastSeededMarketRef.current = null;
+    setLimitPriceInput("");
     setLeverage((prev) => Math.min(prev, latestMaxLevRef.current));
   }, [market.id]);
+
+  // Seed limit price input once the first real live mark price arrives for this market
+  useEffect(() => {
+    if (market.markPrice !== null && lastSeededMarketRef.current !== market.id) {
+      lastSeededMarketRef.current = market.id;
+      setLimitPriceInput(market.markPrice.toFixed(market.priceDecimals));
+    }
+  }, [market.id, market.markPrice, market.priceDecimals]);
 
   // Smooth client-side funding countdown timer (avoids SSR mismatch)
   useEffect(() => {
@@ -208,7 +172,7 @@ export default function PerpPage() {
   }, [perps, pairSearch]);
 
   const entryPrice =
-    orderType === "market" ? market.markPrice : Math.max(0, Number(limitPriceInput) || 0);
+    orderType === "market" ? (market.markPrice ?? 0) : Math.max(0, Number(limitPriceInput) || 0);
   const parsedMargin = Math.max(0, Number(marginInput) || 0);
   const notionalUsd = parsedMargin * leverage;
   const sizeBase = entryPrice > 0 ? notionalUsd / entryPrice : 0;
@@ -273,6 +237,10 @@ export default function PerpPage() {
     });
 
     if (orderType === "market") {
+      if (market.markPrice === null) {
+        toast.error("Waiting for live mark price before executing market order.");
+        return;
+      }
       const pos: PerpPosition = {
         id: `pos-${Date.now().toString().slice(-5)}`,
         marketId: market.id,
@@ -370,7 +338,7 @@ export default function PerpPage() {
     }
   };
 
-  const isUp = market.change24h >= 0;
+  const isUp = (market.change24h ?? 0) >= 0;
   const leverageFillPct = ((leverage - 1) / Math.max(1, market.maxLeverage - 1)) * 100;
 
   return (
@@ -451,10 +419,21 @@ export default function PerpPage() {
                               </div>
                             </div>
                             <div className="text-right font-mono text-xs">
-                              <div className="font-bold text-fg">${fmtPrice(m.markPrice, m.priceDecimals)}</div>
-                              <div className={m.change24h >= 0 ? "text-up" : "text-down"}>
-                                {m.change24h >= 0 ? "+" : ""}
-                                {m.change24h.toFixed(2)}%
+                              <div className="font-bold text-fg">
+                                {m.markPrice !== null ? `$${fmtPrice(m.markPrice, m.priceDecimals)}` : "—"}
+                              </div>
+                              <div
+                                className={
+                                  m.change24h === null
+                                    ? "text-fg-subtle"
+                                    : m.change24h >= 0
+                                      ? "text-up"
+                                      : "text-down"
+                                }
+                              >
+                                {m.change24h !== null
+                                  ? `${m.change24h >= 0 ? "+" : ""}${m.change24h.toFixed(2)}%`
+                                  : "—"}
                               </div>
                             </div>
                           </button>
@@ -469,19 +448,27 @@ export default function PerpPage() {
             <div className="pl-1">
               <div
                 className={`font-mono tabular-nums text-xl sm:text-2xl font-extrabold tracking-tight transition-colors duration-300 ${
-                  flash === "up"
-                    ? "text-up"
-                    : flash === "down"
-                      ? "text-down"
-                      : isUp
-                        ? "text-up"
-                        : "text-down"
+                  market.markPrice === null
+                    ? "text-fg-subtle"
+                    : flash === "up"
+                      ? "text-up"
+                      : flash === "down"
+                        ? "text-down"
+                        : isUp
+                          ? "text-up"
+                          : "text-down"
                 }`}
               >
-                ${fmtPrice(market.markPrice, market.priceDecimals)}
+                {market.markPrice !== null ? (
+                  `$${fmtPrice(market.markPrice, market.priceDecimals)}`
+                ) : pricesLoading ? (
+                  <span className="inline-block h-6 w-24 animate-pulse rounded-md bg-panel-2" />
+                ) : (
+                  "—"
+                )}
               </div>
               <div className="font-mono tabular-nums text-[11px] text-fg-subtle">
-                Index ${fmtPrice(market.indexPrice, market.priceDecimals)}
+                Index {market.indexPrice !== null ? `$${fmtPrice(market.indexPrice, market.priceDecimals)}` : "—"}
               </div>
             </div>
           </div>
@@ -490,19 +477,57 @@ export default function PerpPage() {
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3 xl:flex xl:items-center xl:gap-6">
             <StatCell
               label="24h Change"
-              value={`${isUp ? "+" : ""}${market.change24h.toFixed(2)}%`}
-              tone={isUp ? "up" : "down"}
+              value={
+                market.change24h !== null
+                  ? `${isUp ? "+" : ""}${market.change24h.toFixed(2)}%`
+                  : "—"
+              }
+              tone={market.change24h === null ? undefined : isUp ? "up" : "down"}
             />
             <StatCell
               label="Funding / Countdown"
-              value={`${market.fundingRate8h >= 0 ? "+" : ""}${market.fundingRate8h.toFixed(4)}% · ${fundingCountdown}`}
-              tone={market.fundingRate8h >= 0 ? "up" : "down"}
+              value={
+                market.fundingRate8h !== null
+                  ? `${market.fundingRate8h >= 0 ? "+" : ""}${market.fundingRate8h.toFixed(4)}% · ${fundingCountdown}`
+                  : `— · ${fundingCountdown}`
+              }
+              tone={
+                market.fundingRate8h === null
+                  ? undefined
+                  : market.fundingRate8h >= 0
+                    ? "up"
+                    : "down"
+              }
             />
             <StatCell label="Open Interest" value={fmtCompactUsd(market.openInterestUsd)} />
             <StatCell label="24h Volume" value={fmtCompactUsd(market.volume24hUsd)} />
-            <div className="flex items-center">
+            <div className="flex items-center gap-1.5">
+              {(feedStatus === "delayed" || feedStatus === "offline" || feedStatus === "partial") && (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                    feedStatus === "offline"
+                      ? "border-rose-500/35 bg-rose-500/10 text-down"
+                      : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-300"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      feedStatus === "offline" ? "bg-rose-500" : "bg-amber-500"
+                    }`}
+                  />
+                  {feedStatus === "offline" ? "Offline" : feedStatus === "partial" ? "Partial" : "Delayed"}
+                </span>
+              )}
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel-2 px-2.5 py-1 text-[11px] font-semibold text-fg-muted">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    feedStatus === "live"
+                      ? "bg-emerald-500 dark:bg-emerald-400"
+                      : feedStatus === "offline"
+                        ? "bg-rose-500"
+                        : "bg-amber-500"
+                  }`}
+                />
                 {marginMode === "cross" ? "Cross Margin" : "Isolated Margin"}
               </span>
             </div>
@@ -521,6 +546,8 @@ export default function PerpPage() {
             timeframe={timeframe}
             onTimeframeChange={setTimeframe}
             markPrice={market.markPrice}
+            loading={pricesLoading}
+            offline={feedStatus === "offline"}
           />
         </div>
 
@@ -590,8 +617,8 @@ export default function PerpPage() {
               </div>
 
               <div className="my-2 flex items-center justify-between rounded-lg border border-line/70 bg-panel-2/70 px-2.5 py-1.5">
-                <span className={`text-sm font-extrabold ${isUp ? "text-up" : "text-down"}`}>
-                  ${fmtPrice(market.markPrice, market.priceDecimals)}
+                <span className={`text-sm font-extrabold ${market.markPrice === null ? "text-fg-subtle" : isUp ? "text-up" : "text-down"}`}>
+                  {market.markPrice !== null ? `$${fmtPrice(market.markPrice, market.priceDecimals)}` : "—"}
                 </span>
                 <span className="text-[11px] text-fg-subtle">Mark</span>
               </div>
@@ -759,8 +786,13 @@ export default function PerpPage() {
                   <span>Limit Price (USDC)</span>
                   <button
                     type="button"
-                    onClick={() => setLimitPriceInput(market.markPrice.toFixed(market.priceDecimals))}
-                    className="font-mono text-[11px] font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
+                    disabled={market.markPrice === null}
+                    onClick={() => {
+                      if (market.markPrice !== null) {
+                        setLimitPriceInput(market.markPrice.toFixed(market.priceDecimals));
+                      }
+                    }}
+                    className="font-mono text-[11px] font-semibold text-ink-600 hover:underline disabled:opacity-40 dark:text-ink-300 cursor-pointer"
                   >
                     Mark
                   </button>

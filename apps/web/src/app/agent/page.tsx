@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { InktusLogo } from "@/components/InktusLogo";
+import { useLiveMarkets } from "@/components/LiveMarketProvider";
 import { PairLogo } from "@/components/PairLogo";
 import { useDexTokens } from "@/hooks/useDexTokens";
 import { computePricePrecision, type DexTokenPair } from "@/lib/dexTokens";
@@ -10,8 +11,8 @@ import {
   fmtCompactUsd,
   fmtPrice,
   PERP_MARKETS,
-  SPOT_MARKETS,
   type PerpMarket,
+  type SpotMarket,
 } from "@/lib/showcaseMarkets";
 
 const QUICK_PROMPTS = [
@@ -52,7 +53,7 @@ interface SnapshotRow {
   logoPadded?: boolean;
   badge: string;
   priceText: string;
-  change24h: number;
+  change24h: number | null;
   volumeText: string;
   secondaryMetricLabel: string;
   secondaryMetricValue: string;
@@ -98,15 +99,16 @@ interface ThreadItem {
   messages: ChatMessage[];
 }
 
-function findPerp(symbolOrPair: string): PerpMarket {
+function findLivePerp(livePerps: PerpMarket[], symbolOrPair: string): PerpMarket {
   const key = symbolOrPair.toLowerCase();
   return (
-    PERP_MARKETS.find(
+    livePerps.find(
       (m) =>
         m.id.toLowerCase() === key ||
         m.pair.toLowerCase() === key ||
-        m.base.toLowerCase() === key,
-    ) ?? PERP_MARKETS[0]
+        m.base.toLowerCase() === key ||
+        m.priceKey.toLowerCase() === key,
+    ) ?? livePerps[0]
   );
 }
 
@@ -115,7 +117,8 @@ function buildPerpSetup(
   side: "long" | "short",
   leverage: number,
   regimeNote: string,
-): TradeSetupData {
+): TradeSetupData | undefined {
+  if (market.markPrice === null || market.markPrice <= 0) return undefined;
   const lev = Math.min(Math.max(1, leverage), market.maxLeverage);
   const entry = market.markPrice;
   const entryLow = entry * (side === "long" ? 0.988 : 0.996);
@@ -144,7 +147,7 @@ function buildPerpSetup(
     stopLoss,
     estLiqPrice,
     riskReward: "1 : 2.8",
-    fundingRate8h: market.fundingRate8h,
+    fundingRate8h: market.fundingRate8h ?? 0,
     priceDecimals: market.priceDecimals,
     regimeNote,
   };
@@ -194,8 +197,20 @@ function getToolStepsForPrompt(prompt: string): string[] {
   ];
 }
 
+function fmtSignedPct(n: number | null): string {
+  if (n === null || !Number.isFinite(n)) return "—";
+  return `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
+}
+
+function fmtSignedFunding(n: number | null): string {
+  if (n === null || !Number.isFinite(n)) return "—";
+  return `${n >= 0 ? "+" : ""}${n.toFixed(4)}%`;
+}
+
 function buildCopilotResponse(
   prompt: string,
+  livePerps: PerpMarket[],
+  liveSpots: SpotMarket[],
   liveDexPairs: DexTokenPair[],
 ): Omit<ChatMessage, "id" | "role" | "timestamp"> {
   const q = prompt.toLowerCase();
@@ -206,18 +221,24 @@ function buildCopilotResponse(
     q.includes("hype") ||
     (q.includes("setup") && !q.includes("eth") && !q.includes("btc") && !q.includes("zec"))
   ) {
-    const hype = findPerp("HYPE-PERP");
+    const hype = findLivePerp(livePerps, "HYPE-PERP");
     const lev = extractRequestedLeverage(prompt, 5);
     const side = q.includes("short") ? "short" : "long";
     const setup = buildPerpSetup(
       hype,
       side,
       lev,
-      "Momentum breakout with strong $128.4M 24h volume and healthy OI expansion.",
+      `Live mark $${fmtPrice(hype.markPrice, hype.priceDecimals)} · 24h Vol ${fmtCompactUsd(hype.volume24hUsd)} · OI ${fmtCompactUsd(hype.openInterestUsd)}.`,
     );
+    if (!setup || hype.markPrice === null) {
+      return {
+        toolSteps,
+        content: `Live price telemetry for ${hype.pair} is currently unavailable or still syncing. Retry once live market prices connect.`,
+      };
+    }
     return {
       toolSteps,
-      content: `Structured a ${lev}x ${side.toUpperCase()} trade plan for ${hype.pair}. HYPE is up +${hype.change24h.toFixed(2)}% over 24h with $44.2M open interest and +${hype.fundingRate8h.toFixed(4)}% 8h funding — keeping stop invalidation cleanly below intraday structure preserves a 1:2.8 R:R while maintaining a wide liquidation buffer.`,
+      content: `Structured a ${lev}x ${side.toUpperCase()} trade plan for ${hype.pair} at live mark $${fmtPrice(hype.markPrice, hype.priceDecimals)}. HYPE is ${fmtSignedPct(hype.change24h)} over 24h with ${fmtCompactUsd(hype.openInterestUsd)} open interest and ${fmtSignedFunding(hype.fundingRate8h)} 8h funding — keeping stop invalidation cleanly below intraday structure preserves a 1:2.8 R:R while maintaining a wide liquidation buffer.`,
       setup,
       riskCalc: {
         pair: hype.pair,
@@ -255,22 +276,22 @@ function buildCopilotResponse(
 
   // 3. Compare BTC vs ZEC funding & momentum
   if ((q.includes("btc") && q.includes("zec")) || q.includes("compare") || q.includes("zec")) {
-    const btc = findPerp("BTC-PERP");
-    const zec = findPerp("ZEC-PERP");
-    const eth = findPerp("ETH-PERP");
-    const hype = findPerp("HYPE-PERP");
+    const btc = findLivePerp(livePerps, "BTC-PERP");
+    const zec = findLivePerp(livePerps, "ZEC-PERP");
+    const eth = findLivePerp(livePerps, "ETH-PERP");
+    const hype = findLivePerp(livePerps, "HYPE-PERP");
     const zecSetup = buildPerpSetup(
       zec,
       "long",
       5,
-      "Relative strength outperformer with lighter funding (+0.0084%) than BTC (+0.0098%).",
+      `Live funding ${fmtSignedFunding(zec.fundingRate8h)} vs BTC ${fmtSignedFunding(btc.fundingRate8h)}.`,
     );
     return {
       toolSteps,
-      content: `ZEC-PERP is outperforming BTC-PERP on 24h momentum (+${zec.change24h.toFixed(2)}% vs +${btc.change24h.toFixed(2)}%) while carrying lower 8h funding (+${zec.fundingRate8h.toFixed(4)}% vs +${btc.fundingRate8h.toFixed(4)}%). BTC anchors institutional liquidity ($342.1M vol, $118.9M OI), whereas ZEC offers higher beta with less crowded long positioning.`,
+      content: `Live comparison: ZEC-PERP trades at ${zec.markPrice !== null ? `$${fmtPrice(zec.markPrice, zec.priceDecimals)}` : "—"} (${fmtSignedPct(zec.change24h)} 24h, ${fmtSignedFunding(zec.fundingRate8h)} 8h FR) vs BTC-PERP at ${btc.markPrice !== null ? `$${fmtPrice(btc.markPrice, btc.priceDecimals)}` : "—"} (${fmtSignedPct(btc.change24h)} 24h, ${fmtSignedFunding(btc.fundingRate8h)} 8h FR). BTC leads depth with ${fmtCompactUsd(btc.volume24hUsd)} 24h volume and ${fmtCompactUsd(btc.openInterestUsd)} OI.`,
       snapshot: {
         title: "Perpetuals Funding & Momentum Comparison",
-        subtitle: "BTC · ZEC · ETH · HYPE",
+        subtitle: "BTC · ZEC · ETH · HYPE (Live)",
         mode: "btc-zec",
         action: { href: "/perp?market=ZEC-PERP", label: "Trade ZEC-PERP →" },
         staticRows: [btc, zec, eth, hype].map((m) => ({
@@ -280,11 +301,11 @@ function buildCopilotResponse(
           logo: m.logo,
           logoPadded: m.logoPadded,
           badge: `${m.maxLeverage}x`,
-          priceText: `$${fmtPrice(m.markPrice, m.priceDecimals)}`,
+          priceText: m.markPrice !== null ? `$${fmtPrice(m.markPrice, m.priceDecimals)}` : "—",
           change24h: m.change24h,
           volumeText: fmtCompactUsd(m.volume24hUsd),
           secondaryMetricLabel: "8h FR",
-          secondaryMetricValue: `${m.fundingRate8h >= 0 ? "+" : ""}${m.fundingRate8h.toFixed(4)}%`,
+          secondaryMetricValue: fmtSignedFunding(m.fundingRate8h),
           href: `/perp?market=${encodeURIComponent(m.pair)}`,
         })),
       },
@@ -294,18 +315,24 @@ function buildCopilotResponse(
 
   // 4. Analyze ETH-PERP liquidation risk
   if (q.includes("liquidation") || q.includes("risk") || q.includes("eth")) {
-    const eth = findPerp("ETH-PERP");
+    const eth = findLivePerp(livePerps, "ETH-PERP");
     const lev = extractRequestedLeverage(prompt, 10);
     const side = q.includes("short") ? "short" : "long";
     const setup = buildPerpSetup(
       eth,
       side,
       lev,
-      "Mark $2,643.10 holding above 24h mid-range ($2,602.75) with $62.45M OI.",
+      `Live mark $${fmtPrice(eth.markPrice, eth.priceDecimals)} · OI ${fmtCompactUsd(eth.openInterestUsd)}.`,
     );
+    if (!setup || eth.markPrice === null) {
+      return {
+        toolSteps,
+        content: "Live ETH-PERP mark price is still syncing or offline. Retry once the live price feed connects.",
+      };
+    }
     return {
       toolSteps,
-      content: `At ${lev}x ${side.toUpperCase()} on ${eth.pair} (mark $${fmtPrice(eth.markPrice, 2)}), your estimated liquidation sits near $${fmtPrice(setup.estLiqPrice, 2)} (~${((Math.abs(eth.markPrice - setup.estLiqPrice) / eth.markPrice) * 100).toFixed(1)}% cushion). Keep your stop-loss well inside liquidation (~$${fmtPrice(setup.stopLoss, 2)}) and tune account size, risk %, or leverage interactively below.`,
+      content: `At ${lev}x ${side.toUpperCase()} on ${eth.pair} (live mark $${fmtPrice(eth.markPrice, eth.priceDecimals)}), your estimated liquidation sits near $${fmtPrice(setup.estLiqPrice, eth.priceDecimals)} (~${((Math.abs(eth.markPrice - setup.estLiqPrice) / eth.markPrice) * 100).toFixed(1)}% cushion). Keep your stop-loss well inside liquidation (~$${fmtPrice(setup.stopLoss, eth.priceDecimals)}) and tune account size, risk %, or leverage interactively below.`,
       setup,
       riskCalc: {
         pair: eth.pair,
@@ -324,13 +351,21 @@ function buildCopilotResponse(
 
   // 5. Show me top spot gainers on Ink
   if (q.includes("spot") || q.includes("gainer") || q.includes("top")) {
-    const topSpot = [...SPOT_MARKETS].sort((a, b) => b.change24h - a.change24h).slice(0, 5);
+    const liveOnly = liveSpots.filter((s) => s.price !== null);
+    const topSpot = [...(liveOnly.length > 0 ? liveOnly : liveSpots)]
+      .sort((a, b) => (b.change24h ?? -Infinity) - (a.change24h ?? -Infinity))
+      .slice(0, 5);
+    const first = topSpot[0];
+    const second = topSpot[1];
     return {
       toolSteps,
-      content: `Top 24h spot movers on Ink are led by ${topSpot[0].pair} (+${topSpot[0].change24h.toFixed(2)}%) and ${topSpot[1].pair} (+${topSpot[1].change24h.toFixed(2)}%). Both crypto majors and wrapped tokenized equities (wPLTRx, wNVDAx) are posting positive trend continuation alongside live Ink DEX pools.`,
+      content:
+        first && first.change24h !== null
+          ? `Top 24h spot movers on Ink are led by ${first.pair} (${fmtSignedPct(first.change24h)})${second && second.change24h !== null ? ` and ${second.pair} (${fmtSignedPct(second.change24h)})` : ""}. All prices sync live from Hyperliquid & Pyth alongside on-chain Ink DEX pools.`
+          : "Live spot prices are syncing — check the table below once market telemetry finishes loading.",
       snapshot: {
-        title: "Top Spot Gainers on Ink",
-        subtitle: "24h performance across Crypto & xStocks",
+        title: "Top Spot Movers on Ink",
+        subtitle: "Live 24h performance across Crypto & xStocks",
         mode: "spot-gainers",
         action: { href: "/spot", label: "Open Spot Terminal →" },
         staticRows: topSpot.map((s) => ({
@@ -340,28 +375,28 @@ function buildCopilotResponse(
           logo: s.logo,
           logoPadded: s.logoPadded,
           badge: s.category,
-          priceText: `$${fmtPrice(s.price, s.priceDecimals)}`,
+          priceText: s.price !== null ? `$${fmtPrice(s.price, s.priceDecimals)}` : "—",
           change24h: s.change24h,
           volumeText: fmtCompactUsd(s.volume24hUsd),
           secondaryMetricLabel: "24h High",
-          secondaryMetricValue: `$${fmtPrice(s.high24h, s.priceDecimals)}`,
+          secondaryMetricValue: s.high24h !== null ? `$${fmtPrice(s.high24h, s.priceDecimals)}` : "—",
           href: `/spot?market=${encodeURIComponent(s.id)}`,
         })),
       },
     };
   }
 
-  // Default fallback: Live perp + DEX overview + actionable ETH-PERP setup
-  const eth = findPerp("ETH-PERP");
-  const btc = findPerp("BTC-PERP");
-  const hype = findPerp("HYPE-PERP");
-  const zec = findPerp("ZEC-PERP");
+  // Default fallback: Live perp + DEX overview
+  const eth = findLivePerp(livePerps, "ETH-PERP");
+  const btc = findLivePerp(livePerps, "BTC-PERP");
+  const hype = findLivePerp(livePerps, "HYPE-PERP");
+  const zec = findLivePerp(livePerps, "ZEC-PERP");
   return {
     toolSteps,
-    content: `Checked your query ("${prompt}") against Ink perpetuals and live DEX feeds. HYPE-PERP (+${hype.change24h.toFixed(2)}%) and ZEC-PERP (+${zec.change24h.toFixed(2)}%) are leading perp momentum while ETH-PERP trades at $${fmtPrice(eth.markPrice, 2)} and BTC-PERP holds $${fmtPrice(btc.markPrice, 1)}. Pick a market below or ask for a specific leverage trade setup.`,
+    content: `Checked your query ("${prompt}") against live Ink perpetuals and DEX feeds. ETH-PERP is at ${eth.markPrice !== null ? `$${fmtPrice(eth.markPrice, eth.priceDecimals)}` : "—"} (${fmtSignedPct(eth.change24h)}), BTC-PERP at ${btc.markPrice !== null ? `$${fmtPrice(btc.markPrice, btc.priceDecimals)}` : "—"} (${fmtSignedPct(btc.change24h)}), HYPE-PERP at ${hype.markPrice !== null ? `$${fmtPrice(hype.markPrice, hype.priceDecimals)}` : "—"}, and ZEC-PERP at ${zec.markPrice !== null ? `$${fmtPrice(zec.markPrice, zec.priceDecimals)}` : "—"}. Pick a market below or ask for a leverage trade setup.`,
     snapshot: {
       title: "Ink Markets Snapshot",
-      subtitle: "Core perpetuals telemetry",
+      subtitle: "Live perpetuals telemetry",
       mode: "perps",
       action: { href: "/perp", label: "Open Perp Terminal →" },
       staticRows: [btc, eth, hype, zec].map((m) => ({
@@ -371,7 +406,7 @@ function buildCopilotResponse(
         logo: m.logo,
         logoPadded: m.logoPadded,
         badge: `${m.maxLeverage}x`,
-        priceText: `$${fmtPrice(m.markPrice, m.priceDecimals)}`,
+        priceText: m.markPrice !== null ? `$${fmtPrice(m.markPrice, m.priceDecimals)}` : "—",
         change24h: m.change24h,
         volumeText: fmtCompactUsd(m.volume24hUsd),
         secondaryMetricLabel: "OI",
@@ -383,14 +418,6 @@ function buildCopilotResponse(
 }
 
 function buildInitialThreads(): ThreadItem[] {
-  const hype = findPerp("HYPE-PERP");
-  const hypeSetup = buildPerpSetup(
-    hype,
-    "long",
-    5,
-    "Momentum breakout with $128.4M 24h volume and expanding open interest.",
-  );
-
   return [
     {
       id: "thread-welcome",
@@ -400,46 +427,9 @@ function buildInitialThreads(): ThreadItem[] {
         {
           id: "m-welcome",
           role: "assistant",
-          timestamp: "14:20",
+          timestamp: "Now",
           content:
-            "Welcome to Inktus Agent. Ask me to build a leverage trade setup with interactive risk sizing, scan live Ink DEX pools, or compare perpetual funding and momentum across BTC, ETH, HYPE, and ZEC.",
-        },
-      ],
-    },
-    {
-      id: "thread-hype",
-      title: "5x HYPE-PERP Long Setup",
-      subtitle: "Entry, TP/SL & risk sizing",
-      messages: [
-        {
-          id: "m-h1",
-          role: "user",
-          timestamp: "14:06",
-          content: "Build a 5x HYPE-PERP long setup",
-        },
-        {
-          id: "m-h2",
-          role: "assistant",
-          timestamp: "14:06",
-          toolSteps: [
-            "Reading Ink perpetual orderbook…",
-            "Checking funding rates…",
-            "Building trade setup…",
-          ],
-          content: `Structured a 5x LONG trade plan for HYPE-PERP. HYPE is up +${hype.change24h.toFixed(2)}% over 24h with $44.2M open interest and +${hype.fundingRate8h.toFixed(4)}% 8h funding — keeping stop invalidation below intraday support yields a 1:2.8 R:R with generous liquidation headroom.`,
-          setup: hypeSetup,
-          riskCalc: {
-            pair: hype.pair,
-            base: hype.base,
-            side: "long",
-            entryPrice: hype.markPrice,
-            stopLoss: hypeSetup.stopLoss,
-            defaultAccountUsd: 10_000,
-            defaultRiskPct: 1,
-            defaultLeverage: 5,
-            maxLeverage: hype.maxLeverage,
-            priceDecimals: hype.priceDecimals,
-          },
+            "Welcome to Inktus Agent. Ask me to build a leverage trade setup with interactive risk sizing using live Hyperliquid & Pyth prices, scan live Ink DEX pools, or compare perpetual funding and momentum across BTC, ETH, HYPE, and ZEC.",
         },
       ],
     },
@@ -451,13 +441,13 @@ function buildInitialThreads(): ThreadItem[] {
         {
           id: "m-d1",
           role: "user",
-          timestamp: "13:45",
+          timestamp: "Live",
           content: "Scan live Ink DEX top pools",
         },
         {
           id: "m-d2",
           role: "assistant",
-          timestamp: "13:45",
+          timestamp: "Live",
           toolSteps: [
             "Fetching Ink DEX pools…",
             "Ranking liquidity & 24h volume…",
@@ -497,6 +487,7 @@ interface PendingRun {
 }
 
 export default function AgentPage() {
+  const { perps, spots, status: marketStatus } = useLiveMarkets();
   const { pairs: dexPairs, isLive: dexIsLive, source: dexSource } = useDexTokens();
   const [threads, setThreads] = useState<ThreadItem[]>(() => buildInitialThreads());
   const [activeThreadId, setActiveThreadId] = useState<string>("thread-welcome");
@@ -576,7 +567,7 @@ export default function AgentPage() {
     );
     setInput("");
 
-    const built = buildCopilotResponse(text, dexPairs);
+    const built = buildCopilotResponse(text, perps, spots, dexPairs);
     const steps = built.toolSteps ?? ["Analyzing Ink markets…"];
     setPending({
       threadId: targetId,
@@ -788,8 +779,25 @@ export default function AgentPage() {
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-fg-muted">Perps</span>
-              <span className="font-mono text-fg-muted">{PERP_MARKETS.length} markets</span>
+              <span className="text-fg-muted">Perps ({PERP_MARKETS.length})</span>
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-fg">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    marketStatus === "live"
+                      ? "bg-emerald-500 dark:bg-emerald-400"
+                      : marketStatus === "offline"
+                        ? "bg-rose-500"
+                        : "bg-amber-500"
+                  }`}
+                />
+                {marketStatus === "live"
+                  ? "Live"
+                  : marketStatus === "offline"
+                    ? "Offline"
+                    : marketStatus === "loading"
+                      ? "Syncing…"
+                      : "Delayed"}
+              </span>
             </div>
           </div>
 
@@ -1187,7 +1195,7 @@ function MarketSnapshotCard({
 
       <div className="divide-y divide-line">
         {rows.map((row) => {
-          const up = row.change24h >= 0;
+          const up = (row.change24h ?? 0) >= 0;
           return (
             <Link
               key={row.id}
@@ -1209,9 +1217,12 @@ function MarketSnapshotCard({
               <div className="flex shrink-0 items-center gap-3 sm:gap-4 font-mono">
                 <div className="text-right">
                   <div className="font-semibold text-fg">{row.priceText}</div>
-                  <div className={`text-[11px] font-semibold ${up ? "text-up" : "text-down"}`}>
-                    {up ? "+" : ""}
-                    {row.change24h.toFixed(2)}%
+                  <div
+                    className={`text-[11px] font-semibold ${
+                      row.change24h === null ? "text-fg-subtle" : up ? "text-up" : "text-down"
+                    }`}
+                  >
+                    {row.change24h !== null ? `${up ? "+" : ""}${row.change24h.toFixed(2)}%` : "—"}
                   </div>
                 </div>
                 <div className="hidden text-right sm:block">
