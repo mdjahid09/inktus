@@ -430,18 +430,9 @@ function PortfolioContent() {
       {/* Header */}
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-fg">Your Portfolio</h1>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel px-2.5 py-0.5 text-xs font-semibold text-fg-muted">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-              Live
-              {blockNumber !== undefined && (
-                <span className="font-mono text-fg-subtle">· #{blockNumber.toLocaleString()}</span>
-              )}
-            </span>
-          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-fg">Your Portfolio</h1>
 
-          {isConnected && address ? (
+          {isConnected && address && (
             <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs sm:text-sm">
               <span className="inline-flex items-center gap-2 rounded-xl border border-line bg-panel px-3 py-1.5 font-mono font-semibold text-fg">
                 <span className="h-2 w-2 rounded-full bg-gradient-to-tr from-ink-500 to-ink-400" />
@@ -465,10 +456,6 @@ function PortfolioContent() {
                 {chainName}
               </span>
             </div>
-          ) : (
-            <p className="mt-1 text-sm text-fg-muted">
-              Track real-time balances, Uniswap v4 holdings, claimable hook fees, PnL, and on-chain activity.
-            </p>
           )}
         </div>
 

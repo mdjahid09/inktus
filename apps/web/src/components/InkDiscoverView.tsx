@@ -519,30 +519,9 @@ export function InkDiscoverView({
     <div className="space-y-4 pb-8">
       {/* Top Header & Sort/Filter Controls Row */}
       <div className="flex flex-col gap-3.5 pt-1 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-baseline gap-3">
-          <h1 className="font-display text-2xl sm:text-[1.75rem] font-extrabold tracking-tight text-fg">
-            Discover
-          </h1>
-          <div className="inline-flex items-center gap-2 text-xs font-mono text-fg-subtle">
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  isLive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-amber-500"
-                }`}
-              />
-              Ink Mainnet · 57073
-            </span>
-            <span className="opacity-40">·</span>
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={isFetching}
-              className="font-semibold text-fg-muted transition hover:text-fg disabled:opacity-50 cursor-pointer"
-            >
-              {isFetching ? "Syncing…" : "Refresh"}
-            </button>
-          </div>
-        </div>
+        <h1 className="font-display text-2xl sm:text-[1.75rem] font-extrabold tracking-tight text-fg">
+          Discover
+        </h1>
 
         {/* Right: Sort Pills + Filters Trigger */}
         <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0">

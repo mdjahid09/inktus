@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  MCP_ENDPOINT_URL,
+  MCP_PRINCIPLE,
+  MCP_PROTOCOL_VERSION,
+  MCP_TOOLS,
+} from "@/lib/mcpCatalog";
 
 interface DocSectionItem {
   id: string;
@@ -16,12 +22,79 @@ const DOC_SECTIONS: readonly DocSectionItem[] = [
   { id: "perpetuals", label: "Perpetuals" },
   { id: "markets-xstocks", label: "Markets & xStocks" },
   { id: "ai-agent-security", label: "AI Agent & Security" },
+  { id: "mcp-integration", label: "MCP Integration" },
   { id: "portfolio", label: "Portfolio" },
   { id: "support", label: "Support" },
 ] as const;
 
+type McpConfigTab = "cursor" | "claude";
+
+const MCP_CONFIG_SNIPPETS: Record<
+  McpConfigTab,
+  { label: string; fileHint: string; snippet: string }
+> = {
+  cursor: {
+    label: "Cursor",
+    fileHint: ".cursor/mcp.json",
+    snippet: JSON.stringify(
+      {
+        mcpServers: {
+          inktus: {
+            url: MCP_ENDPOINT_URL,
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  },
+  claude: {
+    label: "Claude Desktop",
+    fileHint: "claude_desktop_config.json",
+    snippet: JSON.stringify(
+      {
+        mcpServers: {
+          inktus: {
+            command: "npx",
+            args: ["-y", "mcp-remote", MCP_ENDPOINT_URL],
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  },
+};
+
+const MCP_TOOL_SUMMARIES: Record<(typeof MCP_TOOLS)[number]["name"], string> = {
+  list_ink_tokens:
+    "Returns core Ink Mainnet (57073) tokens and trending graduated Ink DEX pools with live price, 24h volume, liquidity, and sourceTag.",
+  lookup_token:
+    "Looks up any Ink Mainnet ERC-20 address for live DEX pool telemetry or on-chain ERC-20 metadata (hasDexPool: false if ungraduated).",
+  get_perp_markets:
+    "Returns live Hyperliquid L1 perpetual markets with mark price, 24h change, 8h funding rate, volume, open interest, and max leverage.",
+  prepare_swap:
+    "Fetches a live Ink Mainnet swap quote and returns an unsigned EVM tx payload (to, data, value, chainId: 57073) plus optional approval calldata.",
+  prepare_perp_order:
+    "Builds a tick/lot-formatted Hyperliquid L1 order action and structured unsigned EIP-712 typed-data preview.",
+};
+
 export default function DocsPage() {
   const [activeId, setActiveId] = useState<string>(DOC_SECTIONS[0].id);
+  const [mcpTab, setMcpTab] = useState<McpConfigTab>("cursor");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const copyText = useCallback(async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1500);
+    } catch {
+      // clipboard unavailable
+    }
+  }, []);
 
   useEffect(() => {
     const elements = DOC_SECTIONS.map((s) => document.getElementById(s.id)).filter(
@@ -406,16 +479,18 @@ export default function DocsPage() {
             actionHref="/agent"
             actionLabel="Open Agent →"
           >
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-line bg-panel-2 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-fg">
-              Prepares, never signs
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#6D5CE7]/30 bg-[#6D5CE7]/8 px-3 py-1 font-mono text-[11px] font-semibold text-[#6D5CE7] dark:border-[#9B8CFF]/30 dark:bg-[#9B8CFF]/10 dark:text-[#9B8CFF]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#6D5CE7] dark:bg-[#9B8CFF]" />
+              {MCP_PRINCIPLE}
             </div>
 
             <p className="text-sm sm:text-[15px] leading-relaxed text-fg-muted">
-              <CodeTag>/agent</CodeTag> acts as a read-only trading copilot. It inspects live
-              perpetual funding rates, open interest, Ink DEX liquidity, and liquidation geometry to
-              prepare structured entry zones, take-profit/stop-loss targets, and interactive
-              position sizing—then links you straight into <CodeTag>/perp</CodeTag> or{" "}
-              <CodeTag>/spot</CodeTag> to review and execute manually.
+              <strong className="font-semibold text-fg">
+                Your agent prepares. You sign to execute.
+              </strong>{" "}
+              <CodeTag>/agent</CodeTag> tracks live Ink Mainnet liquidity and Hyperliquid L1 perp
+              markets, drafts your swap or order ticket, and waits for your wallet signature.
+              Nothing moves on-chain until you approve.
             </p>
 
             <ul className="mt-4 list-disc space-y-1.5 pl-5 text-sm text-fg-muted">
@@ -430,17 +505,126 @@ export default function DocsPage() {
                 <CodeTag>LiFiDiamond</CodeTag> contract before prompting your wallet.
               </li>
               <li>
-                <strong className="text-fg">MCP Server (Coming Soon):</strong> Read-only Model
-                Context Protocol (MCP) tooling for connecting external AI workflows to Inktus market
-                telemetry is planned for an upcoming release.
+                <strong className="text-fg">Developer MCP Endpoint:</strong> External AI clients
+                and automated research workflows can connect directly to the stateless{" "}
+                <a
+                  href="#mcp-integration"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    scrollToSection("mcp-integration");
+                  }}
+                  className="font-medium text-fg underline underline-offset-2 hover:text-[#6D5CE7] dark:hover:text-[#9B8CFF]"
+                >
+                  MCP Integration
+                </a>{" "}
+                server documented below.
               </li>
             </ul>
           </DocCard>
 
-          {/* 8. Portfolio */}
+          {/* 8. MCP Integration (Developers) */}
+          <DocCard id="mcp-integration" eyebrow="08" title="MCP Integration">
+            <p className="text-sm sm:text-[15px] leading-relaxed text-fg-muted">
+              For developers and AI client integrations, Inktus exposes a public, stateless HTTP
+              JSON-RPC 2.0 Model Context Protocol (MCP <CodeTag>{MCP_PROTOCOL_VERSION}</CodeTag>)
+              endpoint. Every tool follows the same non-custodial boundary:{" "}
+              <strong className="font-semibold text-fg">{MCP_PRINCIPLE}</strong>
+            </p>
+
+            {/* Public Endpoint Box */}
+            <div className="mt-4 space-y-1.5">
+              <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                Public Endpoint (GET metadata · POST JSON-RPC 2.0)
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-panel-2/70 p-2 pl-3.5">
+                <code className="truncate font-mono text-xs sm:text-sm font-medium text-fg">
+                  {MCP_ENDPOINT_URL}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void copyText("mcp-url", MCP_ENDPOINT_URL)}
+                  className="inline-flex h-8 shrink-0 items-center rounded-lg border border-line bg-panel px-3 text-xs font-semibold text-fg transition hover:border-slate-300 dark:hover:border-white/[0.2] cursor-pointer"
+                >
+                  {copiedKey === "mcp-url" ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+
+            {/* Minimal Client JSON Config (Cursor / Claude Desktop) */}
+            <div className="mt-5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-xl border border-line bg-panel-2 p-1">
+                  {(["cursor", "claude"] as const).map((tabKey) => (
+                    <button
+                      key={tabKey}
+                      type="button"
+                      onClick={() => setMcpTab(tabKey)}
+                      className={`rounded-lg px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                        mcpTab === tabKey
+                          ? "bg-panel text-fg shadow-xs dark:bg-white/[0.1] dark:text-white"
+                          : "text-fg-muted hover:text-fg"
+                      }`}
+                    >
+                      {MCP_CONFIG_SNIPPETS[tabKey].label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyText(`mcp-cfg-${mcpTab}`, MCP_CONFIG_SNIPPETS[mcpTab].snippet)
+                  }
+                  className="inline-flex h-8 items-center rounded-lg border border-line bg-panel-2 px-3 text-xs font-semibold text-fg-muted transition hover:text-fg cursor-pointer"
+                >
+                  {copiedKey === `mcp-cfg-${mcpTab}` ? "Copied" : "Copy config"}
+                </button>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-line bg-panel-2/60">
+                <div className="border-b border-line px-3.5 py-1.5 font-mono text-[11px] text-fg-subtle">
+                  {MCP_CONFIG_SNIPPETS[mcpTab].fileHint}
+                </div>
+                <pre className="overflow-x-auto p-3.5 font-mono text-xs leading-relaxed text-fg">
+                  <code>{MCP_CONFIG_SNIPPETS[mcpTab].snippet}</code>
+                </pre>
+              </div>
+            </div>
+
+            {/* 5 Read-Only / Unsigned Tools */}
+            <div className="mt-5 space-y-2">
+              <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                Available Tools ({MCP_TOOLS.length})
+              </div>
+              <div className="divide-y divide-line/70 overflow-hidden rounded-xl border border-line bg-panel-2/50">
+                {MCP_TOOLS.map((tool) => (
+                  <div key={tool.name} className="space-y-1 px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <code className="font-mono text-xs sm:text-[13px] font-semibold text-fg">
+                        {tool.name}
+                      </code>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                          tool.category === "prepare"
+                            ? "border-[#6D5CE7]/30 bg-[#6D5CE7]/8 text-[#6D5CE7] dark:border-[#9B8CFF]/30 dark:bg-[#9B8CFF]/10 dark:text-[#9B8CFF]"
+                            : "border-line bg-panel text-fg-muted"
+                        }`}
+                      >
+                        {tool.badge}
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-[13px] leading-relaxed text-fg-muted">
+                      {MCP_TOOL_SUMMARIES[tool.name]}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </DocCard>
+
+          {/* 9. Portfolio */}
           <DocCard
             id="portfolio"
-            eyebrow="08"
+            eyebrow="09"
             title="Portfolio"
             actionHref="/portfolio"
             actionLabel="Open Portfolio →"
@@ -470,8 +654,8 @@ export default function DocsPage() {
             </ul>
           </DocCard>
 
-          {/* 9. Support (X DM ONLY) */}
-          <DocCard id="support" eyebrow="09" title="Support">
+          {/* 10. Support (X DM ONLY) */}
+          <DocCard id="support" eyebrow="10" title="Support">
             <p className="text-sm sm:text-[15px] leading-relaxed text-fg-muted">
               Have a question about swaps, perpetuals, wallet setup, or reporting an issue? Reach the
               Inktus team directly via X direct messages.

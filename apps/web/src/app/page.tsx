@@ -207,23 +207,12 @@ export default function HomePage() {
           ))}
         </div>
 
-        {/* Live Market Scanner (#markets) */}
+        {/* Live Market (#markets) */}
         <div id="markets" className="scroll-mt-24 space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-[#F4F6FA]">
-                  Live Market Scanner
-                </h2>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:border-white/[0.08] dark:bg-[#1E1E22] dark:text-[#A1A4B3]">
-                  <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dot}`} />
-                  {statusMeta.label}
-                </span>
-              </div>
-              <p className="mt-1 text-sm text-slate-600 dark:text-[#A1A4B3]">
-                Real-time mark pricing hydrated from Hyperliquid &amp; Pyth feeds.
-              </p>
-            </div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-[#F4F6FA]">
+              Live Market
+            </h2>
 
             <div className="flex flex-wrap items-center gap-2">
               <div
