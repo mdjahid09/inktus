@@ -14,9 +14,9 @@ const NAV = [
   { href: "/perp", label: "Perp" },
   { href: "/spot", label: "Spot" },
   { href: "/swap", label: "Swap" },
-  { href: "/agent", label: "Agent" },
   { href: "/portfolio", label: "Portfolio" },
   { href: "/docs", label: "Docs" },
+  { href: "/agent", label: "Agent" },
 ];
 
 export function Header() {
@@ -41,7 +41,7 @@ export function Header() {
           </Link>
         </div>
 
-        {/* Center: Strictly centered 6 navigation links (Perp | Spot | Swap | Agent | Portfolio | Docs) */}
+        {/* Center: Strictly centered 6 navigation links (Perp | Spot | Swap | Portfolio | Docs | Agent) */}
         <nav
           aria-label="Primary navigation"
           className="hidden items-center justify-center lg:flex lg:gap-1.5 xl:gap-3 2xl:gap-5 lg:justify-self-center"
