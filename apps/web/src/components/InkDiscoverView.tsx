@@ -866,21 +866,6 @@ export function InkDiscoverView({
             </tbody>
           </table>
         </div>
-
-        {/* Clean Footer Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-panel-2/40 px-4 py-2.5 text-[11px] text-fg-subtle sm:px-5">
-          <span className="font-mono tabular-nums">
-            {visibleMarkets.length} {visibleMarkets.length === 1 ? "token" : "tokens"} · Ink Mainnet (57073)
-          </span>
-          <span className="font-mono">
-            Feed:{" "}
-            {source === "geckoterminal"
-              ? "GeckoTerminal + DexScreener"
-              : source === "dexscreener"
-                ? "DexScreener"
-                : "Delayed"}
-          </span>
-        </div>
       </div>
     </div>
   );
