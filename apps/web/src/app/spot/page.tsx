@@ -1140,6 +1140,17 @@ export default function SpotPage() {
     marketCtaDisabled = false;
   }
 
+  // Compute on-chain totalSupply unconditionally BEFORE any early return (prevents React error #310)
+  const formattedTotalSupply = useMemo(() => {
+    if (baseTotalSupplyRaw === undefined || !baseToken?.decimalsReady) return "—";
+    const n = Number(formatUnits(baseTotalSupplyRaw, baseToken.decimals));
+    if (!Number.isFinite(n) || n <= 0) return "—";
+    return Intl.NumberFormat("en-US", {
+      notation: n >= 1_000_000 ? "compact" : "standard",
+      maximumFractionDigits: 2,
+    }).format(n);
+  }, [baseTotalSupplyRaw, baseToken]);
+
   // Default view (/spot without ?token=0x...): Full-width Ink Mainnet Discover Table
   if (!selectedTokenParam) {
     return (
@@ -1189,16 +1200,6 @@ export default function SpotPage() {
       : market.volume24hUsd;
   const liveBuys24h = market.buys24h ?? market.dexPair?.buys24h ?? null;
   const liveSells24h = market.sells24h ?? market.dexPair?.sells24h ?? null;
-
-  const formattedTotalSupply = useMemo(() => {
-    if (baseTotalSupplyRaw === undefined || !baseToken?.decimalsReady) return "—";
-    const n = Number(formatUnits(baseTotalSupplyRaw, baseToken.decimals));
-    if (!Number.isFinite(n) || n <= 0) return "—";
-    return Intl.NumberFormat("en-US", {
-      notation: n >= 1_000_000 ? "compact" : "standard",
-      maximumFractionDigits: 2,
-    }).format(n);
-  }, [baseTotalSupplyRaw, baseToken]);
 
   return (
     <div className="space-y-4 pb-6">

@@ -27,6 +27,7 @@ import {
   zeroAddress,
   type Address,
 } from "viem";
+import { isHiddenToken } from "@/config/tokenBadges";
 import { inktusSwapRouterAbi } from "@/contracts/v4/InktusSwapRouterAbi";
 import { inktusTaxHookAbi } from "@/contracts/v4/InktusTaxHookAbi";
 import { inktusTokenAbi } from "@/contracts/v4/InktusTokenAbi";
@@ -145,7 +146,8 @@ function SwapContent() {
   const searchParams = useSearchParams();
   const { address, isConnected, chainId: walletChainId } = useAccount();
   const { chainId, v4, wrongNetwork } = useActiveChain();
-  const { tokens, isLoading: tokensLoading, refetch: refetchTokens } = useTokens();
+  const { tokens: rawTokens, isLoading: tokensLoading, refetch: refetchTokens } = useTokens();
+  const tokens = useMemo(() => rawTokens.filter((t) => !isHiddenToken(t)), [rawTokens]);
   const { pairs: dexPairs } = useDexTokens();
   const liveEthUsd = useLiveEthPrice();
   const { openConnectModal } = useConnectModal();
@@ -374,33 +376,19 @@ function SwapContent() {
         initializedRef.current = true;
         return;
       }
-      const pairedTok = tokens.find((t) => t.quoteCurrency.toLowerCase() === fromParam);
-      if (pairedTok) {
-        setReceiveId(pairedTok.token.toLowerCase());
-        initializedRef.current = true;
-        return;
-      }
-      if (!tokensLoading) {
-        setReceiveId(defaultCounterQuote(fromParam));
-        initializedRef.current = true;
-        return;
-      }
-    }
-
-    if (tokens.length > 0) {
-      const firstEthToken = tokens.find((t) => t.quoteIsNative) ?? tokens[0];
-      setPayId(firstEthToken.quoteCurrency.toLowerCase());
-      setReceiveId(firstEthToken.token.toLowerCase());
+      setReceiveId(defaultCounterQuote(fromParam));
       initializedRef.current = true;
       return;
     }
 
-    if (!tokensLoading) {
+    // Default pair: ETH -> USDC (or first available counter quote)
+    const defaultOut = defaultCounterQuote(zeroAddress);
+    if (defaultOut) {
       setPayId(zeroAddress);
-      setReceiveId(defaultCounterQuote(zeroAddress));
+      setReceiveId(defaultOut);
       initializedRef.current = true;
     }
-  }, [allAssets, assetById, tokens, tokensLoading, searchParams]);
+  }, [allAssets, assetById, searchParams]);
 
   const payAsset = assetById.get(payId) ?? assetById.get(zeroAddress);
   const receiveAsset = receiveId ? assetById.get(receiveId) : undefined;
@@ -762,16 +750,11 @@ function SwapContent() {
     (asset: SwapAsset) => {
       setPayId(asset.id);
       setAmountInText("");
-      // Keep current receive if routable; otherwise auto-pick the natural paired asset
+      // Keep current receive if routable; otherwise auto-pick the natural paired asset (USDC for ETH, ETH otherwise)
       if (receiveAsset && resolveRoute(asset, receiveAsset, assetById, chainId)) return;
       if (asset.kind === "token" && asset.tokenInfo) {
         setReceiveId(asset.tokenInfo.quoteCurrency.toLowerCase());
       } else {
-        const matchTok = tokens.find((t) => t.quoteCurrency.toLowerCase() === asset.id);
-        if (matchTok) {
-          setReceiveId(matchTok.token.toLowerCase());
-          return;
-        }
         const otherQuotes = allAssets.filter((a) => a.kind === "quote" && a.id !== asset.id);
         const fallbackQuote = asset.isNative
           ? otherQuotes.find((q) => q.symbol === "USDC") ?? otherQuotes[0]
@@ -779,7 +762,7 @@ function SwapContent() {
         setReceiveId(fallbackQuote?.id ?? "");
       }
     },
-    [receiveAsset, assetById, chainId, tokens, allAssets],
+    [receiveAsset, assetById, chainId, allAssets],
   );
 
   const handleSelectReceive = useCallback((asset: SwapAsset) => {
@@ -1175,6 +1158,13 @@ function SwapContent() {
         ? payAsset.tokenInfo
         : undefined;
 
+  const activeExternalAsset =
+    receiveAsset?.kind === "external"
+      ? receiveAsset
+      : payAsset?.kind === "external"
+        ? payAsset
+        : undefined;
+
   const payUsdNote =
     parsedIn && parsedIn > 0n
       ? isExternalRoute && extQuoteQuery.data && !extQuoteQuery.isError && extQuoteQuery.data.fromAmountUSD
@@ -1562,8 +1552,8 @@ function SwapContent() {
         )}
       </div>
 
-      {/* Subtle footer link to inspect the selected Inktus token's chart & pool page */}
-      {activeTokenLink && (
+      {/* Dynamic bottom bar reflecting the currently selected pair */}
+      {activeTokenLink ? (
         <div className="flex items-center justify-between rounded-xl border border-line/80 bg-panel px-4 py-2.5 text-xs sm:text-sm">
           <span className="text-fg-muted">
             Trading <strong className="text-fg">${activeTokenLink.symbol}</strong> ({activeTokenLink.quoteSymbol} pair)
@@ -1575,7 +1565,33 @@ function SwapContent() {
             View chart &amp; trades →
           </Link>
         </div>
-      )}
+      ) : activeExternalAsset ? (
+        <div className="flex items-center justify-between rounded-xl border border-line/80 bg-panel px-4 py-2.5 text-xs sm:text-sm">
+          <span className="truncate text-fg-muted">
+            Trading <strong className="text-fg">{activeExternalAsset.symbol}</strong>{" "}
+            ({activeExternalAsset.dexName || activeExternalAsset.sourceTag || "Ink DEX"})
+          </span>
+          <Link
+            href={`/spot?token=${encodeURIComponent(activeExternalAsset.address)}`}
+            className="shrink-0 font-semibold text-ink-600 hover:underline dark:text-ink-300"
+          >
+            Open in Discover →
+          </Link>
+        </div>
+      ) : payAsset && receiveAsset ? (
+        <div className="flex items-center justify-between rounded-xl border border-line/80 bg-panel px-4 py-2.5 text-xs sm:text-sm">
+          <span className="truncate text-fg-muted">
+            Swapping <strong className="text-fg">{payAsset.symbol} / {receiveAsset.symbol}</strong>{" "}
+            on {getChain(chainId).name}
+          </span>
+          <Link
+            href="/spot"
+            className="shrink-0 font-semibold text-ink-600 hover:underline dark:text-ink-300"
+          >
+            Discover Ink tokens →
+          </Link>
+        </div>
+      ) : null}
 
       {/* Token Selector Modal */}
       <TokenSelectModal

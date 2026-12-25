@@ -1,11 +1,29 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
-import type { DexChartTimeframe, DexOhlcvCandle } from "@/app/api/dex-pool/route";
+import type { DexChartTimeframe } from "@/app/api/dex-pool/route";
 import { formatSmall } from "@/lib/format";
 import { fmtCompactUsd, fmtPrice } from "@/lib/showcaseMarkets";
 
-const TIMEFRAMES: readonly DexChartTimeframe[] = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
+const DEFAULT_TIMEFRAMES: readonly DexChartTimeframe[] = [
+  "1m",
+  "5m",
+  "15m",
+  "1h",
+  "4h",
+  "1d",
+] as const;
+
+export interface ChartCandle {
+  index: number;
+  label: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  timestamp?: number;
+}
 
 export interface ChartDeltaChips {
   m5?: number | null;
@@ -14,16 +32,20 @@ export interface ChartDeltaChips {
   h24?: number | null;
 }
 
-interface InkDexChartProps {
+interface InkDexChartProps<T extends string = DexChartTimeframe> {
   pair: string;
-  candles: DexOhlcvCandle[];
+  candles: ChartCandle[];
   priceDecimals: number;
-  timeframe: DexChartTimeframe;
-  onTimeframeChange: (tf: DexChartTimeframe) => void;
+  timeframe: T;
+  timeframes?: readonly T[];
+  onTimeframeChange: (tf: T) => void;
   markPrice?: number | null;
-  deltas: ChartDeltaChips;
+  deltas?: ChartDeltaChips;
   loading?: boolean;
+  offline?: boolean;
   ungraduated?: boolean;
+  sourceLabel?: string;
+  volumeIsUsd?: boolean;
 }
 
 const W = 820;
@@ -40,17 +62,31 @@ function fmtChartPrice(price: number, priceDecimals: number): string {
   return fmtPrice(price, priceDecimals);
 }
 
-export function InkDexChart({
+function fmtChartVolume(vol: number, isUsd: boolean): string {
+  if (!Number.isFinite(vol) || vol <= 0) return "—";
+  if (isUsd) return fmtCompactUsd(vol);
+  return Intl.NumberFormat("en-US", {
+    notation: vol >= 1_000 ? "compact" : "standard",
+    maximumFractionDigits: 2,
+  }).format(vol);
+}
+
+export function InkDexChart<T extends string = DexChartTimeframe>({
   pair,
   candles,
   priceDecimals,
   timeframe,
+  timeframes,
   onTimeframeChange,
   markPrice,
   deltas,
   loading = false,
+  offline = false,
   ungraduated = false,
-}: InkDexChartProps) {
+  sourceLabel = "Live Ink DEX feed",
+  volumeIsUsd = true,
+}: InkDexChartProps<T>) {
+  // All hooks run unconditionally at the top of the component (no conditional/early-return hooks)
   const uid = useId().replace(/:/g, "");
   const areaGradId = `inkDexAreaGrad-${uid}`;
   const [chartType, setChartType] = useState<"candles" | "area">("candles");
@@ -85,7 +121,8 @@ export function InkDexChart({
     PAD_T + ((maxPrice - p) / Math.max(maxPrice - minPrice, 1e-12)) * pricePlotH;
 
   const last = candles[n - 1];
-  const active = hoverIdx !== null && candles[hoverIdx] ? candles[hoverIdx] : last;
+  const safeHoverIdx = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < n ? hoverIdx : null;
+  const active = safeHoverIdx !== null ? candles[safeHoverIdx] : last;
   const activeUp = active ? active.close >= active.open : true;
 
   const areaLine = useMemo(() => {
@@ -113,14 +150,16 @@ export function InkDexChart({
     return [...new Set(out)];
   }, [n]);
 
+  const tfList = (timeframes ?? DEFAULT_TIMEFRAMES) as readonly T[];
   const currentLinePrice = markPrice ?? last?.close ?? 0;
 
-  const deltaItems: Array<{ label: string; value: number | null | undefined }> = [
-    { label: "5m", value: deltas.m5 },
-    { label: "1h", value: deltas.h1 },
-    { label: "6h", value: deltas.h6 },
-    { label: "24h", value: deltas.h24 },
-  ];
+  const deltaItems: Array<{ label: string; value: number | null | undefined }> = [];
+  if (deltas) {
+    if ("m5" in deltas) deltaItems.push({ label: "5m", value: deltas.m5 });
+    if ("h1" in deltas) deltaItems.push({ label: "1h", value: deltas.h1 });
+    if ("h6" in deltas) deltaItems.push({ label: "6h", value: deltas.h6 });
+    if ("h24" in deltas) deltaItems.push({ label: "24h", value: deltas.h24 });
+  }
 
   const handlePointerMove = (e: React.MouseEvent<SVGSVGElement>) => {
     if (n === 0) return;
@@ -133,10 +172,10 @@ export function InkDexChart({
 
   return (
     <div className="flex flex-col rounded-2xl border border-line bg-panel p-3.5 sm:p-4">
-      {/* Top Toolbar: 1m–1d Timeframes + Chart Type | 5m / 1h / 6h / 24h Live Delta Chips */}
+      {/* Top Toolbar: Timeframes + Chart Type | Live Delta Chips */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
         <div className="flex flex-wrap items-center gap-1">
-          {TIMEFRAMES.map((tf) => (
+          {tfList.map((tf) => (
             <button
               key={tf}
               type="button"
@@ -179,28 +218,30 @@ export function InkDexChart({
           </div>
         </div>
 
-        {/* Live 5m / 1h / 6h / 24h Delta Chips */}
-        <div className="flex flex-wrap items-center gap-1.5 font-mono tabular-nums text-[11px]">
-          {deltaItems.map((d) => {
-            const hasVal = d.value !== null && d.value !== undefined && Number.isFinite(d.value);
-            const up = hasVal ? d.value! >= 0 : true;
-            return (
-              <span
-                key={d.label}
-                className="inline-flex items-center gap-1 rounded-md border border-line bg-panel-2/75 px-2 py-0.5"
-              >
-                <span className="text-[10px] text-fg-subtle">{d.label}</span>
+        {/* Live Multi-Timeframe Delta Chips */}
+        {deltaItems.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 font-mono tabular-nums text-[11px]">
+            {deltaItems.map((d) => {
+              const hasVal = d.value !== null && d.value !== undefined && Number.isFinite(d.value);
+              const up = hasVal ? d.value! >= 0 : true;
+              return (
                 <span
-                  className={
-                    !hasVal ? "text-fg-subtle" : up ? "font-semibold text-up" : "font-semibold text-down"
-                  }
+                  key={d.label}
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-panel-2/75 px-2 py-0.5"
                 >
-                  {hasVal ? `${up ? "+" : ""}${d.value!.toFixed(2)}%` : "—"}
+                  <span className="text-[10px] text-fg-subtle">{d.label}</span>
+                  <span
+                    className={
+                      !hasVal ? "text-fg-subtle" : up ? "font-semibold text-up" : "font-semibold text-down"
+                    }
+                  >
+                    {hasVal ? `${up ? "+" : ""}${d.value!.toFixed(2)}%` : "—"}
+                  </span>
                 </span>
-              </span>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* OHLC Readout Row */}
@@ -225,12 +266,12 @@ export function InkDexChart({
                 </span>
               </span>
               <span className="text-fg-subtle">
-                Vol <span className="text-fg">{fmtCompactUsd(active.volume)}</span>
+                Vol <span className="text-fg">{fmtChartVolume(active.volume, volumeIsUsd)}</span>
               </span>
             </>
           ) : (
             <span className="text-fg-subtle">
-              {loading ? "Loading Ink Mainnet OHLCV…" : "Live Ink DEX feed"}
+              {loading ? `Loading ${pair} OHLCV…` : sourceLabel}
             </span>
           )}
         </div>
@@ -256,13 +297,20 @@ export function InkDexChart({
                 OHLCV candles appear automatically once graduated Ink Mainnet DEX liquidity is active.
               </div>
             </div>
+          ) : offline ? (
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-down">Live candle feed offline</div>
+              <div className="text-xs text-fg-subtle">
+                Reconnecting automatically to restore {pair} chart data.
+              </div>
+            </div>
           ) : (
             <div className="space-y-1">
               <div className="text-sm font-semibold text-fg-muted">
                 No live OHLCV candles returned for {timeframe}
               </div>
               <div className="text-xs text-fg-subtle">
-                Try a wider timeframe (e.g. 1h, 4h, 1d) for lower-frequency Ink DEX pools.
+                Try another timeframe to view historical activity for {pair}.
               </div>
             </div>
           )}
@@ -275,7 +323,7 @@ export function InkDexChart({
             onMouseMove={handlePointerMove}
             onMouseLeave={() => setHoverIdx(null)}
             role="img"
-            aria-label={`${pair} ${timeframe} live Ink DEX price chart`}
+            aria-label={`${pair} ${timeframe} live price chart`}
           >
             <defs>
               <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
@@ -328,14 +376,14 @@ export function InkDexChart({
               const y = volTopY + (VOL_H - h);
               return (
                 <rect
-                  key={`vol-${c.timestamp}-${i}`}
+                  key={`vol-${c.timestamp ?? c.index}-${i}`}
                   x={xAt(i) - candleW / 2}
                   y={y}
                   width={candleW}
                   height={h}
                   rx="1"
                   fill={up ? "#10B981" : "#F43F5E"}
-                  fillOpacity={hoverIdx === i ? 0.55 : 0.24}
+                  fillOpacity={safeHoverIdx === i ? 0.55 : 0.24}
                 />
               );
             })}
@@ -353,7 +401,7 @@ export function InkDexChart({
                 const bodyY = Math.min(yOpen, yClose);
                 const bodyH = Math.max(1.5, Math.abs(yClose - yOpen));
                 return (
-                  <g key={`c-${c.timestamp}-${i}`}>
+                  <g key={`c-${c.timestamp ?? c.index}-${i}`}>
                     <line
                       x1={cx}
                       x2={cx}
@@ -361,7 +409,7 @@ export function InkDexChart({
                       y2={yLo}
                       stroke={color}
                       strokeWidth="1.25"
-                      strokeOpacity={hoverIdx === i ? 1 : 0.88}
+                      strokeOpacity={safeHoverIdx === i ? 1 : 0.88}
                     />
                     <rect
                       x={cx - candleW / 2}
@@ -370,7 +418,7 @@ export function InkDexChart({
                       height={bodyH}
                       rx="1"
                       fill={color}
-                      fillOpacity={hoverIdx === i ? 1 : 0.9}
+                      fillOpacity={safeHoverIdx === i ? 1 : 0.9}
                     />
                   </g>
                 );
@@ -421,11 +469,11 @@ export function InkDexChart({
             )}
 
             {/* Hover crosshair */}
-            {hoverIdx !== null && active && (
+            {safeHoverIdx !== null && active && (
               <g pointerEvents="none">
                 <line
-                  x1={xAt(hoverIdx)}
-                  x2={xAt(hoverIdx)}
+                  x1={xAt(safeHoverIdx)}
+                  x2={xAt(safeHoverIdx)}
                   y1={PAD_T}
                   y2={volTopY + VOL_H}
                   stroke="currentColor"

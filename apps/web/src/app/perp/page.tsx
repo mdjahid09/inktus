@@ -9,8 +9,8 @@ import { toast } from "sonner";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { useAccount, useWalletClient } from "wagmi";
 import { useLiveMarkets } from "@/components/LiveMarketProvider";
+import { InkDexChart } from "@/components/InkDexChart";
 import { PairLogo } from "@/components/PairLogo";
-import { ShowcaseMarketChart } from "@/components/ShowcaseMarketChart";
 import {
   useHyperliquidAccount,
   type LivePerpOpenOrder,
@@ -40,6 +40,7 @@ import {
   type PerpMarket,
 } from "@/lib/showcaseMarkets";
 
+const PERP_TIMEFRAMES: readonly MarketTimeframe[] = ["5m", "15m", "1H", "4H", "1D"] as const;
 const LEVERAGE_PRESETS = [1, 5, 10, 25, 50] as const;
 const MIN_ORDER_NOTIONAL_USD = 10;
 
@@ -925,17 +926,21 @@ export default function PerpPage() {
 
       {/* Main 3-Column Trading Grid */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* Left: Live Hyperliquid Candlestick / Area Chart */}
+        {/* Left: Live Hyperliquid Candlestick / Area Chart (shared InkDexChart) */}
         <div className="xl:col-span-6">
-          <ShowcaseMarketChart
+          <InkDexChart
             pair={market.pair}
             candles={candles}
             priceDecimals={market.priceDecimals}
             timeframe={timeframe}
+            timeframes={PERP_TIMEFRAMES}
             onTimeframeChange={setTimeframe}
             markPrice={effectiveMarkPrice}
+            deltas={{ h24: market.change24h }}
             loading={isLoadingCandles}
             offline={feedStatus === "offline" && candles.length === 0}
+            sourceLabel="Hyperliquid L1 live feed"
+            volumeIsUsd={false}
           />
         </div>
 
