@@ -32,10 +32,10 @@ export function Header() {
         <div className="flex min-w-0 items-center lg:justify-self-start">
           <Link
             href="/"
-            className="group flex min-w-0 shrink-0 items-center gap-1.5 pr-1 sm:pr-0 overflow-visible"
+            className="group inline-flex h-9 min-w-0 shrink-0 items-center gap-2 pr-1 sm:pr-0 overflow-visible"
           >
-            <InktusLogo size={30} className="max-sm:!h-6 transition-transform duration-200 group-hover:scale-105" />
-            <span className="font-display translate-y-[1px] truncate text-[17px] sm:text-[1.4rem] leading-none font-extrabold tracking-[-0.025em] text-fg">
+            <InktusLogo size={30} className="max-sm:!h-6 shrink-0 transition-transform duration-200 group-hover:scale-105" />
+            <span className="font-display truncate text-[17px] sm:text-[1.4rem] leading-none font-extrabold tracking-[-0.025em] text-fg">
               {BRAND.name}
             </span>
           </Link>
@@ -44,7 +44,7 @@ export function Header() {
         {/* Center: Strictly centered 6 navigation links (Perp | Spot | Swap | Portfolio | Docs | Agent) */}
         <nav
           aria-label="Primary navigation"
-          className="hidden items-center justify-center lg:flex lg:gap-1.5 xl:gap-3 2xl:gap-5 lg:justify-self-center"
+          className="hidden items-center justify-center lg:flex lg:gap-2 xl:gap-3 2xl:gap-4 lg:justify-self-center"
         >
           {NAV.map((item) => {
             const active = pathname.startsWith(item.href);
@@ -52,7 +52,7 @@ export function Header() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`whitespace-nowrap rounded-full px-3.5 py-2 text-[15px] xl:text-[15.5px] leading-none font-medium transition-colors ${
+                className={`inline-flex h-9 items-center justify-center whitespace-nowrap rounded-full px-3.5 xl:px-4 text-[15.5px] xl:text-[16px] leading-none font-medium tracking-[-0.01em] transition-colors ${
                   active
                     ? "bg-slate-900/[0.08] font-semibold text-fg dark:bg-white/[0.09] dark:text-white"
                     : "text-fg-muted hover:bg-slate-900/[0.04] hover:text-fg dark:hover:bg-white/[0.04] dark:hover:text-white"
@@ -165,7 +165,7 @@ export function Header() {
       {/* Mobile & compact viewport centered/scrollable navigation strip */}
       <nav
         aria-label="Mobile navigation"
-        className="no-scrollbar flex flex-nowrap items-center justify-start gap-1.5 sm:gap-2.5 overflow-x-auto scroll-px-3 snap-x snap-proximity border-t border-line bg-surface/75 px-3 py-2 sm:justify-center lg:hidden"
+        className="no-scrollbar flex flex-nowrap items-center justify-start gap-2 sm:gap-2.5 overflow-x-auto scroll-px-3 snap-x snap-proximity border-t border-line bg-surface/75 px-3 py-2 sm:justify-center lg:hidden"
       >
         {NAV.map((item) => {
           const active = pathname.startsWith(item.href);
@@ -173,7 +173,7 @@ export function Header() {
             <Link
               key={item.href}
               href={item.href}
-              className={`shrink-0 snap-start whitespace-nowrap rounded-full px-3.5 py-1.5 text-[13.5px] sm:text-[14px] leading-none font-medium transition-colors ${
+              className={`inline-flex h-8 shrink-0 snap-start items-center justify-center whitespace-nowrap rounded-full px-3.5 text-[14px] sm:text-[14.5px] leading-none font-medium transition-colors ${
                 active
                   ? "bg-slate-900/[0.09] font-semibold text-fg dark:bg-white/[0.1] dark:text-white"
                   : "text-fg-muted hover:text-fg"

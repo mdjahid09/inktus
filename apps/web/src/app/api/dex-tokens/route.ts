@@ -8,6 +8,7 @@ import {
   filterHiddenDexPairs,
   formatDexName,
   resolveDexSymbolLogo,
+  SENTRY_TOKEN_ADDRESS,
   type DexTokenPair,
   type DexTokensResponse,
   type TokenLookupResult,
@@ -29,7 +30,7 @@ const MIN_GRADUATED_LOOKUP_LIQ_USD = 100;
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const WETH_INK_ADDRESS = "0x4200000000000000000000000000000000000006";
 
-// Canonical Ink Mainnet (57073) base/quote addresses for DexScreener fallback
+// Canonical Ink Mainnet (57073) base/quote & ecosystem seed addresses for DexScreener discovery
 const INK_SEED_TOKENS = [
   "0x4200000000000000000000000000000000000006", // WETH
   "0x2D270e6886d130D724215A266106e6832161EAEd", // USDC
@@ -37,11 +38,14 @@ const INK_SEED_TOKENS = [
   "0xe343167631d89B6Ffc58B88d6b7fB0228795491D", // USDG
   "0x73E0C0d45E048D25Fc26Fa3159b0aA04Bfa4Db98", // kBTC
   "0xaD09CD20E513e4D8cB78036f77AB9afde8555929", // kHYPE
+  SENTRY_TOKEN_ADDRESS, // SENTRY (Sentry Launchpad)
   "0xE7E553Cd128F0011777323A0b44a7b96EA1CB540", // wSPYx
   "0xa8ddb5Cd96b5222AFe198316E9A57CAA642850D5", // wNVDAx
   "0xc3FdBe3A68EE5dE461D30415a8165cf9Aefe1171", // wTSLAx
   "0x943BF64D566c32A2Bcd41AC92FB63C111cC9De8f", // wAAPLx
 ];
+
+const NEW_POOL_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 
 const GECKO_POOL_ENDPOINTS = [
   "https://api.geckoterminal.com/api/v2/networks/ink/trending_pools?include=base_token,quote_token,dex&page=1",
@@ -126,6 +130,7 @@ interface GeckoPoolItem {
   attributes?: {
     address?: string;
     name?: string;
+    pool_created_at?: string | null;
     base_token_price_usd?: string | null;
     fdv_usd?: string | null;
     reserve_in_usd?: string | null;
@@ -156,6 +161,7 @@ interface DexScreenerPair {
   labels?: string[];
   url?: string;
   pairAddress?: string;
+  pairCreatedAt?: number;
   baseToken?: { address?: string; name?: string; symbol?: string };
   quoteToken?: { address?: string; name?: string; symbol?: string };
   priceUsd?: string;
@@ -283,10 +289,11 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
 
   const tokensById = new Map<string, GeckoIncludedItem["attributes"]>();
   const dexById = new Map<string, string>();
-  const rawPools: GeckoPoolItem[] = [];
+  const rawPools: Array<{ pool: GeckoPoolItem; fromNewFeed: boolean }> = [];
 
-  for (const payload of payloads) {
-    if (!payload) continue;
+  payloads.forEach((payload, endpointIdx) => {
+    if (!payload) return;
+    const isFromNewEndpoint = GECKO_POOL_ENDPOINTS[endpointIdx].includes("/new_pools");
     for (const item of payload.included ?? []) {
       if (item.type === "token" && item.attributes) {
         tokensById.set(item.id, item.attributes);
@@ -295,16 +302,19 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       }
     }
     if (Array.isArray(payload.data)) {
-      rawPools.push(...payload.data);
+      for (const pool of payload.data) {
+        rawPools.push({ pool, fromNewFeed: isFromNewEndpoint });
+      }
     }
-  }
+  });
 
   if (rawPools.length === 0) return [];
 
   const seenPoolIds = new Set<string>();
   const candidates: DexTokenPair[] = [];
+  const nowMs = Date.now();
 
-  for (const pool of rawPools) {
+  for (const { pool, fromNewFeed } of rawPools) {
     const attrs = pool.attributes;
     const poolIdent = normalizePoolIdOrAddress(attrs?.address);
     if (!attrs || !poolIdent) continue;
@@ -336,10 +346,21 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
     const rawDexName = dexById.get(dexId) || dexId;
     const dexName = cleanText(formatDexName(rawDexName), 32);
     const dexUrl = `https://www.geckoterminal.com/ink/pools/${pairKey}`;
-    const sourceTag = detectDexSourceTag({ dexId, dexName: rawDexName, dexUrl });
+    const sourceTag = detectDexSourceTag({
+      dexId,
+      dexName: rawDexName,
+      dexUrl,
+      baseAddress,
+      quoteAddress,
+      baseSymbol,
+      baseName: baseMeta?.name,
+    });
     const logoMeta = resolveDexSymbolLogo(baseSymbol, baseMeta?.image_url);
     const buys = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.buys)));
     const sells = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.sells)));
+    const createdTs = attrs.pool_created_at ? Date.parse(attrs.pool_created_at) : NaN;
+    const isNewPool =
+      fromNewFeed || (Number.isFinite(createdTs) && nowMs - createdTs <= NEW_POOL_MAX_AGE_MS);
 
     seenPoolIds.add(pairKey);
     candidates.push({
@@ -354,6 +375,8 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       dexName,
       sourceTag,
       baseDecimals: typeof baseMeta?.decimals === "number" ? baseMeta.decimals : undefined,
+      isNewPool,
+      poolCreatedAt: Number.isFinite(createdTs) ? new Date(createdTs).toISOString() : undefined,
       priceUsd,
       change24h: toNum(attrs.price_change_percentage?.h24),
       volume24hUsd,
@@ -371,8 +394,8 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
   return rankAndDeduplicatePools(candidates);
 }
 
-async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
-  const url = `https://api.dexscreener.com/tokens/v1/ink/${INK_SEED_TOKENS.join(",")}`;
+async function fetchFromDexScreener(tokenAddresses: string[] = INK_SEED_TOKENS): Promise<DexTokenPair[]> {
+  const url = `https://api.dexscreener.com/tokens/v1/ink/${tokenAddresses.join(",")}`;
   const payload = await fetchJsonWithTimeout<DexScreenerPair[]>(url, {
     Accept: "application/json",
     "User-Agent": "InktusTerminal/1.0",
@@ -381,6 +404,7 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
 
   const seenPoolIds = new Set<string>();
   const candidates: DexTokenPair[] = [];
+  const nowMs = Date.now();
 
   for (const item of payload) {
     if (item.chainId?.toLowerCase() !== "ink") continue;
@@ -410,10 +434,18 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
       labels: item.labels,
       websites: (item.info?.websites ?? []).map((w) => `${w.label ?? ""} ${w.url ?? ""}`),
       dexUrl,
+      baseAddress,
+      quoteAddress,
+      baseSymbol,
+      baseName: item.baseToken?.name,
     });
     const logoMeta = resolveDexSymbolLogo(baseSymbol, item.info?.imageUrl);
     const buys = Math.max(0, Math.floor(toNum(item.txns?.h24?.buys)));
     const sells = Math.max(0, Math.floor(toNum(item.txns?.h24?.sells)));
+    const createdMs = typeof item.pairCreatedAt === "number" && Number.isFinite(item.pairCreatedAt)
+      ? item.pairCreatedAt
+      : NaN;
+    const isNewPool = Number.isFinite(createdMs) && nowMs - createdMs <= NEW_POOL_MAX_AGE_MS;
 
     seenPoolIds.add(pairKey);
     candidates.push({
@@ -427,6 +459,8 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
       pairAddress,
       dexName,
       sourceTag,
+      isNewPool,
+      poolCreatedAt: Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : undefined,
       priceUsd,
       change24h: toNum(item.priceChange?.h24),
       volume24hUsd,
@@ -588,6 +622,10 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       labels: bestDs.labels,
       websites: (bestDs.info?.websites ?? []).map((w) => `${w.label ?? ""} ${w.url ?? ""}`),
       dexUrl,
+      baseAddress: checksumAddr,
+      quoteAddress,
+      baseSymbol: symbol,
+      baseName: name,
     });
     const logoMeta = resolveDexSymbolLogo(symbol, bestDs.info?.imageUrl);
     const decimals = rpcMeta?.decimals ?? 18;
@@ -683,7 +721,14 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const dexUrl = hasDexPool
       ? `https://www.geckoterminal.com/ink/pools/${pairAddress.toLowerCase()}`
       : `https://www.geckoterminal.com/ink/tokens/${addrLower}`;
-    const sourceTag = detectDexSourceTag({ dexId: rawDexId, dexName, dexUrl });
+    const sourceTag = detectDexSourceTag({
+      dexId: rawDexId,
+      dexName,
+      dexUrl,
+      baseAddress: checksumAddr,
+      baseSymbol: symbol,
+      baseName: name,
+    });
     const logoMeta = resolveDexSymbolLogo(symbol, gtTokenAttrs.image_url);
     const rawParts = cleanText(bestPool?.attributes?.name, 96)
       .split("/")
@@ -762,14 +807,15 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
 
     // Check if an ungraduated DexScreener entry exists solely to detect origin tag (e.g. Hookit/Krakt)
     const ungradDs = inkDsPairs[0];
-    const sourceTag = ungradDs
-      ? detectDexSourceTag({
-          dexId: ungradDs.dexId,
-          labels: ungradDs.labels,
-          websites: (ungradDs.info?.websites ?? []).map((w) => `${w.label ?? ""} ${w.url ?? ""}`),
-          dexUrl: safeHttpsUrl(ungradDs.url),
-        })
-      : "Ink DEX";
+    const sourceTag = detectDexSourceTag({
+      dexId: ungradDs?.dexId,
+      labels: ungradDs?.labels,
+      websites: (ungradDs?.info?.websites ?? []).map((w) => `${w.label ?? ""} ${w.url ?? ""}`),
+      dexUrl: safeHttpsUrl(ungradDs?.url),
+      baseAddress: checksumAddr,
+      baseSymbol: rpcMeta.symbol,
+      baseName: rpcMeta.name,
+    });
     const logoMeta = resolveDexSymbolLogo(rpcMeta.symbol, ungradDs?.info?.imageUrl);
 
     const result: TokenLookupResult = {
@@ -825,12 +871,21 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Primary: GeckoTerminal Ink trending + top-volume + newly graduated pools
-  let pairs = await fetchFromGeckoTerminal();
+  // Primary: GeckoTerminal Ink trending + top-volume + newly graduated pools,
+  // plus parallel DexScreener check for canonical Sentry Launchpad token ($SENTRY)
+  const [geckoPairs, sentrySeedPairs] = await Promise.all([
+    fetchFromGeckoTerminal(),
+    fetchFromDexScreener([SENTRY_TOKEN_ADDRESS]),
+  ]);
+
+  let pairs: DexTokenPair[] = [];
   let source: DexTokensResponse["source"] = "geckoterminal";
 
-  // Secondary: DexScreener Ink pairs
-  if (pairs.length === 0) {
+  if (geckoPairs.length > 0) {
+    pairs = rankAndDeduplicatePools([...geckoPairs, ...sentrySeedPairs]);
+    source = "geckoterminal";
+  } else {
+    // Secondary: Full DexScreener Ink seed tokens
     pairs = await fetchFromDexScreener();
     source = "dexscreener";
   }

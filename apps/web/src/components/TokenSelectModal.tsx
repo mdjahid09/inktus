@@ -435,8 +435,16 @@ export function TokenSelectModal({
 
 function SourceTagBadge({ tag }: { tag?: DexTokenSourceTag }) {
   if (!tag) return null;
+  const tone =
+    tag === "Sentry"
+      ? "border-[#6D5CE7]/35 bg-[#6D5CE7]/10 text-[#6D5CE7] dark:border-[#9B8CFF]/35 dark:bg-[#9B8CFF]/12 dark:text-[#9B8CFF]"
+      : tag === "Hookit"
+        ? "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+        : tag === "Krakt"
+          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+          : "border-line bg-panel text-fg-muted";
   return (
-    <span className="shrink-0 rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-fg-muted">
+    <span className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${tone}`}>
       {tag}
     </span>
   );

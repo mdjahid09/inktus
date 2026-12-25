@@ -2,7 +2,10 @@ import { isHiddenToken } from "@/config/tokenBadges";
 import type { SpotMarket } from "./showcaseMarkets";
 
 export type DexFeedSource = "geckoterminal" | "dexscreener" | "fallback";
-export type DexTokenSourceTag = "Hookit" | "Krakt" | "Ink DEX";
+export type DexTokenSourceTag = "Sentry" | "Hookit" | "Krakt" | "Ink DEX";
+
+/** Official Sentry Launchpad token ($SENTRY) on Ink Mainnet (57073). */
+export const SENTRY_TOKEN_ADDRESS = "0x33Fff28D963ecD1aF7BFcfFD271B688a137D46B8";
 
 export interface DexTokenPair {
   id: string;
@@ -18,6 +21,10 @@ export interface DexTokenPair {
   sourceTag?: DexTokenSourceTag;
   /** On-chain base token decimals when known. */
   baseDecimals?: number;
+  /** True when discovered via Ink newly created/graduated pool feeds. */
+  isNewPool?: boolean;
+  /** ISO timestamp when the pool was created on-chain, if reported by the indexer. */
+  poolCreatedAt?: string;
   priceUsd: number;
   change24h: number;
   volume24hUsd: number;
@@ -73,6 +80,7 @@ export interface ExtendedSpotMarket extends SpotMarket {
   /** False for pasted tokens that exist on-chain but have no graduated DEX liquidity pool yet. */
   hasDexPool?: boolean;
   sourceTag?: DexTokenSourceTag;
+  isNewPool?: boolean;
 }
 
 const KNOWN_SYMBOL_LOGOS: Record<string, { logo: string; padded?: boolean }> = {
@@ -113,6 +121,7 @@ export function formatDexName(raw: string): string {
   const clean = raw.trim();
   if (!clean) return "Ink DEX";
   const lower = clean.toLowerCase();
+  if (lower.includes("sentry")) return "Sentry";
   if (lower.includes("hookit")) return "Hookit";
   if (lower.includes("krakt")) return "Krakt";
   if (lower.includes("aero") && lower.includes("slipstream")) return "Aero Slipstream";
@@ -137,8 +146,8 @@ export function formatDexName(raw: string): string {
 }
 
 /**
- * Classifies an Ink Mainnet token's origin tag (`Hookit`, `Krakt`, or `Ink DEX`) strictly from
- * verified DEX/launchpad metadata fields (never guesses or fabricates).
+ * Classifies an Ink Mainnet token's origin tag (`Sentry`, `Hookit`, `Krakt`, or `Ink DEX`)
+ * strictly from verified DEX/launchpad metadata and canonical addresses (never guesses).
  */
 export function detectDexSourceTag(hints: {
   dexId?: string;
@@ -146,7 +155,19 @@ export function detectDexSourceTag(hints: {
   labels?: string[];
   websites?: string[];
   dexUrl?: string;
+  baseAddress?: string;
+  quoteAddress?: string;
+  baseSymbol?: string;
+  baseName?: string;
 }): DexTokenSourceTag {
+  const sentryLower = SENTRY_TOKEN_ADDRESS.toLowerCase();
+  if (
+    hints.baseAddress?.toLowerCase() === sentryLower ||
+    hints.quoteAddress?.toLowerCase() === sentryLower
+  ) {
+    return "Sentry";
+  }
+
   const haystack = [
     hints.dexId ?? "",
     hints.dexName ?? "",
@@ -157,6 +178,7 @@ export function detectDexSourceTag(hints: {
     .join(" ")
     .toLowerCase();
 
+  if (/\bsentry\b|sentrylauncher|sentry\.|calamari/.test(haystack)) return "Sentry";
   if (/\bhookit\b|hookit\./.test(haystack)) return "Hookit";
   if (/\bkrakt\b|krakt\./.test(haystack)) return "Krakt";
   return "Ink DEX";
@@ -359,6 +381,7 @@ export function dexPairToSpotMarket(p: DexTokenPair): ExtendedSpotMarket {
     dexPair: p,
     hasDexPool: true,
     sourceTag: p.sourceTag ?? "Ink DEX",
+    isNewPool: p.isNewPool,
   };
 }
 
