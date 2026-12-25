@@ -78,11 +78,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="relative bg-surface font-sans text-fg antialiased selection:bg-[#8B7CFF]/25 selection:text-fg">
-        {/* Editorial hairline grid + faint flowing Inktus contour wave backdrop */}
+      <body className="relative bg-transparent font-sans text-fg antialiased selection:bg-[#8B7CFF]/25 selection:text-fg">
+        {/* Base canvas + editorial hairline grid + faint flowing Inktus contour wave backdrop */}
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-surface"
         >
           <div className="ink-grid-bg absolute inset-0" />
           <svg
@@ -92,7 +92,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             className="ink-contour-bg absolute inset-0 h-full w-full"
           >
             {/* Top-right flowing contour ribbon */}
-            <g stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" vectorEffect="non-scaling-stroke">
+            <g strokeWidth="1.25" strokeLinecap="round" vectorEffect="non-scaling-stroke">
               <path d="M 690 -40 C 835 115, 1005 160, 1175 125 C 1305 98, 1390 155, 1500 265" />
               <path d="M 745 -50 C 885 100, 1045 142, 1210 106 C 1335 78, 1412 135, 1515 235" />
               <path d="M 800 -60 C 935 84, 1085 124, 1245 86 C 1365 58, 1435 114, 1530 205" />
@@ -103,7 +103,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </g>
 
             {/* Outer bottom-left balancing contour arc */}
-            <g stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" vectorEffect="non-scaling-stroke">
+            <g strokeWidth="1.25" strokeLinecap="round" vectorEffect="non-scaling-stroke">
               <path d="M -70 555 C 85 580, 195 665, 295 775 C 355 840, 425 892, 525 935" />
               <path d="M -70 598 C 75 622, 178 702, 270 802 C 326 862, 390 910, 480 950" />
               <path d="M -70 640 C 65 664, 160 738, 244 828 C 296 884, 355 928, 435 964" />
@@ -112,27 +112,29 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </svg>
         </div>
 
-        <Providers>
-          <Header />
-          <NetworkBanner />
-          <main className="mx-auto w-full max-w-7xl 2xl:max-w-[1440px] overflow-x-clip px-4 pb-20 pt-4 sm:px-6">
-            {children}
-          </main>
-          <footer className="border-t border-line bg-surface/80 py-8 px-4 text-center text-xs sm:text-sm text-fg-subtle">
-            <div>
-              <span className="inline-flex items-center justify-center gap-1.5 align-middle">
-                <InktusLogo size={18} />
-                <span className="font-display font-extrabold tracking-tight text-fg-muted">
-                  {BRAND.name}
-                </span>
-              </span>{" "}
-              · {BRAND.tagline} · Built on Ink L2
-            </div>
-            <p className="mt-2 text-[11px] text-fg-subtle/75">
-              Perpetual &amp; orderbook matching operate in terminal sandbox mode; token swaps settle directly on Ink L2.
-            </p>
-          </footer>
-        </Providers>
+        <div className="relative z-10 flex min-h-screen flex-col bg-transparent">
+          <Providers>
+            <Header />
+            <NetworkBanner />
+            <main className="mx-auto w-full max-w-7xl 2xl:max-w-[1440px] flex-1 overflow-x-clip px-4 pb-20 pt-4 sm:px-6">
+              {children}
+            </main>
+            <footer className="border-t border-line bg-surface/80 py-8 px-4 text-center text-xs sm:text-sm text-fg-subtle backdrop-blur-sm">
+              <div>
+                <span className="inline-flex items-center justify-center gap-1.5 align-middle">
+                  <InktusLogo size={18} />
+                  <span className="font-display font-extrabold tracking-tight text-fg-muted">
+                    {BRAND.name}
+                  </span>
+                </span>{" "}
+                · {BRAND.tagline} · Built on Ink L2
+              </div>
+              <p className="mt-2 text-[11px] text-fg-subtle/75">
+                Perpetual &amp; orderbook matching operate in terminal sandbox mode; token swaps settle directly on Ink L2.
+              </p>
+            </footer>
+          </Providers>
+        </div>
       </body>
     </html>
   );

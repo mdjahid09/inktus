@@ -104,44 +104,45 @@ html {
 }
 
 body {
-  background-color: var(--bg-surface);
+  background-color: transparent;
   color: var(--text-primary);
   min-height: 100vh;
   overflow-x: clip;
 }
 
-.dark body {
-  background-color: #161619;
-}
-
 /* Subtle editorial hairline grid texture (48px spacing, softly faded toward outer edges) */
 .ink-grid-bg {
   background-image:
-    linear-gradient(to right, rgba(15, 17, 23, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 17, 23, 0.04) 1px, transparent 1px);
+    linear-gradient(to right, rgba(15, 17, 23, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 17, 23, 0.055) 1px, transparent 1px);
   background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse 92% 82% at 50% 24%, #000 42%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 92% 82% at 50% 24%, #000 42%, transparent 100%);
+  mask-image: radial-gradient(ellipse 92% 84% at 50% 24%, #000 45%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 92% 84% at 50% 24%, #000 45%, transparent 100%);
 }
 
 .dark .ink-grid-bg {
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
   background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse 92% 82% at 50% 24%, #000 42%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 92% 82% at 50% 24%, #000 42%, transparent 100%);
+  mask-image: radial-gradient(ellipse 92% 84% at 50% 24%, #000 45%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 92% 84% at 50% 24%, #000 45%, transparent 100%);
 }
 
-/* Faint flowing editorial contour wave lines (zero glow, strict low opacity) */
+/* Faint flowing editorial contour wave lines (explicit stroke, soft fade, zero glow) */
 .ink-contour-bg {
-  color: #6d5ce7;
-  opacity: 0.055;
+  mask-image: radial-gradient(ellipse 100% 90% at 50% 45%, #000 55%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 100% 90% at 50% 45%, #000 55%, transparent 100%);
 }
 
-.dark .ink-contour-bg {
-  color: #9b8cff;
-  opacity: 0.065;
+.ink-contour-bg path {
+  stroke: #6d5ce7;
+  stroke-opacity: 0.105;
+}
+
+.dark .ink-contour-bg path {
+  stroke: #9b8cff;
+  stroke-opacity: 0.12;
 }
 
 @layer base {
