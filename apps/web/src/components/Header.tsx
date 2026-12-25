@@ -27,9 +27,9 @@ export function Header() {
 
   return (
     <header className="sticky top-0 z-40 overflow-x-clip border-b border-line bg-surface/80 backdrop-blur-md">
-      <div className="mx-auto flex h-[58px] sm:h-[64px] max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center justify-between gap-2 px-3 sm:px-6 lg:grid lg:grid-cols-[auto_1fr_auto] xl:grid-cols-[1fr_auto_1fr] lg:gap-4">
-        {/* Left: [Logo] Inktus */}
-        <div className="flex min-w-0 items-center lg:justify-self-start">
+      <div className="mx-auto flex h-[58px] sm:h-[64px] max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center justify-between gap-2 px-3 sm:px-6 lg:gap-4">
+        {/* Left: [Logo] Inktus + Primary Navigation */}
+        <div className="flex min-w-0 items-center">
           <Link
             href="/"
             className="group inline-flex h-9 min-w-0 shrink-0 items-center gap-2 pr-1 sm:pr-0 overflow-visible"
@@ -39,33 +39,33 @@ export function Header() {
               {BRAND.name}
             </span>
           </Link>
+
+          {/* Desktop navigation anchored right after the brand mark */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden items-center lg:ml-7 xl:ml-10 lg:flex lg:gap-x-1 xl:gap-x-1.5"
+          >
+            {NAV.map((item) => {
+              const active = pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`inline-flex h-9 items-center justify-center whitespace-nowrap rounded-full px-2.5 xl:px-3 text-[15px] xl:text-[15.5px] leading-none font-medium tracking-[-0.01em] transition-colors ${
+                    active
+                      ? "bg-slate-900/[0.08] font-semibold text-fg dark:bg-white/[0.09] dark:text-white"
+                      : "text-fg-muted hover:bg-slate-900/[0.04] hover:text-fg dark:hover:bg-white/[0.04] dark:hover:text-white"
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Center: Strictly centered 6 navigation links (Perp | Discover | Swap | Portfolio | Agent | Docs) */}
-        <nav
-          aria-label="Primary navigation"
-          className="hidden items-center justify-center lg:flex lg:gap-2 xl:gap-3 2xl:gap-4 lg:justify-self-center"
-        >
-          {NAV.map((item) => {
-            const active = pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`inline-flex h-9 items-center justify-center whitespace-nowrap rounded-full px-3.5 xl:px-4 text-[15.5px] xl:text-[16px] leading-none font-medium tracking-[-0.01em] transition-colors ${
-                  active
-                    ? "bg-slate-900/[0.08] font-semibold text-fg dark:bg-white/[0.09] dark:text-white"
-                    : "text-fg-muted hover:bg-slate-900/[0.04] hover:text-fg dark:hover:bg-white/[0.04] dark:hover:text-white"
-                }`}
-              >
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
-
         {/* Right: [Theme toggle] [X] [Wrong-network warning] [Start trading] [Connect wallet] */}
-        <div className="flex shrink-0 flex-nowrap items-center gap-1.5 sm:gap-2 lg:justify-self-end">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={toggleTheme}
