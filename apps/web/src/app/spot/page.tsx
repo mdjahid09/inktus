@@ -674,20 +674,40 @@ export default function SpotPage() {
     selectedTokenParam && !isUngraduatedMarket && market.dexPair?.pairAddress
       ? market.dexPair.pairAddress
       : null;
+  const activeBaseTokenAddr =
+    selectedTokenParam && !isUngraduatedMarket && baseToken && !baseToken.isNative
+      ? baseToken.address
+      : null;
+  const canQueryPoolTelemetry = Boolean(activePoolId || activeBaseTokenAddr);
 
   const poolTelemetryQuery = useQuery<DexPoolTelemetryResponse>({
-    queryKey: ["ink-dex-pool-telemetry", activePoolId?.toLowerCase() ?? "", timeframe],
-    enabled: Boolean(activePoolId),
+    queryKey: [
+      "ink-dex-pool-telemetry",
+      activePoolId?.toLowerCase() ?? "",
+      activeBaseTokenAddr?.toLowerCase() ?? "",
+      timeframe,
+    ],
+    enabled: canQueryPoolTelemetry,
     queryFn: async ({ signal }) => {
-      const res = await fetch(
-        `/api/dex-pool?pool=${encodeURIComponent(activePoolId!)}&tf=${encodeURIComponent(timeframe)}`,
-        { cache: "no-store", signal },
-      );
+      const qs = new URLSearchParams({ tf: timeframe });
+      if (activePoolId) qs.set("pool", activePoolId);
+      if (activeBaseTokenAddr) qs.set("token", activeBaseTokenAddr);
+      const res = await fetch(`/api/dex-pool?${qs.toString()}`, {
+        cache: "no-store",
+        signal,
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return (await res.json()) as DexPoolTelemetryResponse;
     },
-    staleTime: 10_000,
-    refetchInterval: 15_000,
+    staleTime: 25_000,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data?.status === "rate_limited") {
+        return ((data.retryAfterSec ?? 18) + 2) * 1000;
+      }
+      return 35_000;
+    },
+    refetchOnWindowFocus: false,
     retry: 0,
   });
 
@@ -1352,6 +1372,13 @@ export default function SpotPage() {
             }}
             loading={dexLoading || deepLinkLookupPending || poolTelemetryQuery.isLoading}
             ungraduated={isUngraduatedMarket}
+            stale={Boolean(poolTelemetryQuery.data?.stale)}
+            statusTone={poolTelemetryQuery.data?.status}
+            emptyReason={
+              poolTelemetryQuery.data?.reason ??
+              (poolTelemetryQuery.isError ? "Unable to reach /api/dex-pool right now." : null)
+            }
+            onRetry={() => void poolTelemetryQuery.refetch()}
           />
 
           {/* Bottom Tabbed Panel: Trades | Positions | Token */}
@@ -1468,7 +1495,9 @@ export default function SpotPage() {
                         <td colSpan={7} className="px-4 py-10 text-center font-sans text-xs sm:text-sm text-fg-subtle">
                           {isUngraduatedMarket
                             ? "No DEX trades yet — this token does not have a graduated Ink DEX pool."
-                            : "No recent on-chain trades indexed for this pool yet."}
+                            : poolTelemetryQuery.data?.status === "rate_limited"
+                              ? poolTelemetryQuery.data.reason || "GeckoTerminal rate-limited (429). Retrying shortly."
+                              : "No recent on-chain trades indexed for this pool yet."}
                         </td>
                       </tr>
                     ) : (
@@ -1635,8 +1664,11 @@ export default function SpotPage() {
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-2 font-mono font-semibold text-fg">
                       <span>
-                        {market.dexPair?.pairAddress
-                          ? shortAddress(market.dexPair.pairAddress, 6)
+                        {poolTelemetryQuery.data?.pool || market.dexPair?.pairAddress
+                          ? shortAddress(
+                              poolTelemetryQuery.data?.pool || market.dexPair!.pairAddress,
+                              6,
+                            )
                           : "—"}
                       </span>
                       {market.dexPair?.explorerUrl && (

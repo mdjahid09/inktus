@@ -44,6 +44,10 @@ interface InkDexChartProps<T extends string = DexChartTimeframe> {
   loading?: boolean;
   offline?: boolean;
   ungraduated?: boolean;
+  stale?: boolean;
+  statusTone?: "ok" | "rate_limited" | "not_found" | "empty" | "error";
+  emptyReason?: string | null;
+  onRetry?: () => void;
   sourceLabel?: string;
   volumeIsUsd?: boolean;
 }
@@ -83,6 +87,10 @@ export function InkDexChart<T extends string = DexChartTimeframe>({
   loading = false,
   offline = false,
   ungraduated = false,
+  stale = false,
+  statusTone,
+  emptyReason = null,
+  onRetry,
   sourceLabel = "Live Ink DEX feed",
   volumeIsUsd = true,
 }: InkDexChartProps<T>) {
@@ -275,7 +283,14 @@ export function InkDexChart<T extends string = DexChartTimeframe>({
             </span>
           )}
         </div>
-        {active && <span className="text-fg-subtle">{active.label}</span>}
+        <div className="flex items-center gap-2">
+          {stale && n > 0 && (
+            <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+              Cached
+            </span>
+          )}
+          {active && <span className="text-fg-subtle">{active.label}</span>}
+        </div>
       </div>
 
       {/* Chart Canvas or Honest Empty/Loading State */}
@@ -304,14 +319,41 @@ export function InkDexChart<T extends string = DexChartTimeframe>({
                 Reconnecting automatically to restore {pair} chart data.
               </div>
             </div>
+          ) : statusTone === "rate_limited" ? (
+            <div className="space-y-2">
+              <div className="text-sm font-semibold text-amber-700 dark:text-amber-300">
+                Chart feed temporarily rate-limited
+              </div>
+              <div className="max-w-md text-xs text-fg-subtle">
+                {emptyReason || "GeckoTerminal rate limit reached (429). Retrying automatically shortly."}
+              </div>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="mt-1 inline-flex items-center rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-semibold text-fg transition hover:bg-panel-2 cursor-pointer"
+                >
+                  Retry now
+                </button>
+              )}
+            </div>
           ) : (
-            <div className="space-y-1">
+            <div className="space-y-2">
               <div className="text-sm font-semibold text-fg-muted">
                 No live OHLCV candles returned for {timeframe}
               </div>
-              <div className="text-xs text-fg-subtle">
-                Try another timeframe to view historical activity for {pair}.
+              <div className="max-w-md text-xs text-fg-subtle">
+                {emptyReason || `Try another timeframe to view historical activity for ${pair}.`}
               </div>
+              {onRetry && (statusTone === "error" || statusTone === "not_found") && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="mt-1 inline-flex items-center rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-semibold text-fg transition hover:bg-panel-2 cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
             </div>
           )}
         </div>

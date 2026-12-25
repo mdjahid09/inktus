@@ -17,10 +17,10 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const CACHE_TTL_MS = 45_000;
-const ADDRESS_CACHE_TTL_MS = 45_000;
+const CACHE_TTL_MS = 90_000;
+const ADDRESS_CACHE_TTL_MS = 60_000;
 const MAX_ADDRESS_CACHE_ENTRIES = 200;
-const MIN_REFRESH_COOLDOWN_MS = 10_000;
+const MIN_REFRESH_COOLDOWN_MS = 20_000;
 const STALE_MAX_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_PAIRS = 65;
@@ -69,13 +69,11 @@ const INK_SEED_TOKENS = Array.from(
 
 const NEW_POOL_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 
+// Keep GeckoTerminal fan-out to 2 endpoints (DexScreener handles the rest of Ink discovery)
+// so we never exhaust GeckoTerminal's burst bucket needed by `/api/dex-pool` OHLCV charts.
 const GECKO_POOL_ENDPOINTS = [
   "https://api.geckoterminal.com/api/v2/networks/ink/trending_pools?include=base_token,quote_token,dex&page=1",
   "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=1",
-  "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=2",
-  "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=3",
-  "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&sort=h24_tx_count_desc&page=1",
-  "https://api.geckoterminal.com/api/v2/networks/ink/new_pools?include=base_token,quote_token,dex&page=1",
 ] as const;
 
 const ERC20_META_ABI = parseAbi([
@@ -94,6 +92,7 @@ const inkPublicClient = createPublicClient({
 
 let cachedResponse: DexTokensResponse | null = null;
 let cachedAt = 0;
+let feedInFlight: Promise<DexTokensResponse> | null = null;
 
 const addressCache = new Map<string, { data: TokenLookupResult; at: number }>();
 
@@ -251,12 +250,16 @@ function normalizeEvmAddress(v: unknown): string {
   return getAddress(trimmed);
 }
 
-/** Accepts either a 20-byte pool address (v2/v3/Slipstream) or a 32-byte Uniswap v4 pool ID. */
+/**
+ * Accepts either a 20-byte pool address (v2/v3/Slipstream) or a 32-byte Uniswap v4 pool ID.
+ * GeckoTerminal and DexScreener strip leading zeroes from v4 PoolIds (e.g. 0x0dc2... -> 0xdc2...,
+ * 63 hex chars), so any 41..64 hex-char 0x identifier is preserved verbatim in lowercase.
+ */
 function normalizePoolIdOrAddress(v: unknown): { id: string; isPoolId: boolean } | null {
   if (typeof v !== "string") return null;
   const trimmed = v.trim();
   if (isAddress(trimmed)) return { id: getAddress(trimmed), isPoolId: false };
-  if (/^0x[0-9a-fA-F]{64}$/.test(trimmed)) return { id: trimmed.toLowerCase(), isPoolId: true };
+  if (/^0x[0-9a-fA-F]{41,64}$/.test(trimmed)) return { id: trimmed.toLowerCase(), isPoolId: true };
   return null;
 }
 
@@ -760,14 +763,12 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     });
   }
 
-  const [dsRes, gtRes, rpcMeta] = await Promise.all([
+  // Query DexScreener + Ink RPC first (avoids burning GeckoTerminal quota on every address lookup;
+  // only fall back to GeckoTerminal when DexScreener lacks a valid graduated Ink pool).
+  const [dsRes, rpcMeta] = await Promise.all([
     fetchJsonWithTimeout<DexScreenerPair[]>(
       `https://api.dexscreener.com/tokens/v1/ink/${checksumAddr}`,
       { Accept: "application/json", "User-Agent": "InktusTerminal/1.0" },
-    ),
-    fetchJsonWithTimeout<GeckoTokenDetailPayload>(
-      `https://api.geckoterminal.com/api/v2/networks/ink/tokens/${checksumAddr}?include=top_pools`,
-      { Accept: "application/json;version=20230203", "User-Agent": "InktusTerminal/1.0" },
     ),
     readOnChainErc20Metadata(checksumAddr),
   ]);
@@ -798,12 +799,25 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     });
 
   const bestDs = graduatedDsPairs[0];
+  const needsGtLookup = !bestDs || !normalizePoolIdOrAddress(bestDs.pairAddress);
+  const gtRes = needsGtLookup
+    ? await fetchJsonWithTimeout<GeckoTokenDetailPayload>(
+        `https://api.geckoterminal.com/api/v2/networks/ink/tokens/${checksumAddr}?include=top_pools`,
+        { Accept: "application/json;version=20230203", "User-Agent": "InktusTerminal/1.0" },
+      )
+    : null;
   if (bestDs) {
     const isBase = bestDs.baseToken?.address?.toLowerCase() === addrLower;
     const tokenSide = isBase ? bestDs.baseToken : bestDs.quoteToken;
     const counterSide = isBase ? bestDs.quoteToken : bestDs.baseToken;
-    const poolIdent = normalizePoolIdOrAddress(bestDs.pairAddress);
-    const pairAddress = poolIdent?.id ?? checksumAddr;
+    const gtBackupPool = (gtRes?.included ?? [])
+      .filter((item) => item.type === "pool")
+      .sort((a, b) => toNum(b.attributes?.reserve_in_usd) - toNum(a.attributes?.reserve_in_usd))[0];
+    const poolIdent =
+      normalizePoolIdOrAddress(bestDs.pairAddress) ??
+      normalizePoolIdOrAddress(gtBackupPool?.attributes?.address);
+    const pairAddress = poolIdent?.id ?? "";
+    const pairKeyForId = (pairAddress || checksumAddr).toLowerCase();
     const symbol = normalizeDisplaySymbol(tokenSide?.symbol || rpcMeta?.symbol || "TOKEN");
     const name = cleanText(tokenSide?.name, 64) || rpcMeta?.name || symbol;
     const quoteSymbol = normalizeDisplaySymbol(counterSide?.symbol || "USDC");
@@ -848,7 +862,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const explorerUrl = `https://explorer.inkonchain.com/address/${checksumAddr}`;
 
     const pair: DexTokenPair = {
-      id: `dex-${pairAddress.toLowerCase()}`,
+      id: `dex-${pairKeyForId}`,
       pair: `${symbol} / ${quoteSymbol}`,
       baseSymbol: symbol,
       quoteSymbol,
@@ -873,7 +887,12 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       sells24h,
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
-      explorerUrl: buildExplorerUrl(pairAddress, poolIdent?.isPoolId ?? false, checksumAddr, quoteAddress),
+      explorerUrl: buildExplorerUrl(
+        pairAddress || checksumAddr,
+        poolIdent?.isPoolId ?? false,
+        checksumAddr,
+        quoteAddress,
+      ),
       dexUrl,
       source: "dexscreener",
     };
@@ -903,7 +922,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       buys24h,
       sells24h,
       dexName,
-      pairAddress,
+      pairAddress: pairAddress || undefined,
       quoteAddress,
       quoteSymbol,
       explorerUrl,
@@ -950,12 +969,12 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const gtSells = toOptNum(bestPool?.attributes?.transactions?.h24?.sells);
     const buys24h = gtBuys !== undefined ? Math.max(0, Math.floor(gtBuys)) : undefined;
     const sells24h = gtSells !== undefined ? Math.max(0, Math.floor(gtSells)) : undefined;
-    const hasDexPool = Boolean(bestPool && liquidityUsd >= MIN_GRADUATED_LOOKUP_LIQ_USD && priceUsd > 0);
     const poolIdent = normalizePoolIdOrAddress(bestPool?.attributes?.address);
-    const pairAddress = poolIdent?.id ?? checksumAddr;
+    const hasDexPool = Boolean(bestPool && poolIdent && liquidityUsd >= MIN_GRADUATED_LOOKUP_LIQ_USD && priceUsd > 0);
+    const pairAddress = poolIdent?.id ?? "";
     const rawDexId = bestPool?.relationships?.dex?.data?.id ?? "";
     const dexName = cleanText(formatDexName(rawDexId || "Ink DEX"), 32);
-    const dexUrl = hasDexPool
+    const dexUrl = hasDexPool && pairAddress
       ? `https://www.geckoterminal.com/ink/pools/${pairAddress.toLowerCase()}`
       : `https://www.geckoterminal.com/ink/tokens/${addrLower}`;
     const gtTagHints = {
@@ -1124,83 +1143,85 @@ export async function GET(req: NextRequest) {
   const now = Date.now();
   const cacheAge = now - cachedAt;
 
-  // Enforce 45s TTL normally and a 10s cooldown on `?refresh=1` to protect upstream rate limits
+  // Enforce 90s TTL normally and a 20s cooldown on `?refresh=1` to protect upstream rate limits
   if (
     cachedResponse &&
     (cacheAge < MIN_REFRESH_COOLDOWN_MS || (!forceRefresh && cacheAge < CACHE_TTL_MS))
   ) {
     return NextResponse.json(cachedResponse, {
-      headers: { "Cache-Control": "public, s-maxage=45, stale-while-revalidate=120" },
+      headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120" },
     });
   }
 
-  // Multi-source parallel Ink Mainnet (57073) discovery:
-  // 1. GeckoTerminal trending, top-volume (3 pages), active tx-count, and newly graduated pools
-  // 2. DexScreener curated Ink seed tokens batch (canonical + Sentry/Hookit/Krakt/Anita seeds)
-  // 3. DexScreener Ink ecosystem searches (Hookit, Krakt, InkyPump, InkySwap, Sentry, etc.)
-  const [geckoPairs, dsSeedPairs, dsSearchPairs] = await Promise.all([
-    fetchFromGeckoTerminal(),
-    fetchFromDexScreener(INK_SEED_TOKENS),
-    fetchDexScreenerInkSearches(DEXSCREENER_INK_SEARCH_QUERIES),
-  ]);
+  // Deduplicate concurrent cold-start discovery fetches so parallel clients never double-burst GeckoTerminal
+  if (!feedInFlight) {
+    feedInFlight = (async (): Promise<DexTokensResponse> => {
+      const fetchTime = Date.now();
+      const [geckoPairs, dsSeedPairs, dsSearchPairs] = await Promise.all([
+        fetchFromGeckoTerminal(),
+        fetchFromDexScreener(INK_SEED_TOKENS),
+        fetchDexScreenerInkSearches(DEXSCREENER_INK_SEARCH_QUERIES),
+      ]);
 
-  // Cross-enrich GeckoTerminal pools not yet seen in DexScreener so Uniswap-routed Hookit/Krakt/
-  // Sentry/InkyPump tokens inherit DexScreener websites, socials, labels, and venue tags.
-  const knownDsBaseAddrs = new Set(
-    [...dsSeedPairs, ...dsSearchPairs].map((p) => p.baseAddress.toLowerCase()),
-  );
-  const geckoAddrsToEnrich = Array.from(
-    new Set(
-      geckoPairs
-        .filter((p) => isActiveGraduatedPool(p) && isAddress(p.baseAddress))
-        .map((p) => p.baseAddress)
-        .filter((a) => !knownDsBaseAddrs.has(a.toLowerCase())),
-    ),
-  ).slice(0, 30);
+      // Cross-enrich GeckoTerminal pools not yet seen in DexScreener so Uniswap-routed Hookit/Krakt/
+      // Sentry/InkyPump tokens inherit DexScreener websites, socials, labels, and venue tags.
+      const knownDsBaseAddrs = new Set(
+        [...dsSeedPairs, ...dsSearchPairs].map((p) => p.baseAddress.toLowerCase()),
+      );
+      const geckoAddrsToEnrich = Array.from(
+        new Set(
+          geckoPairs
+            .filter((p) => isActiveGraduatedPool(p) && isAddress(p.baseAddress))
+            .map((p) => p.baseAddress)
+            .filter((a) => !knownDsBaseAddrs.has(a.toLowerCase())),
+        ),
+      ).slice(0, 30);
 
-  const dsEnrichedPairs =
-    geckoAddrsToEnrich.length > 0 ? await fetchFromDexScreener(geckoAddrsToEnrich) : [];
+      const dsEnrichedPairs =
+        geckoAddrsToEnrich.length > 0 ? await fetchFromDexScreener(geckoAddrsToEnrich) : [];
 
-  const combined = [...geckoPairs, ...dsSeedPairs, ...dsSearchPairs, ...dsEnrichedPairs];
-  const pairs = rankAndDeduplicatePools(combined);
-  const source: DexTokensResponse["source"] =
-    geckoPairs.length > 0 ? "geckoterminal" : "dexscreener";
+      const combined = [...geckoPairs, ...dsSeedPairs, ...dsSearchPairs, ...dsEnrichedPairs];
+      const pairs = rankAndDeduplicatePools(combined);
+      const source: DexTokensResponse["source"] =
+        geckoPairs.length > 0 ? "geckoterminal" : "dexscreener";
 
-  // Live data succeeded
-  if (pairs.length > 0) {
-    const response: DexTokensResponse = {
-      chain: "ink",
-      chainId: 57073,
-      source,
-      stale: false,
-      updatedAt: now,
-      pairs,
-    };
-    cachedResponse = response;
-    cachedAt = now;
-    return NextResponse.json(response, {
-      headers: { "Cache-Control": "public, s-maxage=45, stale-while-revalidate=120" },
+      if (pairs.length > 0) {
+        const response: DexTokensResponse = {
+          chain: "ink",
+          chainId: 57073,
+          source,
+          stale: false,
+          updatedAt: fetchTime,
+          pairs,
+        };
+        cachedResponse = response;
+        cachedAt = fetchTime;
+        return response;
+      }
+
+      if (cachedResponse && fetchTime - cachedAt < STALE_MAX_MS) {
+        return { ...cachedResponse, stale: true };
+      }
+
+      return {
+        chain: "ink",
+        chainId: 57073,
+        source: "fallback",
+        stale: true,
+        updatedAt: fetchTime,
+        pairs: FALLBACK_INK_DEX_PAIRS,
+      };
+    })().finally(() => {
+      feedInFlight = null;
     });
   }
 
-  // Stale live cache if recent enough
-  if (cachedResponse && now - cachedAt < STALE_MAX_MS) {
-    return NextResponse.json(
-      { ...cachedResponse, stale: true },
-      { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } },
-    );
-  }
-
-  // Deterministic Ink DEX fallback (zero fabricated prices; stablecoins anchored at $1)
-  const fallback: DexTokensResponse = {
-    chain: "ink",
-    chainId: 57073,
-    source: "fallback",
-    stale: true,
-    updatedAt: now,
-    pairs: FALLBACK_INK_DEX_PAIRS,
-  };
-  return NextResponse.json(fallback, {
-    headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" },
+  const response = await feedInFlight;
+  return NextResponse.json(response, {
+    headers: {
+      "Cache-Control": response.stale
+        ? "public, s-maxage=15, stale-while-revalidate=60"
+        : "public, s-maxage=60, stale-while-revalidate=120",
+    },
   });
 }
