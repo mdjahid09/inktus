@@ -83,12 +83,17 @@ export interface DexTokenPair {
   /** ISO timestamp when the pool was created on-chain, if reported by the indexer. */
   poolCreatedAt?: string;
   priceUsd: number;
+  change5m?: number;
+  change1h?: number;
+  change6h?: number;
   change24h: number;
   volume24hUsd: number;
   liquidityUsd: number;
   /** Circulating market cap USD when reported by GeckoTerminal / DexScreener. */
   marketCapUsd?: number;
   fdvUsd?: number;
+  buys24h?: number;
+  sells24h?: number;
   txns24h?: number;
   /** True when returned by GeckoTerminal Ink trending_pools feed. */
   isTrending?: boolean;
@@ -124,11 +129,16 @@ export interface TokenLookupResult {
   hasDexPool: boolean;
   graduated: boolean;
   priceUsd: number | null;
+  change5m?: number | null;
+  change1h?: number | null;
+  change6h?: number | null;
   change24h: number | null;
   volume24hUsd: number | null;
   liquidityUsd: number | null;
   marketCapUsd?: number;
   fdvUsd?: number;
+  buys24h?: number;
+  sells24h?: number;
   dexName?: string;
   pairAddress?: string;
   quoteAddress?: string;
@@ -151,6 +161,11 @@ export interface ExtendedSpotMarket extends SpotMarket {
   isPinned?: boolean;
   marketCapUsd?: number | null;
   fdvUsd?: number | null;
+  change5m?: number | null;
+  change1h?: number | null;
+  change6h?: number | null;
+  buys24h?: number | null;
+  sells24h?: number | null;
   poolCreatedAt?: string;
 }
 
@@ -499,6 +514,11 @@ export function dexPairToSpotMarket(p: DexTokenPair): ExtendedSpotMarket {
     isPinned: p.isPinned,
     marketCapUsd: p.marketCapUsd ?? null,
     fdvUsd: p.fdvUsd ?? null,
+    change5m: p.change5m ?? null,
+    change1h: p.change1h ?? null,
+    change6h: p.change6h ?? null,
+    buys24h: p.buys24h ?? null,
+    sells24h: p.sells24h ?? null,
     poolCreatedAt: p.poolCreatedAt,
   };
 }
@@ -538,6 +558,11 @@ export function lookupToSpotMarket(lookup: TokenLookupResult): ExtendedSpotMarke
     venueTag: lookup.venueTag,
     marketCapUsd: lookup.marketCapUsd ?? null,
     fdvUsd: lookup.fdvUsd ?? null,
+    change5m: lookup.change5m ?? null,
+    change1h: lookup.change1h ?? null,
+    change6h: lookup.change6h ?? null,
+    buys24h: lookup.buys24h ?? null,
+    sells24h: lookup.sells24h ?? null,
     dexPair: {
       id: `custom-${lookup.address.toLowerCase()}`,
       pair: `${lookup.symbol} / ${quoteSym}`,

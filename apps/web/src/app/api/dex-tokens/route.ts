@@ -140,7 +140,12 @@ interface GeckoIncludedItem {
     volume_usd?: { h24?: string | null };
     base_token_price_usd?: string | null;
     reserve_in_usd?: string | null;
-    price_change_percentage?: { h24?: string | null };
+    price_change_percentage?: {
+      m5?: string | null;
+      h1?: string | null;
+      h6?: string | null;
+      h24?: string | null;
+    };
     transactions?: { h24?: { buys?: number; sells?: number } };
   };
   relationships?: {
@@ -160,7 +165,12 @@ interface GeckoPoolItem {
     market_cap_usd?: string | null;
     fdv_usd?: string | null;
     reserve_in_usd?: string | null;
-    price_change_percentage?: { h24?: string | null };
+    price_change_percentage?: {
+      m5?: string | null;
+      h1?: string | null;
+      h6?: string | null;
+      h24?: string | null;
+    };
     volume_usd?: { h24?: string | null };
     transactions?: { h24?: { buys?: number; sells?: number } };
   };
@@ -193,7 +203,7 @@ interface DexScreenerPair {
   priceUsd?: string;
   txns?: { h24?: { buys?: number; sells?: number } };
   volume?: { h24?: number };
-  priceChange?: { h24?: number };
+  priceChange?: { m5?: number; h1?: number; h6?: number; h24?: number };
   liquidity?: { usd?: number };
   marketCap?: number;
   fdv?: number;
@@ -211,6 +221,12 @@ interface DexScreenerSearchPayload {
 function toNum(v: unknown): number {
   const n = typeof v === "number" ? v : Number(v);
   return Number.isFinite(n) ? n : 0;
+}
+
+function toOptNum(v: unknown): number | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : undefined;
 }
 
 function cleanText(v: unknown, maxLen: number): string {
@@ -349,6 +365,21 @@ function rankAndDeduplicatePools(candidates: DexTokenPair[]): DexTokenPair[] {
     if (!existing.fdvUsd && pool.fdvUsd) {
       existing.fdvUsd = pool.fdvUsd;
     }
+    if (existing.change5m === undefined && pool.change5m !== undefined) {
+      existing.change5m = pool.change5m;
+    }
+    if (existing.change1h === undefined && pool.change1h !== undefined) {
+      existing.change1h = pool.change1h;
+    }
+    if (existing.change6h === undefined && pool.change6h !== undefined) {
+      existing.change6h = pool.change6h;
+    }
+    if (existing.buys24h === undefined && pool.buys24h !== undefined) {
+      existing.buys24h = pool.buys24h;
+    }
+    if (existing.sells24h === undefined && pool.sells24h !== undefined) {
+      existing.sells24h = pool.sells24h;
+    }
     if (!existing.txns24h && pool.txns24h) {
       existing.txns24h = pool.txns24h;
     }
@@ -472,8 +503,10 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       detectedSource !== "Ink DEX" ? detectedSource : (seedHint?.sourceTagHint ?? detectedSource);
     const venueTag = detectDexVenueTag(tagHints) ?? seedHint?.venueTagHint;
     const logoMeta = resolveDexSymbolLogo(baseSymbol, baseMeta?.image_url);
-    const buys = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.buys)));
-    const sells = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.sells)));
+    const rawBuys = toOptNum(attrs.transactions?.h24?.buys);
+    const rawSells = toOptNum(attrs.transactions?.h24?.sells);
+    const buys = rawBuys !== undefined ? Math.max(0, Math.floor(rawBuys)) : undefined;
+    const sells = rawSells !== undefined ? Math.max(0, Math.floor(rawSells)) : undefined;
     const createdTs = attrs.pool_created_at ? Date.parse(attrs.pool_created_at) : NaN;
     const isNewPool =
       fromNewFeed || (Number.isFinite(createdTs) && nowMs - createdTs <= NEW_POOL_MAX_AGE_MS);
@@ -495,12 +528,17 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       isNewPool,
       poolCreatedAt: Number.isFinite(createdTs) ? new Date(createdTs).toISOString() : undefined,
       priceUsd,
+      change5m: toOptNum(attrs.price_change_percentage?.m5),
+      change1h: toOptNum(attrs.price_change_percentage?.h1),
+      change6h: toOptNum(attrs.price_change_percentage?.h6),
       change24h: toNum(attrs.price_change_percentage?.h24),
       volume24hUsd,
       liquidityUsd,
       marketCapUsd: toNum(attrs.market_cap_usd) || toNum(baseMeta?.market_cap_usd) || undefined,
       fdvUsd: toNum(attrs.fdv_usd) || toNum(baseMeta?.fdv_usd) || undefined,
-      txns24h: buys + sells > 0 ? buys + sells : undefined,
+      buys24h: buys,
+      sells24h: sells,
+      txns24h: buys !== undefined || sells !== undefined ? (buys ?? 0) + (sells ?? 0) : undefined,
       isTrending: fromTrendingFeed || undefined,
       isPinned: Boolean(seedHint) || undefined,
       logo: logoMeta.logo,
@@ -561,8 +599,10 @@ function normalizeDexScreenerPairs(payload: DexScreenerPair[] | null | undefined
       detectedSource !== "Ink DEX" ? detectedSource : (seedHint?.sourceTagHint ?? detectedSource);
     const venueTag = detectDexVenueTag(tagHints) ?? seedHint?.venueTagHint;
     const logoMeta = resolveDexSymbolLogo(baseSymbol, item.info?.imageUrl);
-    const buys = Math.max(0, Math.floor(toNum(item.txns?.h24?.buys)));
-    const sells = Math.max(0, Math.floor(toNum(item.txns?.h24?.sells)));
+    const rawBuys = toOptNum(item.txns?.h24?.buys);
+    const rawSells = toOptNum(item.txns?.h24?.sells);
+    const buys = rawBuys !== undefined ? Math.max(0, Math.floor(rawBuys)) : undefined;
+    const sells = rawSells !== undefined ? Math.max(0, Math.floor(rawSells)) : undefined;
     const createdMs =
       typeof item.pairCreatedAt === "number" && Number.isFinite(item.pairCreatedAt)
         ? item.pairCreatedAt
@@ -585,12 +625,17 @@ function normalizeDexScreenerPairs(payload: DexScreenerPair[] | null | undefined
       isNewPool,
       poolCreatedAt: Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : undefined,
       priceUsd,
+      change5m: toOptNum(item.priceChange?.m5),
+      change1h: toOptNum(item.priceChange?.h1),
+      change6h: toOptNum(item.priceChange?.h6),
       change24h: toNum(item.priceChange?.h24),
       volume24hUsd,
       liquidityUsd,
       marketCapUsd: toNum(item.marketCap) || undefined,
       fdvUsd: toNum(item.fdv) || undefined,
-      txns24h: buys + sells > 0 ? buys + sells : undefined,
+      buys24h: buys,
+      sells24h: sells,
+      txns24h: buys !== undefined || sells !== undefined ? (buys ?? 0) + (sells ?? 0) : undefined,
       isPinned: Boolean(seedHint) || undefined,
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
@@ -771,7 +816,14 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const priceUsd = isBase ? toNum(bestDs.priceUsd) : null;
     const liquidityUsd = toNum(bestDs.liquidity?.usd);
     const volume24hUsd = toNum(bestDs.volume?.h24);
+    const change5m = isBase ? toOptNum(bestDs.priceChange?.m5) : undefined;
+    const change1h = isBase ? toOptNum(bestDs.priceChange?.h1) : undefined;
+    const change6h = isBase ? toOptNum(bestDs.priceChange?.h6) : undefined;
     const change24h = isBase ? toNum(bestDs.priceChange?.h24) : null;
+    const dsBuys = toOptNum(bestDs.txns?.h24?.buys);
+    const dsSells = toOptNum(bestDs.txns?.h24?.sells);
+    const buys24h = dsBuys !== undefined ? Math.max(0, Math.floor(dsBuys)) : undefined;
+    const sells24h = dsSells !== undefined ? Math.max(0, Math.floor(dsSells)) : undefined;
     const dexName = cleanText(formatDexName(bestDs.dexId || "Ink DEX"), 32);
     const dexUrl = safeHttpsUrl(bestDs.url);
     const dsTagHints = {
@@ -809,11 +861,16 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       venueTag,
       baseDecimals: decimals,
       priceUsd: priceUsd ?? 0,
+      change5m,
+      change1h,
+      change6h,
       change24h: change24h ?? 0,
       volume24hUsd,
       liquidityUsd,
       marketCapUsd: toNum(bestDs.marketCap) || undefined,
       fdvUsd: toNum(bestDs.fdv) || undefined,
+      buys24h,
+      sells24h,
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
       explorerUrl: buildExplorerUrl(pairAddress, poolIdent?.isPoolId ?? false, checksumAddr, quoteAddress),
@@ -835,11 +892,16 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       hasDexPool: true,
       graduated: true,
       priceUsd,
+      change5m: change5m ?? null,
+      change1h: change1h ?? null,
+      change6h: change6h ?? null,
       change24h,
       volume24hUsd,
       liquidityUsd,
       marketCapUsd: toNum(bestDs.marketCap) || undefined,
       fdvUsd: toNum(bestDs.fdv) || undefined,
+      buys24h,
+      sells24h,
       dexName,
       pairAddress,
       quoteAddress,
@@ -880,7 +942,14 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       : toNum(gtTokenAttrs.total_reserve_in_usd);
     const priceUsd = toNum(bestPool?.attributes?.base_token_price_usd) || toNum(gtTokenAttrs.price_usd);
     const volume24hUsd = toNum(bestPool?.attributes?.volume_usd?.h24) || toNum(gtTokenAttrs.volume_usd?.h24);
+    const change5m = toOptNum(bestPool?.attributes?.price_change_percentage?.m5);
+    const change1h = toOptNum(bestPool?.attributes?.price_change_percentage?.h1);
+    const change6h = toOptNum(bestPool?.attributes?.price_change_percentage?.h6);
     const change24h = toNum(bestPool?.attributes?.price_change_percentage?.h24);
+    const gtBuys = toOptNum(bestPool?.attributes?.transactions?.h24?.buys);
+    const gtSells = toOptNum(bestPool?.attributes?.transactions?.h24?.sells);
+    const buys24h = gtBuys !== undefined ? Math.max(0, Math.floor(gtBuys)) : undefined;
+    const sells24h = gtSells !== undefined ? Math.max(0, Math.floor(gtSells)) : undefined;
     const hasDexPool = Boolean(bestPool && liquidityUsd >= MIN_GRADUATED_LOOKUP_LIQ_USD && priceUsd > 0);
     const poolIdent = normalizePoolIdOrAddress(bestPool?.attributes?.address);
     const pairAddress = poolIdent?.id ?? checksumAddr;
@@ -927,11 +996,16 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
           venueTag,
           baseDecimals: decimals,
           priceUsd,
+          change5m,
+          change1h,
+          change6h,
           change24h,
           volume24hUsd,
           liquidityUsd,
           marketCapUsd: toNum(gtTokenAttrs.market_cap_usd) || undefined,
           fdvUsd: toNum(gtTokenAttrs.fdv_usd) || undefined,
+          buys24h,
+          sells24h,
           logo: logoMeta.logo,
           logoPadded: logoMeta.padded,
           explorerUrl: buildExplorerUrl(pairAddress, poolIdent?.isPoolId ?? false, checksumAddr, quoteAddress),
@@ -954,11 +1028,16 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       hasDexPool,
       graduated: hasDexPool,
       priceUsd: priceUsd > 0 ? priceUsd : null,
+      change5m: hasDexPool ? (change5m ?? null) : null,
+      change1h: hasDexPool ? (change1h ?? null) : null,
+      change6h: hasDexPool ? (change6h ?? null) : null,
       change24h: hasDexPool ? change24h : null,
       volume24hUsd: volume24hUsd > 0 ? volume24hUsd : null,
       liquidityUsd: liquidityUsd > 0 ? liquidityUsd : null,
       marketCapUsd: toNum(gtTokenAttrs.market_cap_usd) || undefined,
       fdvUsd: toNum(gtTokenAttrs.fdv_usd) || undefined,
+      buys24h: hasDexPool ? buys24h : undefined,
+      sells24h: hasDexPool ? sells24h : undefined,
       dexName: hasDexPool ? dexName : undefined,
       pairAddress: hasDexPool ? pairAddress : undefined,
       quoteAddress: hasDexPool ? quoteAddress : undefined,

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
@@ -26,14 +25,15 @@ import {
   type Hash,
 } from "viem";
 import { PairLogo } from "@/components/PairLogo";
-import { useLiveMarkets, useLiveOrderbookAndTrades } from "@/components/LiveMarketProvider";
+import { useLiveMarkets } from "@/components/LiveMarketProvider";
+import { InkDexChart } from "@/components/InkDexChart";
 import { InkDiscoverView } from "@/components/InkDiscoverView";
-import { ShowcaseMarketChart } from "@/components/ShowcaseMarketChart";
 import {
   SpotMarketExplorerModal,
   SpotSourceBadge,
   SpotVenueBadge,
 } from "@/components/SpotMarketExplorerModal";
+import type { DexChartTimeframe, DexPoolTelemetryResponse } from "@/app/api/dex-pool/route";
 import { inktusSwapRouterAbi } from "@/contracts/v4/InktusSwapRouterAbi";
 import { inkMainnetV4Deployment } from "@/contracts/v4/inkMainnetDeployment";
 import { getV4Config } from "@/contracts/v4Config";
@@ -60,12 +60,7 @@ import {
   type ExternalSwapQuote,
 } from "@/lib/externalSwap";
 import { formatSmall, shortAddress } from "@/lib/format";
-import {
-  buildMockCandles,
-  fmtCompactUsd,
-  fmtPrice,
-  type MarketTimeframe,
-} from "@/lib/showcaseMarkets";
+import { fmtCompactUsd, fmtPrice } from "@/lib/showcaseMarkets";
 
 const SPOT_CHAIN_ID = inkMainnet.id; // Ink Mainnet (57073)
 const SLIPPAGE_PRESETS = [50, 100, 300] as const; // bps: 0.5%, 1%, 3%
@@ -119,6 +114,7 @@ const PLACEHOLDER_INK_MARKET: ExtendedSpotMarket = {
 
 const erc20Abi = parseAbi([
   "function decimals() view returns (uint8)",
+  "function totalSupply() view returns (uint256)",
   "function balanceOf(address owner) view returns (uint256)",
   "function allowance(address owner, address spender) view returns (uint256)",
   "function approve(address spender, uint256 value) returns (bool)",
@@ -172,6 +168,24 @@ function formatExactInput(raw: bigint, decimals: number): string {
   return cappedFrac ? `${whole}.${cappedFrac}` : whole;
 }
 
+function formatUsdSmart(price: number | null | undefined, priceDecimals = 4): string {
+  if (price === null || price === undefined || !Number.isFinite(price) || price <= 0) return "—";
+  if (price < 0.001) return `$${formatSmall(price, 4)}`;
+  return `$${fmtPrice(price, priceDecimals)}`;
+}
+
+function formatAgeLabel(iso?: string): string {
+  if (!iso) return "—";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "—";
+  const diffMs = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 60) return `${Math.max(1, mins)}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
 function readSelectedTokenFromUrl(): string | null {
   if (typeof window === "undefined") return null;
   const sp = new URLSearchParams(window.location.search);
@@ -186,9 +200,9 @@ export default function SpotPage() {
   const [marketId, setMarketId] = useState<string>("");
   const [deepLinkLookupPending, setDeepLinkLookupPending] = useState(false);
   const [pairMenuOpen, setPairMenuOpen] = useState(false);
-  const [timeframe, setTimeframe] = useState<MarketTimeframe>("1H");
-  const [bookTab, setBookTab] = useState<"book" | "trades">("book");
-  const [bottomTab, setBottomTab] = useState<"balances" | "history" | "open">("balances");
+  const [timeframe, setTimeframe] = useState<DexChartTimeframe>("15m");
+  const [bottomTab, setBottomTab] = useState<"trades" | "positions" | "token">("trades");
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
@@ -655,17 +669,54 @@ export default function SpotPage() {
     if (isV4Route) void refetchV4Tokens();
   }, [refetchEthBalance, refetchErc20Balances, refetchPayAllowance, isV4Route, refetchV4Tokens]);
 
-  const candles = useMemo(
-    () => buildMockCandles(market.seed, market.price, market.change24h, timeframe),
-    [market.seed, market.price, market.change24h, timeframe],
-  );
-  const { orderbook, trades: recentTrades, flash } = useLiveOrderbookAndTrades({
-    marketId: market.id,
-    seed: market.seed,
-    price: market.price,
-    tickSize: market.tickSize,
-    levels: 9,
+  // Live Ink Mainnet pool OHLCV candles & recent on-chain trades from GeckoTerminal (`/api/dex-pool`)
+  const activePoolId =
+    selectedTokenParam && !isUngraduatedMarket && market.dexPair?.pairAddress
+      ? market.dexPair.pairAddress
+      : null;
+
+  const poolTelemetryQuery = useQuery<DexPoolTelemetryResponse>({
+    queryKey: ["ink-dex-pool-telemetry", activePoolId?.toLowerCase() ?? "", timeframe],
+    enabled: Boolean(activePoolId),
+    queryFn: async ({ signal }) => {
+      const res = await fetch(
+        `/api/dex-pool?pool=${encodeURIComponent(activePoolId!)}&tf=${encodeURIComponent(timeframe)}`,
+        { cache: "no-store", signal },
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as DexPoolTelemetryResponse;
+    },
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+    retry: 0,
   });
+
+  // Live on-chain ERC-20 totalSupply() for the active token (never fabricated)
+  const { data: baseTotalSupplyRaw } = useReadContract({
+    address: baseToken && !baseToken.isNative ? baseToken.address : undefined,
+    abi: erc20Abi,
+    functionName: "totalSupply",
+    chainId: SPOT_CHAIN_ID,
+    query: {
+      enabled: Boolean(selectedTokenParam && baseToken && !baseToken.isNative),
+      staleTime: 60_000,
+    },
+  });
+
+  const liveCandles = poolTelemetryQuery.data?.candles ?? [];
+  const livePoolTrades = poolTelemetryQuery.data?.trades ?? [];
+
+  const copyAddressValue = useCallback(async (key: string, val: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedField(key);
+      window.setTimeout(() => {
+        setCopiedField((prev) => (prev === key ? null : prev));
+      }, 1500);
+    } catch {
+      // clipboard unavailable
+    }
+  }, []);
 
   const availableDisplay = !isConnected
     ? "Connect wallet"
@@ -801,8 +852,9 @@ export default function SpotPage() {
             ...prev,
           ]);
           setAmountInput("");
-          setBottomTab("history");
+          setBottomTab("trades");
           refreshWalletState();
+          void poolTelemetryQuery.refetch();
         }
         return;
       }
@@ -904,8 +956,9 @@ export default function SpotPage() {
           ...prev,
         ]);
         setAmountInput("");
-        setBottomTab("history");
+        setBottomTab("trades");
         refreshWalletState();
+        void poolTelemetryQuery.refetch();
       }
     } catch {
       // handled by useTxToast / wallet rejection
@@ -1104,13 +1157,56 @@ export default function SpotPage() {
     );
   }
 
+  // Active token holding & live USD value for the Holding / Value box
+  const activeBaseBalanceRaw = baseToken
+    ? balanceByAddr.get(baseToken.address.toLowerCase())
+    : undefined;
+  const activeQuoteBalanceRaw = quoteToken
+    ? balanceByAddr.get(quoteToken.address.toLowerCase())
+    : undefined;
+  const activeBaseHoldingHuman =
+    activeBaseBalanceRaw !== undefined && baseToken?.decimalsReady
+      ? Number(formatUnits(activeBaseBalanceRaw, baseToken.decimals))
+      : null;
+  const activeHoldingValueUsd =
+    activeBaseHoldingHuman !== null && market.price !== null && market.price > 0
+      ? activeBaseHoldingHuman * market.price
+      : null;
+
+  const liveFdvUsd =
+    market.fdvUsd ??
+    market.marketCapUsd ??
+    market.dexPair?.fdvUsd ??
+    market.dexPair?.marketCapUsd ??
+    null;
+  const liveMcapUsd =
+    market.marketCapUsd ?? market.dexPair?.marketCapUsd ?? null;
+  const liveLiqUsd =
+    market.dexPair && market.dexPair.liquidityUsd > 0 ? market.dexPair.liquidityUsd : null;
+  const liveVol24hUsd =
+    market.dexPair && market.dexPair.volume24hUsd > 0
+      ? market.dexPair.volume24hUsd
+      : market.volume24hUsd;
+  const liveBuys24h = market.buys24h ?? market.dexPair?.buys24h ?? null;
+  const liveSells24h = market.sells24h ?? market.dexPair?.sells24h ?? null;
+
+  const formattedTotalSupply = useMemo(() => {
+    if (baseTotalSupplyRaw === undefined || !baseToken?.decimalsReady) return "—";
+    const n = Number(formatUnits(baseTotalSupplyRaw, baseToken.decimals));
+    if (!Number.isFinite(n) || n <= 0) return "—";
+    return Intl.NumberFormat("en-US", {
+      notation: n >= 1_000_000 ? "compact" : "standard",
+      maximumFractionDigits: 2,
+    }).format(n);
+  }, [baseTotalSupplyRaw, baseToken]);
+
   return (
     <div className="space-y-4 pb-6">
-      {/* Top Market Header & Price Stats Bar */}
-      <div className="rounded-2xl border border-line bg-panel px-4 py-3.5 sm:px-5">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          {/* ← Discover Back Button + Pair Selector Button -> Opens Ink Market Explorer Modal */}
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+      {/* Top Compact Header & Live Ink DEX Stats Strip */}
+      <div className="rounded-2xl border border-line bg-panel px-4 py-3 sm:px-5">
+        <div className="flex flex-col gap-3.5 xl:flex-row xl:items-center xl:justify-between">
+          {/* Left: ← Discover + Pair Selector + Contract Copy */}
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={returnToDiscover}
@@ -1126,7 +1222,7 @@ export default function SpotPage() {
                 onClick={() => setPairMenuOpen(true)}
                 aria-haspopup="dialog"
                 aria-expanded={pairMenuOpen}
-                className="inline-flex items-center gap-2.5 rounded-xl border border-line bg-panel-2 px-3.5 py-2 text-left transition hover:border-slate-300 dark:hover:border-white/[0.22] cursor-pointer"
+                className="inline-flex items-center gap-2.5 rounded-xl border border-line bg-panel-2 px-3 py-1.5 text-left transition hover:border-slate-300 dark:hover:border-white/[0.22] cursor-pointer"
               >
                 <PairLogo
                   logo={market.logo}
@@ -1136,7 +1232,7 @@ export default function SpotPage() {
                 />
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-display text-base font-extrabold text-fg">
+                    <span className="font-display text-sm sm:text-base font-extrabold text-fg">
                       {deepLinkLookupPending ? "Loading…" : market.pair}
                     </span>
                     {isUngraduatedMarket ? (
@@ -1153,7 +1249,12 @@ export default function SpotPage() {
                     )}
                     {market.venueTag && <SpotVenueBadge venue={market.venueTag} />}
                   </div>
-                  <div className="text-[11px] text-fg-subtle">{market.name}</div>
+                  <div className="flex items-center gap-1.5 text-[11px] text-fg-subtle">
+                    <span className="max-w-[160px] truncate">{market.dexPair?.baseName || market.name}</span>
+                    {baseToken && !baseToken.isNative && (
+                      <span className="font-mono">· {shortAddress(baseToken.address, 4)}</span>
+                    )}
+                  </div>
                 </div>
                 <ChevronDown />
               </button>
@@ -1179,41 +1280,47 @@ export default function SpotPage() {
               />
             </div>
 
-            {/* Live Last Price */}
-            <div className="pl-1">
-              <div
-                className={`font-mono tabular-nums text-xl sm:text-2xl font-extrabold tracking-tight transition-colors duration-300 ${
-                  market.price === null
-                    ? "text-fg-subtle"
-                    : flash === "up"
-                      ? "text-up"
-                      : flash === "down"
-                        ? "text-down"
-                        : isUp
-                          ? "text-up"
-                          : "text-down"
-                }`}
+            {baseToken && !baseToken.isNative && (
+              <button
+                type="button"
+                onClick={() => void copyAddressValue("header-token", baseToken.address)}
+                title={`Copy ${market.base} contract address`}
+                className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel-2/70 px-2.5 font-mono text-[11px] text-fg-muted transition hover:text-fg cursor-pointer"
               >
-                {market.price !== null ? (
-                  `$${fmtPrice(market.price, market.priceDecimals)}`
-                ) : dexLoading || deepLinkLookupPending ? (
-                  <span className="inline-block h-6 w-24 animate-pulse rounded-md bg-panel-2" />
-                ) : (
-                  "—"
-                )}
-              </div>
-              <div className="font-mono tabular-nums text-[11px] text-fg-subtle">
-                {market.price !== null
-                  ? `Spread $${fmtPrice(orderbook.spread, market.priceDecimals)} (${orderbook.spreadPct.toFixed(2)}%)`
-                  : "Spread —"}
-              </div>
-            </div>
+                <span>{copiedField === "header-token" ? "Copied" : shortAddress(baseToken.address, 4)}</span>
+              </button>
+            )}
           </div>
 
-          {/* 24h Market Stats Strip */}
-          <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4 xl:flex xl:items-center xl:gap-6">
+          {/* Right: Compact 6-Metric Stats Strip (Price / Liquidity / FDV / 24h Vol / Buys-Sells / 24h) */}
+          <div className="grid grid-cols-3 gap-x-4 gap-y-2 border-t border-line/70 pt-3 sm:grid-cols-6 xl:flex xl:items-center xl:gap-5 xl:border-t-0 xl:pt-0">
             <StatCell
-              label="24h Change"
+              label="Price"
+              value={
+                dexLoading || deepLinkLookupPending
+                  ? "…"
+                  : formatUsdSmart(market.price, market.priceDecimals)
+              }
+            />
+            <StatCell label="Liquidity" value={liveLiqUsd !== null ? fmtCompactUsd(liveLiqUsd) : "—"} />
+            <StatCell label="FDV" value={liveFdvUsd !== null ? fmtCompactUsd(liveFdvUsd) : "—"} />
+            <StatCell label="24h Vol" value={liveVol24hUsd !== null ? fmtCompactUsd(liveVol24hUsd) : "—"} />
+            <div>
+              <div className="text-[10.5px] font-medium text-fg-subtle">Buys / Sells</div>
+              <div className="font-mono tabular-nums text-xs sm:text-[13px] font-bold">
+                {liveBuys24h !== null || liveSells24h !== null ? (
+                  <>
+                    <span className="text-up">{liveBuys24h ?? 0}</span>
+                    <span className="mx-1 text-fg-subtle">/</span>
+                    <span className="text-down">{liveSells24h ?? 0}</span>
+                  </>
+                ) : (
+                  <span className="text-fg-subtle">—</span>
+                )}
+              </div>
+            </div>
+            <StatCell
+              label="24h"
               value={
                 market.change24h !== null
                   ? `${isUp ? "+" : ""}${market.change24h.toFixed(2)}%`
@@ -1221,220 +1328,395 @@ export default function SpotPage() {
               }
               tone={market.change24h === null ? undefined : isUp ? "up" : "down"}
             />
-            {market.isExternalDex && market.dexPair ? (
-              <>
-                <StatCell label="Liquidity" value={fmtCompactUsd(market.dexPair.liquidityUsd)} />
-                <StatCell label="24h Volume" value={fmtCompactUsd(market.dexPair.volume24hUsd)} />
-                <div>
-                  <div className="text-[11px] font-medium text-fg-subtle">Pool ({market.dexPair.dexName})</div>
-                  <a
-                    href={market.dexPair.explorerUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-mono text-xs sm:text-sm font-bold text-ink-600 hover:underline dark:text-ink-300"
-                  >
-                    {shortAddress(market.dexPair.pairAddress, 4)} ↗
-                  </a>
-                </div>
-              </>
-            ) : (
-              <>
-                <StatCell
-                  label="24h High"
-                  value={market.high24h !== null ? `$${fmtPrice(market.high24h, market.priceDecimals)}` : "—"}
-                />
-                <StatCell
-                  label="24h Low"
-                  value={market.low24h !== null ? `$${fmtPrice(market.low24h, market.priceDecimals)}` : "—"}
-                />
-                <StatCell label="24h Volume" value={fmtCompactUsd(market.volume24hUsd)} />
-              </>
-            )}
-            <div className="col-span-2 flex items-center gap-2 sm:col-span-4 xl:col-span-1">
-              {(activeFeedOffline || activeFeedDelayed) && (
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                    activeFeedOffline
-                      ? "border-rose-500/35 bg-rose-500/10 text-down"
-                      : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-300"
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      activeFeedOffline ? "bg-rose-500" : "bg-amber-500"
-                    }`}
-                  />
-                  {activeFeedOffline ? "Offline" : "Delayed"}
-                </span>
-              )}
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel-2 px-2.5 py-1 text-[11px] font-semibold text-fg-muted">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    activeFeedOffline
-                      ? "bg-rose-500"
-                      : activeFeedDelayed
-                        ? "bg-amber-500"
-                        : "bg-emerald-500 dark:bg-emerald-400"
-                  }`}
-                />
-                {market.isExternalDex ? "Ink DEX" : "Spot"}
-              </span>
-              <Link
-                href="/swap"
-                className="rounded-full border border-line bg-panel px-2.5 py-1 text-[11px] font-semibold text-fg transition hover:border-slate-300 hover:bg-panel-2 dark:hover:border-white/[0.22]"
-              >
-                Swap →
-              </Link>
-            </div>
           </div>
         </div>
       </div>
 
-      {/* Main 3-Column Trading Grid: Chart (6) | Orderbook (3) | Buy/Sell Ticket (3) */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* Left: Candlestick / Area Chart */}
-        <div className="xl:col-span-6">
-          <ShowcaseMarketChart
+      {/* Main 2-Column DEX Terminal Grid: Left (8 cols: Chart + Trades/Positions/Token) | Right (4 cols: Trade Ticket + Holding/Value) */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-start">
+        {/* Left Column: Live Candlestick Chart + Bottom Trades / Positions / Token Panel */}
+        <div className="space-y-4 xl:col-span-8">
+          <InkDexChart
             pair={market.pair}
-            candles={candles}
+            candles={liveCandles}
             priceDecimals={market.priceDecimals}
             timeframe={timeframe}
             onTimeframeChange={setTimeframe}
             markPrice={market.price}
-            loading={dexLoading || deepLinkLookupPending}
-            offline={activeFeedOffline}
+            deltas={{
+              m5: market.change5m ?? market.dexPair?.change5m ?? null,
+              h1: market.change1h ?? market.dexPair?.change1h ?? null,
+              h6: market.change6h ?? market.dexPair?.change6h ?? null,
+              h24: market.change24h,
+            }}
+            loading={dexLoading || deepLinkLookupPending || poolTelemetryQuery.isLoading}
+            ungraduated={isUngraduatedMarket}
           />
-        </div>
 
-        {/* Middle: Bid/Ask Orderbook + Recent Trades */}
-        <div className="flex flex-col rounded-2xl border border-line bg-panel p-3.5 sm:p-4 xl:col-span-3">
-          <div className="mb-3 flex items-center justify-between border-b border-line pb-2.5">
-            <div className="flex items-center gap-1 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setBookTab("book")}
-                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  bookTab === "book"
-                    ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
-                    : "text-fg-muted hover:text-fg"
-                }`}
-              >
-                Orderbook
-              </button>
-              <button
-                type="button"
-                onClick={() => setBookTab("trades")}
-                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  bookTab === "trades"
-                    ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
-                    : "text-fg-muted hover:text-fg"
-                }`}
-              >
-                Trades
-              </button>
+          {/* Bottom Tabbed Panel: Trades | Positions | Token */}
+          <div className="overflow-hidden rounded-2xl border border-line bg-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: "trades", label: `Trades${livePoolTrades.length > 0 ? ` (${livePoolTrades.length})` : ""}` },
+                    { id: "positions", label: "Positions" },
+                    { id: "token", label: "Token" },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setBottomTab(t.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs sm:text-[13px] font-semibold transition cursor-pointer ${
+                      bottomTab === t.id
+                        ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
+                        : "text-fg-muted hover:text-fg"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] font-mono text-fg-subtle">
+                {bottomTab === "trades" && (
+                  <button
+                    type="button"
+                    onClick={() => void poolTelemetryQuery.refetch()}
+                    disabled={poolTelemetryQuery.isFetching}
+                    className="font-semibold text-fg-muted transition hover:text-fg disabled:opacity-50 cursor-pointer"
+                  >
+                    {poolTelemetryQuery.isFetching ? "Syncing…" : "Refresh trades"}
+                  </button>
+                )}
+                {bottomTab === "positions" && isConnected && (
+                  <button
+                    type="button"
+                    onClick={refreshWalletState}
+                    className="font-semibold text-fg-muted transition hover:text-fg cursor-pointer"
+                  >
+                    Refresh balances
+                  </button>
+                )}
+              </div>
             </div>
-            <span className="font-mono text-[11px] text-fg-subtle">{market.quote}</span>
+
+            <div className="overflow-x-auto">
+              {bottomTab === "trades" ? (
+                <table className="w-full min-w-[600px] text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-line/70 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-fg-subtle">
+                      <th className="px-4 py-2.5">Time</th>
+                      <th className="px-3 py-2.5">Type</th>
+                      <th className="px-3 py-2.5 text-right">Price</th>
+                      <th className="px-3 py-2.5 text-right">Amount ({market.base})</th>
+                      <th className="px-3 py-2.5 text-right">Value</th>
+                      <th className="px-3 py-2.5 text-right">Maker</th>
+                      <th className="px-4 py-2.5 text-right">Tx</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line/60 font-mono tabular-nums">
+                    {/* User's confirmed session trades on this pair */}
+                    {history
+                      .filter((h) => h.pair === market.pair)
+                      .map((h) => (
+                        <tr key={h.id} className="bg-[#6D5CE7]/[0.04] dark:bg-[#9B8CFF]/[0.05]">
+                          <td className="px-4 py-2 text-fg-subtle">{h.time}</td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                h.side === "buy" ? "bg-emerald-500/15 text-up" : "bg-rose-500/15 text-down"
+                              }`}
+                            >
+                              {h.side}
+                            </span>
+                            <span className="ml-1.5 rounded border border-line bg-panel px-1 py-0.5 text-[9.5px] text-fg-muted">
+                              You
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right text-fg-muted">—</td>
+                          <td className="px-3 py-2 text-right text-fg">{h.receiveText}</td>
+                          <td className="px-3 py-2 text-right text-fg-muted">{h.payText}</td>
+                          <td className="px-3 py-2 text-right text-fg-subtle">
+                            {address ? shortAddress(address, 4) : "You"}
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            <a
+                              href={explorerTx(SPOT_CHAIN_ID, h.txHash)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-[#6D5CE7] hover:underline dark:text-[#9B8CFF]"
+                            >
+                              {shortAddress(h.txHash, 4)} ↗
+                            </a>
+                          </td>
+                        </tr>
+                      ))}
+
+                    {poolTelemetryQuery.isLoading ? (
+                      Array.from({ length: 5 }).map((_, idx) => (
+                        <tr key={`tr-skel-${idx}`}>
+                          <td colSpan={7} className="px-4 py-2.5">
+                            <div className="h-6 animate-pulse rounded bg-panel-2/70" />
+                          </td>
+                        </tr>
+                      ))
+                    ) : livePoolTrades.length === 0 && history.filter((h) => h.pair === market.pair).length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-10 text-center font-sans text-xs sm:text-sm text-fg-subtle">
+                          {isUngraduatedMarket
+                            ? "No DEX trades yet — this token does not have a graduated Ink DEX pool."
+                            : "No recent on-chain trades indexed for this pool yet."}
+                        </td>
+                      </tr>
+                    ) : (
+                      livePoolTrades.map((t) => (
+                        <tr key={t.id} className="hover:bg-panel-2/50">
+                          <td className="px-4 py-2 text-fg-subtle">{t.timeLabel}</td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                t.side === "buy" ? "bg-emerald-500/15 text-up" : "bg-rose-500/15 text-down"
+                              }`}
+                            >
+                              {t.side}
+                            </span>
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right font-semibold ${
+                              t.side === "buy" ? "text-up" : "text-down"
+                            }`}
+                          >
+                            {formatUsdSmart(t.priceUsd, market.priceDecimals)}
+                          </td>
+                          <td className="px-3 py-2 text-right text-fg">
+                            {t.baseAmount > 0
+                              ? t.baseAmount >= 1_000
+                                ? Intl.NumberFormat("en-US", {
+                                    notation: "compact",
+                                    maximumFractionDigits: 2,
+                                  }).format(t.baseAmount)
+                                : formatSmall(t.baseAmount, 4)
+                              : "—"}
+                          </td>
+                          <td className="px-3 py-2 text-right text-fg-muted">
+                            {fmtCompactUsd(t.volumeUsd)}
+                          </td>
+                          <td className="px-3 py-2 text-right text-fg-subtle">
+                            {t.maker ? shortAddress(t.maker, 4) : "—"}
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            {t.txHash ? (
+                              <a
+                                href={explorerTx(SPOT_CHAIN_ID, t.txHash)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold text-fg-muted hover:text-fg hover:underline"
+                              >
+                                {shortAddress(t.txHash, 4)} ↗
+                              </a>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              ) : bottomTab === "positions" ? (
+                !isConnected ? (
+                  <div className="flex flex-col items-center justify-center gap-3 px-4 py-10 text-center">
+                    <p className="text-xs sm:text-sm text-fg-muted">
+                      Connect your wallet to view your live Ink Mainnet (57073) token positions.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openConnectModal?.()}
+                      className="rounded-full bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#161619] dark:hover:bg-white/90 cursor-pointer"
+                    >
+                      Connect Wallet
+                    </button>
+                  </div>
+                ) : (
+                  <table className="w-full min-w-[520px] text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-line/70 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-fg-subtle">
+                        <th className="px-4 py-2.5">Asset</th>
+                        <th className="px-3 py-2.5 text-right">Holding</th>
+                        <th className="px-3 py-2.5 text-right">Value (USD)</th>
+                        <th className="px-4 py-2.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line/60 font-mono tabular-nums">
+                      {walletBalanceRows.map((row) => {
+                        const humanBal =
+                          row.balanceRaw !== undefined && row.decimalsReady
+                            ? Number(formatUnits(row.balanceRaw, row.decimals))
+                            : null;
+                        const estUsd =
+                          humanBal !== null && row.usdPrice !== null ? humanBal * row.usdPrice : null;
+                        return (
+                          <tr key={row.id} className="hover:bg-panel-2/50">
+                            <td className="px-4 py-2.5 font-sans">
+                              <div className="flex items-center gap-2">
+                                <PairLogo logo={row.logo} symbol={row.symbol} padded={row.logoPadded} size={20} />
+                                <div>
+                                  <span className="font-bold text-fg">{row.symbol}</span>
+                                  <span className="ml-2 text-xs text-fg-subtle">{row.name}</span>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-fg">
+                              {row.decimalsReady ? formatTokenBalance(row.balanceRaw, row.decimals) : "—"}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-fg-muted">
+                              {estUsd !== null ? `$${fmtPrice(estUsd, 2)}` : "—"}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-sans">
+                              {row.marketIdToTrade ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const found = allMarkets.find((m) => m.id === row.marketIdToTrade);
+                                    if (found) openTokenTerminal(found);
+                                    else setMarketId(row.marketIdToTrade!);
+                                  }}
+                                  className="text-xs font-semibold text-[#6D5CE7] hover:underline dark:text-[#9B8CFF] cursor-pointer"
+                                >
+                                  Trade
+                                </button>
+                              ) : (
+                                <span className="text-xs text-fg-subtle">Quote</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )
+              ) : (
+                /* Token Metadata Tab (100% live on-chain + DEX metadata, never fabricated) */
+                <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+                  <div className="rounded-xl border border-line bg-panel-2/50 p-3">
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-fg-subtle">
+                      Token Contract
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2 font-mono font-semibold text-fg">
+                      <span>{baseToken ? shortAddress(baseToken.address, 6) : "—"}</span>
+                      {baseToken && !baseToken.isNative && (
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => void copyAddressValue("tab-token", baseToken.address)}
+                            className="text-fg-muted hover:text-fg cursor-pointer"
+                          >
+                            {copiedField === "tab-token" ? "Copied" : "Copy"}
+                          </button>
+                          <a
+                            href={`https://explorer.inkonchain.com/address/${baseToken.address}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#6D5CE7] hover:underline dark:text-[#9B8CFF]"
+                          >
+                            Explorer ↗
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-line bg-panel-2/50 p-3">
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-fg-subtle">
+                      Pool ({market.dexPair?.dexName || "Ink DEX"})
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2 font-mono font-semibold text-fg">
+                      <span>
+                        {market.dexPair?.pairAddress
+                          ? shortAddress(market.dexPair.pairAddress, 6)
+                          : "—"}
+                      </span>
+                      {market.dexPair?.explorerUrl && (
+                        <a
+                          href={market.dexPair.explorerUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] text-[#6D5CE7] hover:underline dark:text-[#9B8CFF]"
+                        >
+                          Pool ↗
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-line bg-panel-2/50 p-3">
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-fg-subtle">
+                      Total Supply (On-Chain)
+                    </div>
+                    <div className="mt-1 font-mono tabular-nums text-sm font-bold text-fg">
+                      {formattedTotalSupply}
+                      {baseToken?.decimalsReady && (
+                        <span className="ml-2 text-[11px] font-normal text-fg-subtle">
+                          ({baseToken.decimals} dec)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-line bg-panel-2/50 p-3">
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-fg-subtle">
+                      Market Cap / FDV
+                    </div>
+                    <div className="mt-1 font-mono tabular-nums text-sm font-bold text-fg">
+                      {liveMcapUsd !== null ? fmtCompactUsd(liveMcapUsd) : "—"}
+                      <span className="mx-1.5 text-fg-subtle">/</span>
+                      {liveFdvUsd !== null ? fmtCompactUsd(liveFdvUsd) : "—"}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-line bg-panel-2/50 p-3">
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-fg-subtle">
+                      24h Buys / Sells
+                    </div>
+                    <div className="mt-1 font-mono tabular-nums text-sm font-bold">
+                      {liveBuys24h !== null || liveSells24h !== null ? (
+                        <>
+                          <span className="text-up">{liveBuys24h ?? 0}</span>
+                          <span className="mx-1.5 text-fg-subtle">/</span>
+                          <span className="text-down">{liveSells24h ?? 0}</span>
+                        </>
+                      ) : (
+                        <span className="text-fg-subtle">—</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-line bg-panel-2/50 p-3">
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-fg-subtle">
+                      Origin · Pool Age
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-xs font-semibold text-fg">
+                      <SpotSourceBadge tag={market.sourceTag ?? "Ink DEX"} />
+                      {market.venueTag && <SpotVenueBadge venue={market.venueTag} />}
+                      <span className="text-fg-muted">
+                        · {formatAgeLabel(market.poolCreatedAt ?? market.dexPair?.poolCreatedAt)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
-
-          {bookTab === "book" ? (
-            <div className="flex flex-1 flex-col justify-between font-mono tabular-nums text-xs">
-              <div className="mb-1.5 grid grid-cols-3 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
-                <span>Price</span>
-                <span className="text-right">Size ({market.base})</span>
-                <span className="text-right">Total</span>
-              </div>
-
-              {/* Asks */}
-              <div className="space-y-0.5">
-                {orderbook.asks.map((lvl, idx) => (
-                  <div
-                    key={`ask-${idx}`}
-                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 right-0 bg-rose-500/12"
-                      style={{ width: `${lvl.depthPct}%` }}
-                    />
-                    <span className="relative z-10 font-semibold text-down">
-                      {fmtPrice(lvl.price, market.priceDecimals)}
-                    </span>
-                    <span className="relative z-10 text-right text-fg">
-                      {lvl.size.toFixed(market.sizeDecimals)}
-                    </span>
-                    <span className="relative z-10 text-right text-fg-subtle">
-                      {lvl.total.toFixed(2)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Mid Spread Bar */}
-              <div className="my-2 flex items-center justify-between rounded-lg border border-line/70 bg-panel-2/70 px-2.5 py-1.5">
-                <span
-                  className={`text-sm font-extrabold ${
-                    market.price === null ? "text-fg-subtle" : isUp ? "text-up" : "text-down"
-                  }`}
-                >
-                  {market.price !== null ? `$${fmtPrice(market.price, market.priceDecimals)}` : "—"}
-                </span>
-                <span className="text-[11px] text-fg-subtle">
-                  {market.price !== null ? `Spread ${orderbook.spreadPct.toFixed(2)}%` : "—"}
-                </span>
-              </div>
-
-              {/* Bids */}
-              <div className="space-y-0.5">
-                {orderbook.bids.map((lvl, idx) => (
-                  <div
-                    key={`bid-${idx}`}
-                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 right-0 bg-emerald-500/12"
-                      style={{ width: `${lvl.depthPct}%` }}
-                    />
-                    <span className="relative z-10 font-semibold text-up">
-                      {fmtPrice(lvl.price, market.priceDecimals)}
-                    </span>
-                    <span className="relative z-10 text-right text-fg">
-                      {lvl.size.toFixed(market.sizeDecimals)}
-                    </span>
-                    <span className="relative z-10 text-right text-fg-subtle">
-                      {lvl.total.toFixed(2)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="font-mono tabular-nums text-xs">
-              <div className="mb-1.5 grid grid-cols-3 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
-                <span>Price</span>
-                <span className="text-right">Size</span>
-                <span className="text-right">Time</span>
-              </div>
-              <div className="max-h-[340px] space-y-1 overflow-y-auto pr-0.5">
-                {recentTrades.map((t) => (
-                  <div key={t.id} className="grid grid-cols-3 items-center py-0.5">
-                    <span className={t.side === "buy" ? "font-semibold text-up" : "font-semibold text-down"}>
-                      {fmtPrice(t.price, market.priceDecimals)}
-                    </span>
-                    <span className="text-right text-fg">{t.size.toFixed(market.sizeDecimals)}</span>
-                    <span className="text-right text-fg-subtle">{t.time}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* Right: On-Chain Market Buy / Sell Order Form */}
-        <form
-          onSubmit={handleSubmitOrder}
-          className="flex flex-col justify-between rounded-2xl border border-line bg-panel p-4 xl:col-span-3"
-        >
+        {/* Right Column: Buy / Sell Execution Ticket + Compact Holding / Value Box */}
+        <div className="space-y-4 xl:col-span-4">
+          <form
+            onSubmit={handleSubmitOrder}
+            className="flex flex-col justify-between rounded-2xl border border-line bg-panel p-4"
+          >
           <div className="space-y-3.5">
             {/* Buy / Sell Segmented Toggle */}
             <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-line bg-panel-2 p-1">
@@ -1686,177 +1968,66 @@ export default function SpotPage() {
             </button>
           )}
         </form>
-      </div>
 
-      {/* Bottom Balances, On-Chain Fills & Open Orders Panel */}
-      <div className="overflow-hidden rounded-2xl border border-line bg-panel">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-          <div className="flex flex-wrap items-center gap-1">
-            {(
-              [
-                { id: "balances", label: "Wallet Balances" },
-                { id: "history", label: `Order History (${history.length})` },
-                { id: "open", label: "Open Orders (Soon)" },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setBottomTab(t.id)}
-                className={`rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                  bottomTab === t.id
-                    ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
-                    : "text-fg-muted hover:text-fg"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-          {isConnected && (
-            <button
-              type="button"
-              onClick={refreshWalletState}
-              className="text-xs font-semibold text-fg-muted transition hover:text-fg cursor-pointer"
-            >
-              Refresh balances
-            </button>
-          )}
-        </div>
-
-        <div className="overflow-x-auto">
-          {bottomTab === "balances" ? (
-            !isConnected ? (
-              <div className="flex flex-col items-center justify-center gap-3 px-4 py-10 text-center">
-                <p className="text-sm text-fg-muted">
-                  Connect your wallet to view live Ink Mainnet (57073) token balances and execute Market orders.
-                </p>
+          {/* Compact Holding / Value Box */}
+          <div className="rounded-2xl border border-line bg-panel p-4">
+            <div className="mb-2.5 flex items-center justify-between text-xs">
+              <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-fg-subtle">
+                Your {market.base} Position
+              </span>
+              {isConnected ? (
+                <button
+                  type="button"
+                  onClick={refreshWalletState}
+                  className="font-mono text-[11px] font-semibold text-fg-muted transition hover:text-fg cursor-pointer"
+                >
+                  Refresh
+                </button>
+              ) : (
                 <button
                   type="button"
                   onClick={() => openConnectModal?.()}
-                  className="rounded-full bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90 cursor-pointer"
+                  className="font-mono text-[11px] font-semibold text-[#6D5CE7] hover:underline dark:text-[#9B8CFF] cursor-pointer"
                 >
-                  Connect Wallet
+                  Connect wallet
                 </button>
-              </div>
-            ) : (
-              <table className="w-full min-w-[540px] text-left text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-b border-line/70 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                    <th className="px-4 py-2.5">Asset</th>
-                    <th className="px-3 py-2.5 text-right">Wallet Balance</th>
-                    <th className="px-3 py-2.5 text-right">Est. Value (USD)</th>
-                    <th className="px-4 py-2.5 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line/60 font-mono tabular-nums">
-                  {walletBalanceRows.map((row) => {
-                    const humanBal =
-                      row.balanceRaw !== undefined && row.decimalsReady
-                        ? Number(formatUnits(row.balanceRaw, row.decimals))
-                        : null;
-                    const estUsd =
-                      humanBal !== null && row.usdPrice !== null ? humanBal * row.usdPrice : null;
-                    return (
-                      <tr key={row.id} className="hover:bg-panel-2/50">
-                        <td className="px-4 py-2.5 font-sans">
-                          <div className="flex items-center gap-2">
-                            <PairLogo logo={row.logo} symbol={row.symbol} padded={row.logoPadded} size={20} />
-                            <div>
-                              <span className="font-bold text-fg">{row.symbol}</span>
-                              <span className="ml-2 text-xs text-fg-subtle">{row.name}</span>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5 text-right text-fg">
-                          {row.decimalsReady ? formatTokenBalance(row.balanceRaw, row.decimals) : "—"}
-                        </td>
-                        <td className="px-3 py-2.5 text-right text-fg-muted">
-                          {estUsd !== null ? `$${fmtPrice(estUsd, 2)}` : "—"}
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-sans">
-                          {row.marketIdToTrade ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const found = allMarkets.find((m) => m.id === row.marketIdToTrade);
-                                if (found) openTokenTerminal(found);
-                                else setMarketId(row.marketIdToTrade!);
-                              }}
-                              className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
-                            >
-                              Trade
-                            </button>
-                          ) : (
-                            <span className="text-xs text-fg-subtle">Quote asset</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )
-          ) : bottomTab === "open" ? (
-            <div className="px-4 py-9 text-center text-sm text-fg-subtle">
-              On-chain limit orders are coming soon. Market Buy/Sell orders settle directly on Ink Mainnet (57073).
+              )}
             </div>
-          ) : (
-            <table className="w-full min-w-[640px] text-left text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-line/70 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                  <th className="px-4 py-2.5">Pair</th>
-                  <th className="px-3 py-2.5">Side</th>
-                  <th className="px-3 py-2.5 text-right">Paid</th>
-                  <th className="px-3 py-2.5 text-right">Received</th>
-                  <th className="px-3 py-2.5">Route</th>
-                  <th className="px-3 py-2.5 text-right">Tx</th>
-                  <th className="px-4 py-2.5 text-right">Time</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line/60 font-mono tabular-nums">
-                {history.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center font-sans text-sm text-fg-subtle">
-                      No confirmed on-chain Spot orders in this session yet.
-                    </td>
-                  </tr>
-                ) : (
-                  history.map((o) => (
-                    <tr key={o.id} className="hover:bg-panel-2/60">
-                      <td className="px-4 py-2.5 font-sans font-bold text-fg">{o.pair}</td>
-                      <td className="px-3 py-2.5 font-sans">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[11px] font-bold uppercase ${
-                            o.side === "buy"
-                              ? "bg-emerald-500/12 text-up"
-                              : "bg-rose-500/12 text-down"
-                          }`}
-                        >
-                          {o.side}
-                        </span>
-                        <span className="ml-1.5 text-xs text-fg-subtle">Market</span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-fg">{o.payText}</td>
-                      <td className="px-3 py-2.5 text-right text-fg">{o.receiveText}</td>
-                      <td className="px-3 py-2.5 font-sans text-xs text-fg-muted">{o.routeLabel}</td>
-                      <td className="px-3 py-2.5 text-right">
-                        <a
-                          href={explorerTx(SPOT_CHAIN_ID, o.txHash)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300"
-                        >
-                          {shortAddress(o.txHash, 4)} ↗
-                        </a>
-                      </td>
-                      <td className="px-4 py-2.5 text-right text-xs text-fg-subtle">{o.time}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
+
+            <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-line/70 bg-panel-2/55 p-3 font-mono tabular-nums">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-fg-subtle">Holding</div>
+                <div className="mt-0.5 truncate text-sm font-bold text-fg">
+                  {!isConnected
+                    ? "—"
+                    : baseToken?.decimalsReady
+                      ? `${formatTokenBalance(activeBaseBalanceRaw, baseToken.decimals)} ${market.base}`
+                      : "…"}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] uppercase tracking-wider text-fg-subtle">Value</div>
+                <div className="mt-0.5 truncate text-sm font-bold text-fg">
+                  {!isConnected
+                    ? "—"
+                    : activeHoldingValueUsd !== null
+                      ? `$${fmtPrice(activeHoldingValueUsd, 2)}`
+                      : "—"}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-2.5 flex items-center justify-between px-0.5 font-mono text-[11px] text-fg-subtle">
+              <span>Quote ({quoteToken?.symbol ?? market.quote})</span>
+              <span className="text-fg-muted">
+                {!isConnected
+                  ? "Connect wallet"
+                  : quoteToken?.decimalsReady
+                    ? `${formatTokenBalance(activeQuoteBalanceRaw, quoteToken.decimals)} ${quoteToken.symbol}`
+                    : "…"}
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
