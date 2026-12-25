@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Nunito } from "next/font/google";
+import { Manrope } from "next/font/google";
 import "./globals.css";
 import { BRAND } from "@/config/brand";
 import { Providers } from "./providers";
@@ -7,10 +7,10 @@ import { Header } from "@/components/Header";
 import { InktusLogo } from "@/components/InktusLogo";
 import { NetworkBanner } from "@/components/NetworkBanner";
 
-const nunito = Nunito({
+const manrope = Manrope({
   subsets: ["latin"],
-  weight: ["600", "700", "800"],
-  variable: "--font-nunito",
+  weight: ["300", "400", "500", "600", "700"],
+  variable: "--font-manrope",
   display: "swap",
 });
 
@@ -74,7 +74,7 @@ const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem(${JSON.str
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`dark ${nunito.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`dark ${manrope.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>

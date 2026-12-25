@@ -43,6 +43,151 @@ const PRESET_PILLS: readonly { id: DiscoverPreset; label: string }[] = [
 
 const ERC20_BAL_ABI = parseAbi(["function balanceOf(address owner) view returns (uint256)"]);
 
+/** Canonical Ink Mainnet (57073) wrapped/bridged major, stablecoin, and xStock addresses. */
+const GENERAL_WRAPPER_ADDRESSES = new Set<string>([
+  "0x0000000000000000000000000000000000000000", // ETH
+  "0x4200000000000000000000000000000000000006", // WETH
+  "0x2d270e6886d130d724215a266106e6832161eaed", // USDC
+  "0x0200c29006150606b650577bbe7b6248f58470c1", // USDT0
+  "0xe343167631d89b6ffc58b88d6b7fb0228795491d", // USDG
+  "0x73e0c0d45e048d25fc26fa3159b0aa04bfa4db98", // kBTC
+  "0xad09cd20e513e4d8cb78036f77ab9afde8555929", // kHYPE
+  "0xe7e553cd128f0011777323a0b44a7b96ea1cb540", // wSPYx
+  "0xa8ddb5cd96b5222afe198316e9a57caa642850d5", // wNVDAx
+  "0xc3fdbe3a68ee5de461d30415a8165cf9aefe1171", // wTSLAx
+  "0x943bf64d566c32a2bcd41ac92fb63c111cc9de8f", // wAAPLx
+  "0x8e2eed8b8b5e13ea7bf38e50d7821d2c57309072", // wSPCXx
+  "0xb724964f0671bc623338f73f5b1581001c69c842", // wPLTRx
+  "0x6010324e4c19a7d6c6d0d508194816ef4f0565d7", // wNFLXx
+]);
+
+/** General bridged majors, stablecoins, LSTs/LRTs, and DeFi wrappers ranked below launchpad/meme pools in Mcap view. */
+const GENERAL_WRAPPER_SYMBOLS = new Set<string>([
+  "ETH",
+  "WETH",
+  "WETH.E",
+  "BTC",
+  "WBTC",
+  "KBTC",
+  "CBBTC",
+  "TBTC",
+  "SOL",
+  "WSOL",
+  "HYPE",
+  "KHYPE",
+  "USDC",
+  "USDC.E",
+  "USDBC",
+  "USDT",
+  "USDT0",
+  "USDG",
+  "DAI",
+  "USDE",
+  "SUSDE",
+  "USDS",
+  "SUSDS",
+  "FRAX",
+  "PYUSD",
+  "EURC",
+  "GHO",
+  "LUSD",
+  "CRVUSD",
+  "WSTETH",
+  "STETH",
+  "WEETH",
+  "EZETH",
+  "RETH",
+  "CBETH",
+  "RSETH",
+  "METH",
+  "FRXETH",
+  "SFRXETH",
+  "SWETH",
+  "OETH",
+  "BNB",
+  "WBNB",
+  "AVAX",
+  "WAVAX",
+  "SUI",
+  "ARB",
+  "OP",
+  "LINK",
+  "UNI",
+  "AAVE",
+  "CRV",
+  "MKR",
+  "LDO",
+  "AERO",
+  "VELO",
+  "PENDLE",
+  "ENA",
+  "EIGEN",
+  "MORPHO",
+  "COMP",
+  "SNX",
+  "BAL",
+  "FXS",
+  "RPL",
+  "GMX",
+  "POL",
+  "MATIC",
+  "SUPER",
+  "SWELL",
+  "W",
+]);
+
+const LAUNCHPAD_QUOTE_SYMBOLS = new Set<string>(["HKT", "SENTRY", "KRAKT"]);
+
+/**
+ * Classifies a market for default `Mcap` ordering:
+ * - Tier 0: Ink launchpad & meme pools (Hookit, Sentry, InkyPump, Krakt, ecosystem/meme tokens)
+ * - Tier 1: General wrappers, stablecoins, bridged majors, LSTs/LRTs, xStocks, & other tokens
+ */
+function getDiscoverMcapTier(m: ExtendedSpotMarket): 0 | 1 {
+  const baseAddr = m.dexPair?.baseAddress?.toLowerCase() ?? "";
+  const baseSym = m.base.trim().replace(/₮/g, "T");
+  const baseSymUpper = baseSym.toUpperCase();
+  const baseName = (m.dexPair?.baseName || m.name || "").trim();
+  const src = m.sourceTag ?? m.dexPair?.sourceTag ?? "Ink DEX";
+  const venue = m.venueTag ?? m.dexPair?.venueTag;
+  const quoteUpper = (m.quote || m.dexPair?.quoteSymbol || "").trim().toUpperCase();
+  const dexMeta = `${m.dexPair?.dexName ?? ""} ${m.dexPair?.dexUrl ?? ""}`.toLowerCase();
+
+  // Explicit wrappers, stablecoins, bridged majors, and tokenized xStocks always belong in Tier 1
+  if (
+    GENERAL_WRAPPER_ADDRESSES.has(baseAddr) ||
+    GENERAL_WRAPPER_SYMBOLS.has(baseSymUpper) ||
+    m.category === "xStocks" ||
+    /^w[A-Z]{2,6}x$/i.test(baseSym)
+  ) {
+    return 1;
+  }
+
+  // Explicit launchpad / meme origin signals -> Tier 0
+  const isExplicitLaunchpad =
+    src === "Hookit" ||
+    src === "Sentry" ||
+    src === "Krakt" ||
+    venue === "InkyPump" ||
+    Boolean(m.isPinned || m.dexPair?.isPinned) ||
+    LAUNCHPAD_QUOTE_SYMBOLS.has(quoteUpper) ||
+    /hookit|sentry|krakt|inkypump|inkyswap|calamari/.test(dexMeta);
+
+  if (isExplicitLaunchpad) return 0;
+
+  // Generic bridged/wrapped/staked/stablecoin protocol assets -> Tier 1
+  if (
+    /\b(wrapped|bridged|staked|restaked|liquid staking|usd coin|tether|global dollar|stablecoin|xstock|synthetic)\b/i.test(
+      baseName,
+    )
+  ) {
+    return 1;
+  }
+
+  // Remaining non-wrapper Ink native / meme pools -> Tier 0
+  return 0;
+}
+
 function getMcapValue(m: ExtendedSpotMarket): number | null {
   const v = m.marketCapUsd ?? m.fdvUsd ?? m.dexPair?.marketCapUsd ?? m.dexPair?.fdvUsd ?? null;
   return v !== null && Number.isFinite(v) && v > 0 ? v : null;
@@ -303,9 +448,14 @@ export function InkDiscoverView({
 
     return [...list].sort((a, b) => {
       if (sortCol === "mcap") {
+        // Prioritize launchpad & meme pools ahead of general wrappers/other tokens,
+        // keeping live MCAP ordered within each tier (rows missing MCAP stay at the bottom of their tier).
+        const tierA = getDiscoverMcapTier(a);
+        const tierB = getDiscoverMcapTier(b);
+        if (tierA !== tierB) return tierA - tierB;
+
         const av = getMcapValue(a);
         const bv = getMcapValue(b);
-        // Always place rows missing MCAP at the bottom
         if (av === null && bv === null) {
           return (getVolumeValue(b) ?? 0) - (getVolumeValue(a) ?? 0);
         }
@@ -669,11 +819,6 @@ export function InkDiscoverView({
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate font-bold text-fg">{m.base}</span>
-                              {m.isPinned && (
-                                <span className="rounded border border-[#6D5CE7]/30 bg-[#6D5CE7]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-wide text-[#6D5CE7] dark:border-[#9B8CFF]/30 dark:bg-[#9B8CFF]/12 dark:text-[#9B8CFF]">
-                                  Pinned
-                                </span>
-                              )}
                             </div>
                             <div className="flex items-center gap-1.5 truncate text-xs text-fg-subtle">
                               <span className="truncate">{subtitle}</span>

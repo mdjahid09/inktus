@@ -22,7 +22,6 @@ import {
   type Hex,
 } from "viem";
 import { InktusLogo } from "@/components/InktusLogo";
-import { McpConfigModal } from "@/components/McpConfigModal";
 import { PairLogo } from "@/components/PairLogo";
 import { SpotSourceBadge, SpotVenueBadge } from "@/components/SpotMarketExplorerModal";
 import type { AgentCardType, AgentChatResponse } from "@/app/api/agent-chat/route";
@@ -149,7 +148,6 @@ export default function AgentPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [mcpModalOpen, setMcpModalOpen] = useState(false);
 
   const threadEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -248,8 +246,8 @@ export default function AgentPage() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          {messages.length > 0 && (
+        {messages.length > 0 && (
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setMessages([])}
@@ -257,16 +255,8 @@ export default function AgentPage() {
             >
               New chat
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setMcpModalOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs font-semibold text-fg transition hover:border-slate-300 hover:bg-panel-2 dark:hover:border-white/[0.2] cursor-pointer"
-          >
-            <McpIcon />
-            <span>MCP Config</span>
-          </button>
-        </div>
+          </div>
+        )}
       </header>
 
       {/* Main Focused Chat Workspace */}
@@ -430,9 +420,6 @@ export default function AgentPage() {
           </div>
         </div>
       </section>
-
-      {/* Secondary MCP Configuration Modal */}
-      <McpConfigModal open={mcpModalOpen} onClose={() => setMcpModalOpen(false)} />
     </div>
   );
 }
@@ -1221,26 +1208,5 @@ function UngraduatedNoticeCard({ data }: { data: Record<string, unknown> }) {
         active graduated DEX liquidity.
       </p>
     </div>
-  );
-}
-
-function McpIcon() {
-  return (
-    <svg
-      width="13"
-      height="13"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 22v-5" />
-      <path d="M9 8V2" />
-      <path d="M15 8V2" />
-      <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
-    </svg>
   );
 }

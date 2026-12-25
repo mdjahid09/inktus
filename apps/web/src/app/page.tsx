@@ -303,13 +303,13 @@ export default function HomePage() {
               </div>
 
               <h2 className="mt-4 font-display text-2xl sm:text-3xl lg:text-[2.1rem] font-extrabold leading-[1.12] tracking-[-0.03em] text-slate-900 dark:text-[#F4F6FA]">
-                Your AI agent reads the market. You hold the keys.
+                Your agent prepares. You sign to execute.
               </h2>
 
               <p className="mt-3.5 max-w-xl text-sm sm:text-base leading-relaxed text-slate-600 dark:text-[#A1A4B3]">
-                Inktus Agent monitors live perpetual funding, Ink Mainnet DEX liquidity, and
-                liquidation geometry to prepare structured entry, take-profit, and stop-loss setups.
-                Every EIP-712 signature and on-chain swap stays strictly inside your wallet.
+                Inktus Agent tracks live Ink Mainnet liquidity and perp markets, drafts your swap or
+                order ticket, and waits for your wallet signature. Nothing moves on-chain until you
+                approve.
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -326,7 +326,7 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Right: Minimalist Read-Only Execution Boundary Card + Optional MCP Coming Soon */}
+            {/* Right: Minimalist Read-Only 3-Step Execution Boundary Card */}
             <div className="lg:col-span-5">
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-white/[0.08] dark:bg-[#161619]">
                 <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5 dark:border-white/[0.07]">
@@ -334,7 +334,7 @@ export default function HomePage() {
                     Execution Boundary
                   </span>
                   <span className="rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-white/[0.1] dark:bg-[#1E1E22] dark:text-[#A1A4B3]">
-                    MCP Coming Soon
+                    Non-Custodial
                   </span>
                 </div>
 
@@ -379,16 +379,6 @@ export default function HomePage() {
                     <span className="shrink-0 text-[10px] font-semibold text-slate-900 dark:text-[#F4F6FA]">
                       USER KEY
                     </span>
-                  </div>
-
-                  {/* Optional MCP CLI preview clearly marked Coming Soon */}
-                  <div className="rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-2 text-[11px] text-slate-500 dark:border-white/[0.1] dark:bg-[#1B1B20] dark:text-[#717484]">
-                    <div className="text-[10px] uppercase tracking-wider text-slate-400 dark:text-[#666979]">
-                      # MCP CLI Integration (Coming Soon)
-                    </div>
-                    <div className="mt-1 truncate text-slate-700 dark:text-[#A1A4B3]">
-                      inktus-mcp --read-only --network ink-mainnet
-                    </div>
                   </div>
                 </div>
               </div>
