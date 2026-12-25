@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAddress, isAddress, zeroAddress, type Address, type Hex } from "viem";
+import { isHiddenToken } from "@/config/tokenBadges";
 import { inkMainnetV4Deployment } from "@/contracts/v4/inkMainnetDeployment";
 import {
   EXTERNAL_SWAP_CHAIN_ID,
@@ -14,9 +15,12 @@ const INK_MAINNET_ID = EXTERNAL_SWAP_CHAIN_ID;
 const CACHE_TTL_MS = 8_000;
 const MAX_CACHE_ENTRIES = 250;
 
-const ALLOWED_INK_MAINNET_QUOTES = new Set<string>(
-  Object.values(inkMainnetV4Deployment.quoteTokens).map((a) => a.toLowerCase()),
-);
+const ALLOWED_INK_MAINNET_QUOTES = new Set<string>([
+  ...Object.values(inkMainnetV4Deployment.quoteTokens).map((a) => a.toLowerCase()),
+  inkMainnetV4Deployment.external.weth9.toLowerCase(),
+  "0x73e0c0d45e048d25fc26fa3159b0aa04bfa4db98", // kBTC
+  "0xad09cd20e513e4d8cb78036f77ab9afde8555929", // kHYPE
+]);
 
 interface LifiQuoteRaw {
   tool?: string;
@@ -63,6 +67,7 @@ export async function GET(req: NextRequest) {
   const rawSlippage = Number(sp.get("slippage") ?? "0.01");
   const rawUser = (sp.get("fromAddress") ?? "").trim();
   const fresh = sp.get("fresh") === "1";
+  const scope = (sp.get("scope") ?? "quote").trim().toLowerCase();
 
   if (chainId !== INK_MAINNET_ID) {
     return NextResponse.json(
@@ -81,7 +86,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Input and output tokens must differ.", code: "SAME_TOKEN" }, { status: 400 });
   }
 
-  if (!ALLOWED_INK_MAINNET_QUOTES.has(fromLower) || !ALLOWED_INK_MAINNET_QUOTES.has(toLower)) {
+  if (isHiddenToken(fromLower) || isHiddenToken(toLower)) {
+    return NextResponse.json(
+      { error: "This token is not available for swap routing.", code: "TOKEN_UNAVAILABLE" },
+      { status: 400 },
+    );
+  }
+
+  if (scope !== "dex" && (!ALLOWED_INK_MAINNET_QUOTES.has(fromLower) || !ALLOWED_INK_MAINNET_QUOTES.has(toLower))) {
     return NextResponse.json(
       { error: "Only allowlisted Ink Mainnet quote/stock assets are supported by this route.", code: "TOKEN_NOT_ALLOWLISTED" },
       { status: 400 },

@@ -49,6 +49,7 @@ export async function fetchExternalSwapQuote(
     slippageBps: number;
     fromAddress?: Address;
     fresh?: boolean;
+    scope?: "quote" | "dex";
   },
   signal?: AbortSignal,
 ): Promise<ExternalSwapQuote> {
@@ -61,6 +62,7 @@ export async function fetchExternalSwapQuote(
   });
   if (params.fromAddress) qs.set("fromAddress", params.fromAddress);
   if (params.fresh) qs.set("fresh", "1");
+  if (params.scope) qs.set("scope", params.scope);
 
   const res = await fetch(`/api/swap-quote?${qs.toString()}`, {
     method: "GET",

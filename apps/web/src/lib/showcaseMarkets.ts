@@ -39,7 +39,6 @@ export interface SpotMarketMeta {
   tickSize: number;
   sizeDecimals: number;
   priceDecimals: number;
-  mockBaseBalance: number;
   seed: number;
 }
 
@@ -99,7 +98,6 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
     tickSize: 0.1,
     priceDecimals: 2,
     sizeDecimals: 4,
-    mockBaseBalance: 3.45,
     seed: 101,
   },
   {
@@ -114,7 +112,6 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
     tickSize: 1,
     priceDecimals: 1,
     sizeDecimals: 4,
-    mockBaseBalance: 0.25,
     seed: 151,
   },
   {
@@ -129,7 +126,6 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
     tickSize: 0.01,
     priceDecimals: 2,
     sizeDecimals: 2,
-    mockBaseBalance: 40,
     seed: 161,
   },
   {
@@ -144,7 +140,6 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
     tickSize: 0.01,
     priceDecimals: 2,
     sizeDecimals: 2,
-    mockBaseBalance: 24.5,
     seed: 202,
   },
   {
@@ -159,7 +154,6 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
     tickSize: 0.05,
     priceDecimals: 2,
     sizeDecimals: 3,
-    mockBaseBalance: 4.2,
     seed: 303,
   },
   {
@@ -174,7 +168,6 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
     tickSize: 0.05,
     priceDecimals: 2,
     sizeDecimals: 2,
-    mockBaseBalance: 8.0,
     seed: 404,
   },
   {
@@ -189,7 +182,6 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
     tickSize: 0.05,
     priceDecimals: 2,
     sizeDecimals: 2,
-    mockBaseBalance: 6.5,
     seed: 505,
   },
   {
@@ -204,7 +196,6 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
     tickSize: 0.02,
     priceDecimals: 2,
     sizeDecimals: 2,
-    mockBaseBalance: 14.0,
     seed: 606,
   },
   {
@@ -219,7 +210,6 @@ export const SPOT_MARKETS: SpotMarketMeta[] = [
     tickSize: 0.02,
     priceDecimals: 2,
     sizeDecimals: 2,
-    mockBaseBalance: 12.0,
     seed: 707,
   },
 ];

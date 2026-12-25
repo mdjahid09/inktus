@@ -291,7 +291,6 @@ export function dexPairToSpotMarket(p: DexTokenPair): ExtendedSpotMarket {
     tickSize,
     priceDecimals,
     sizeDecimals,
-    mockBaseBalance: hasPrice ? Math.min(25_000, Math.max(0.25, 1_200 / p.priceUsd)) : 0,
     seed: hashSeed(p.pairAddress || p.id),
     isExternalDex: true,
     dexPair: p,

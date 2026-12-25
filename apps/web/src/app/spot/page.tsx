@@ -1,14 +1,53 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { toast } from "sonner";
+import {
+  useAccount,
+  useBalance,
+  useReadContract,
+  useReadContracts,
+  useSendTransaction,
+  useSwitchChain,
+  useWriteContract,
+} from "wagmi";
+import {
+  formatUnits,
+  getAddress,
+  isAddress,
+  parseAbi,
+  parseEther,
+  parseUnits,
+  zeroAddress,
+  type Address,
+  type Hash,
+} from "viem";
 import { PairLogo } from "@/components/PairLogo";
 import { useLiveMarkets, useLiveOrderbookAndTrades } from "@/components/LiveMarketProvider";
 import { ShowcaseMarketChart } from "@/components/ShowcaseMarketChart";
+import { inktusSwapRouterAbi } from "@/contracts/v4/InktusSwapRouterAbi";
+import { inkMainnetV4Deployment } from "@/contracts/v4/inkMainnetDeployment";
+import { getV4Config } from "@/contracts/v4Config";
+import { useActiveChain } from "@/hooks/useActiveChain";
+import { useDebounce } from "@/hooks/useDebounce";
 import { useDexTokens } from "@/hooks/useDexTokens";
+import { useTokens } from "@/hooks/useTokens";
+import { useTxToast } from "@/hooks/useTxToast";
+import { useV4Quote } from "@/hooks/useV4Quote";
+import { explorerTx, inkMainnet } from "@/lib/chains";
 import { dexPairToSpotMarket, type ExtendedSpotMarket } from "@/lib/dexTokens";
-import { shortAddress } from "@/lib/format";
+import {
+  buildUniswapSwapUrl,
+  ExternalSwapFetchError,
+  fetchExternalSwapQuote,
+  formatUsdString,
+  LIFI_DIAMOND_INK,
+  type ExternalSwapQuote,
+} from "@/lib/externalSwap";
+import { formatSmall, shortAddress } from "@/lib/format";
 import {
   buildMockCandles,
   fmtCompactUsd,
@@ -17,16 +56,113 @@ import {
   type MarketTimeframe,
 } from "@/lib/showcaseMarkets";
 
-interface SpotOrder {
+const SPOT_CHAIN_ID = inkMainnet.id; // Ink Mainnet (57073)
+const SLIPPAGE_PRESETS = [50, 100, 300] as const; // bps: 0.5%, 1%, 3%
+const BPS = 10_000n;
+const ETH_GAS_BUFFER = parseEther("0.0002");
+
+const USDC_INK = inkMainnetV4Deployment.quoteTokens.USDC;
+const USDT0_INK = inkMainnetV4Deployment.quoteTokens.USDT0;
+const USDG_INK = inkMainnetV4Deployment.quoteTokens.USDG;
+const WETH_INK = inkMainnetV4Deployment.external.weth9;
+const KBTC_INK: Address = "0x73E0C0d45E048D25Fc26Fa3159b0aA04Bfa4Db98";
+const KHYPE_INK: Address = "0xaD09CD20E513e4D8cB78036f77AB9afde8555929";
+
+const CORE_SPOT_BASE_ADDRESS: Record<string, Address> = {
+  "eth-usdc": zeroAddress,
+  "kbtc-usdc": KBTC_INK,
+  "khype-usdc": KHYPE_INK,
+  "wnvdax-usdc": inkMainnetV4Deployment.quoteTokens.wNVDAx,
+  "wspyx-usdc": inkMainnetV4Deployment.quoteTokens.wSPYx,
+  "wtslax-usdc": inkMainnetV4Deployment.quoteTokens.wTSLAx,
+  "waaplx-usdc": inkMainnetV4Deployment.quoteTokens.wAAPLx,
+  "wpltrx-usdc": inkMainnetV4Deployment.quoteTokens.wPLTRx,
+  "wspcxx-usdc": inkMainnetV4Deployment.quoteTokens.wSPCXx,
+};
+
+const KNOWN_DECIMALS_BY_ADDRESS: Record<string, number> = {
+  [zeroAddress]: 18,
+  [WETH_INK.toLowerCase()]: 18,
+  [USDC_INK.toLowerCase()]: 6,
+  [USDT0_INK.toLowerCase()]: 6,
+  [USDG_INK.toLowerCase()]: 6,
+  [inkMainnetV4Deployment.quoteTokens.wSPYx.toLowerCase()]: 18,
+  [inkMainnetV4Deployment.quoteTokens.wNVDAx.toLowerCase()]: 18,
+  [inkMainnetV4Deployment.quoteTokens.wTSLAx.toLowerCase()]: 18,
+  [inkMainnetV4Deployment.quoteTokens.wAAPLx.toLowerCase()]: 18,
+  [inkMainnetV4Deployment.quoteTokens.wSPCXx.toLowerCase()]: 18,
+  [inkMainnetV4Deployment.quoteTokens.wPLTRx.toLowerCase()]: 18,
+  [inkMainnetV4Deployment.quoteTokens.wNFLXx.toLowerCase()]: 18,
+};
+
+const CORE_TRACKED_ERC20S: Address[] = [
+  USDC_INK,
+  USDT0_INK,
+  USDG_INK,
+  WETH_INK,
+  KBTC_INK,
+  KHYPE_INK,
+  inkMainnetV4Deployment.quoteTokens.wNVDAx,
+  inkMainnetV4Deployment.quoteTokens.wSPYx,
+  inkMainnetV4Deployment.quoteTokens.wTSLAx,
+  inkMainnetV4Deployment.quoteTokens.wAAPLx,
+  inkMainnetV4Deployment.quoteTokens.wPLTRx,
+  inkMainnetV4Deployment.quoteTokens.wSPCXx,
+];
+
+const erc20Abi = parseAbi([
+  "function decimals() view returns (uint8)",
+  "function balanceOf(address owner) view returns (uint256)",
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function approve(address spender, uint256 value) returns (bool)",
+]);
+
+interface SpotTokenDescriptor {
+  address: Address;
+  symbol: string;
+  decimals: number;
+  decimalsReady: boolean;
+  isNative: boolean;
+}
+
+interface SpotFillRecord {
   id: string;
   pair: string;
   side: "buy" | "sell";
-  type: "limit" | "market";
-  price: number;
-  amount: number;
-  filledPct: number;
-  status: "Open" | "Filled" | "Cancelled";
+  payText: string;
+  receiveText: string;
+  routeLabel: string;
+  txHash: Hash;
   time: string;
+}
+
+function safeParseUnits(value: string, decimals: number): bigint | undefined {
+  const clean = value.trim();
+  if (!clean) return 0n;
+  try {
+    return parseUnits(clean, decimals);
+  } catch {
+    return undefined;
+  }
+}
+
+function formatTokenBalance(raw: bigint | undefined, decimals: number, maxFraction = 4): string {
+  if (raw === undefined) return "—";
+  if (raw === 0n) return "0";
+  const n = Number(formatUnits(raw, decimals));
+  if (!Number.isFinite(n) || n === 0) return "0";
+  if (n >= 10_000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  if (n >= 1) return n.toLocaleString("en-US", { maximumFractionDigits: maxFraction });
+  return formatSmall(n, maxFraction);
+}
+
+function formatExactInput(raw: bigint, decimals: number): string {
+  if (raw <= 0n) return "";
+  const str = formatUnits(raw, decimals);
+  if (!str.includes(".")) return str;
+  const [whole, frac] = str.split(".");
+  const cappedFrac = frac.slice(0, Math.min(decimals, 8)).replace(/0+$/, "");
+  return cappedFrac ? `${whole}.${cappedFrac}` : whole;
 }
 
 export default function SpotPage() {
@@ -37,25 +173,30 @@ export default function SpotPage() {
   const [pairSearch, setPairSearch] = useState("");
   const [timeframe, setTimeframe] = useState<MarketTimeframe>("1H");
   const [bookTab, setBookTab] = useState<"book" | "trades">("book");
-  const [bottomTab, setBottomTab] = useState<"open" | "history" | "balances">("open");
+  const [bottomTab, setBottomTab] = useState<"balances" | "history" | "open">("balances");
 
   const [side, setSide] = useState<"buy" | "sell">("buy");
-  const [orderType, setOrderType] = useState<"limit" | "market">("limit");
-  const [priceInput, setPriceInput] = useState<string>("");
+  const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [amountInput, setAmountInput] = useState<string>("");
-
-  const [usdcBalance, setUsdcBalance] = useState<number>(14_820.5);
-  const [baseBalances, setBaseBalances] = useState<Record<string, number>>(() => {
-    const map: Record<string, number> = {};
-    for (const s of SPOT_MARKETS) map[s.id] = s.mockBaseBalance;
-    return map;
-  });
-  const [openOrders, setOpenOrders] = useState<SpotOrder[]>([]);
-  const [history, setHistory] = useState<SpotOrder[]>([]);
+  const [slippageBps, setSlippageBps] = useState<number>(100); // 1.0%
+  const [stepLabel, setStepLabel] = useState<string | null>(null);
+  const [history, setHistory] = useState<SpotFillRecord[]>([]);
 
   const pairMenuRef = useRef<HTMLDivElement>(null);
   const appliedQueryRef = useRef(false);
-  const lastSeededMarketRef = useRef<string | null>(null);
+
+  const { address, isConnected, chainId: walletChainId } = useAccount();
+  const activeChain = useActiveChain();
+  const { openConnectModal } = useConnectModal();
+  const { switchChainAsync, isPending: isSwitchingNetwork } = useSwitchChain();
+  const { writeContractAsync } = useWriteContract();
+  const { sendTransactionAsync } = useSendTransaction();
+  const runTx = useTxToast(SPOT_CHAIN_ID);
+
+  const v4MainnetConfig = useMemo(() => getV4Config(SPOT_CHAIN_ID), []);
+  const { tokens: v4Tokens, refetch: refetchV4Tokens } = useTokens();
+
+  const wrongSpotNetwork = isConnected && walletChainId !== SPOT_CHAIN_ID;
 
   const { spots, status: feedStatus, isLoading: pricesLoading, getLivePrice } = useLiveMarkets();
   const {
@@ -71,7 +212,6 @@ export default function SpotPage() {
     () =>
       dexPairs.map((pair) => {
         const mapped = dexPairToSpotMarket(pair);
-        // When DEX feed falls back while /api/prices is live, align major/bridged/stablecoin tokens to live prices
         if (pair.source === "fallback") {
           const live = getLivePrice(pair.baseSymbol);
           if (live) {
@@ -118,20 +258,10 @@ export default function SpotPage() {
     [allMarkets, marketId, spots],
   );
 
-  // Reset limit price & amount when switching markets
+  // Clear amount when switching market or Buy/Sell side so quote/base inputs never mix
   useEffect(() => {
-    lastSeededMarketRef.current = null;
-    setPriceInput("");
     setAmountInput("");
-  }, [market.id]);
-
-  // Seed limit price input once real live price arrives for the selected market
-  useEffect(() => {
-    if (market.price !== null && lastSeededMarketRef.current !== market.id) {
-      lastSeededMarketRef.current = market.id;
-      setPriceInput(market.price.toFixed(market.priceDecimals));
-    }
-  }, [market.id, market.price, market.priceDecimals]);
+  }, [market.id, side]);
 
   useEffect(() => {
     if (!pairMenuOpen) return;
@@ -150,6 +280,279 @@ export default function SpotPage() {
       window.removeEventListener("keydown", onKey);
     };
   }, [pairMenuOpen]);
+
+  // Resolve raw base & quote contract addresses on Ink Mainnet (57073) for the active market
+  const marketAddresses = useMemo<{ baseAddress: Address | null; quoteAddress: Address | null }>(() => {
+    if (market.isExternalDex && market.dexPair) {
+      const baseAddr = isAddress(market.dexPair.baseAddress) ? getAddress(market.dexPair.baseAddress) : null;
+      const quoteAddr = isAddress(market.dexPair.quoteAddress) ? getAddress(market.dexPair.quoteAddress) : null;
+      return { baseAddress: baseAddr, quoteAddress: quoteAddr };
+    }
+    const baseAddr = CORE_SPOT_BASE_ADDRESS[market.id] ?? null;
+    return { baseAddress: baseAddr, quoteAddress: USDC_INK };
+  }, [market]);
+
+  // Deduplicated list of non-native ERC-20 addresses to read on-chain decimals & wallet balances on Ink Mainnet
+  const erc20AddressesToRead = useMemo<Address[]>(() => {
+    const seen = new Set<string>();
+    const out: Address[] = [];
+    const add = (addr: Address | null | undefined) => {
+      if (!addr) return;
+      const low = addr.toLowerCase();
+      if (low === zeroAddress || seen.has(low)) return;
+      seen.add(low);
+      out.push(getAddress(addr));
+    };
+    for (const core of CORE_TRACKED_ERC20S) add(core);
+    add(marketAddresses.baseAddress);
+    add(marketAddresses.quoteAddress);
+    return out;
+  }, [marketAddresses.baseAddress, marketAddresses.quoteAddress]);
+
+  // Real native ETH balance on Ink Mainnet (57073)
+  const { data: ethBalanceData, refetch: refetchEthBalance } = useBalance({
+    address,
+    chainId: SPOT_CHAIN_ID,
+    query: { enabled: !!address, refetchInterval: 6_000 },
+  });
+
+  // Real on-chain ERC-20 decimals (immutable -> infinite staleTime)
+  const { data: decimalResults } = useReadContracts({
+    contracts: erc20AddressesToRead.map((tokenAddr) => ({
+      address: tokenAddr,
+      abi: erc20Abi,
+      functionName: "decimals" as const,
+      chainId: SPOT_CHAIN_ID,
+    })),
+    query: { enabled: erc20AddressesToRead.length > 0, staleTime: Infinity },
+  });
+
+  // Real connected wallet ERC-20 balances on Ink Mainnet (57073)
+  const { data: balanceResults, refetch: refetchErc20Balances } = useReadContracts({
+    contracts: address
+      ? erc20AddressesToRead.map((tokenAddr) => ({
+          address: tokenAddr,
+          abi: erc20Abi,
+          functionName: "balanceOf" as const,
+          args: [address] as const,
+          chainId: SPOT_CHAIN_ID,
+        }))
+      : [],
+    query: { enabled: !!address && erc20AddressesToRead.length > 0, refetchInterval: 6_000 },
+  });
+
+  const decimalsByAddr = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const [k, v] of Object.entries(KNOWN_DECIMALS_BY_ADDRESS)) {
+      map.set(k, v);
+    }
+    erc20AddressesToRead.forEach((addr, idx) => {
+      const res = decimalResults?.[idx];
+      if (res?.status === "success" && typeof res.result === "number" && Number.isInteger(res.result)) {
+        map.set(addr.toLowerCase(), res.result);
+      }
+    });
+    return map;
+  }, [erc20AddressesToRead, decimalResults]);
+
+  const balanceByAddr = useMemo(() => {
+    const map = new Map<string, bigint>();
+    if (ethBalanceData) {
+      map.set(zeroAddress, ethBalanceData.value);
+    }
+    erc20AddressesToRead.forEach((addr, idx) => {
+      const res = balanceResults?.[idx];
+      if (res?.status === "success" && typeof res.result === "bigint") {
+        map.set(addr.toLowerCase(), res.result);
+      }
+    });
+    return map;
+  }, [ethBalanceData, erc20AddressesToRead, balanceResults]);
+
+  const resolveTokenDescriptor = useCallback(
+    (addr: Address | null, symbol: string): SpotTokenDescriptor | null => {
+      if (!addr) return null;
+      const low = addr.toLowerCase();
+      const isNative = low === zeroAddress;
+      const dec = isNative ? 18 : decimalsByAddr.get(low);
+      return {
+        address: addr,
+        symbol,
+        decimals: dec ?? 18,
+        decimalsReady: isNative || dec !== undefined,
+        isNative,
+      };
+    },
+    [decimalsByAddr],
+  );
+
+  const baseToken = useMemo(
+    () => resolveTokenDescriptor(marketAddresses.baseAddress, market.base),
+    [resolveTokenDescriptor, marketAddresses.baseAddress, market.base],
+  );
+  const quoteToken = useMemo(
+    () => resolveTokenDescriptor(marketAddresses.quoteAddress, market.quote),
+    [resolveTokenDescriptor, marketAddresses.quoteAddress, market.quote],
+  );
+
+  const payToken = side === "buy" ? quoteToken : baseToken;
+  const receiveToken = side === "buy" ? baseToken : quoteToken;
+  const decimalsReady = Boolean(payToken?.decimalsReady && receiveToken?.decimalsReady);
+
+  // Match against live Ink Mainnet Inktus v4 pools if the active pair was launched on InktusFactory
+  const matchedV4Token = useMemo(() => {
+    if (!v4MainnetConfig || activeChain.chainId !== SPOT_CHAIN_ID || !baseToken || !quoteToken) {
+      return undefined;
+    }
+    const bLow = baseToken.address.toLowerCase();
+    const qLow = quoteToken.address.toLowerCase();
+    return v4Tokens.find(
+      (t) => t.token.toLowerCase() === bLow && t.quoteCurrency.toLowerCase() === qLow,
+    );
+  }, [v4MainnetConfig, activeChain.chainId, v4Tokens, baseToken, quoteToken]);
+
+  const isV4Route = Boolean(matchedV4Token && v4MainnetConfig);
+  const activeSpender: Address | undefined = isV4Route ? v4MainnetConfig?.swapRouter : LIFI_DIAMOND_INK;
+  const quoteScope: "quote" | "dex" = market.isExternalDex ? "dex" : "quote";
+
+  const payBalance = payToken ? balanceByAddr.get(payToken.address.toLowerCase()) : undefined;
+
+  // Real ERC-20 allowance for active input token & spender (`InktusSwapRouter` or `LiFiDiamond`)
+  const { data: payAllowance, refetch: refetchPayAllowance } = useReadContract({
+    address: payToken && !payToken.isNative ? payToken.address : undefined,
+    abi: erc20Abi,
+    functionName: "allowance",
+    args: address && activeSpender ? [address, activeSpender] : undefined,
+    chainId: SPOT_CHAIN_ID,
+    query: {
+      enabled: !!address && !!payToken && !payToken.isNative && !!activeSpender,
+      refetchInterval: 5_000,
+    },
+  });
+
+  // Exact-input raw amount & debounced live on-chain quote
+  const amountInRaw = useMemo(
+    () => (payToken?.decimalsReady ? safeParseUnits(amountInput, payToken.decimals) : undefined),
+    [amountInput, payToken],
+  );
+  const debouncedIn = useDebounce(amountInRaw ?? 0n, 240);
+  const inputStale = debouncedIn !== (amountInRaw ?? 0n);
+
+  const v4ZeroForOne = matchedV4Token
+    ? side === "buy"
+      ? !matchedV4Token.tokenIsCurrency0
+      : matchedV4Token.tokenIsCurrency0
+    : false;
+
+  const v4Quote = useV4Quote({
+    chainId: SPOT_CHAIN_ID,
+    quoter: v4MainnetConfig?.quoter,
+    poolKey: matchedV4Token?.poolKey,
+    zeroForOne: v4ZeroForOne,
+    amountIn: debouncedIn,
+    enabled: orderType === "market" && isV4Route && decimalsReady && debouncedIn > 0n,
+  });
+
+  const lifiQuoteQuery = useQuery<ExternalSwapQuote, ExternalSwapFetchError>({
+    queryKey: [
+      "spot-lifi-quote",
+      SPOT_CHAIN_ID,
+      payToken?.address.toLowerCase() ?? "",
+      receiveToken?.address.toLowerCase() ?? "",
+      debouncedIn.toString(),
+      slippageBps,
+      address?.toLowerCase() ?? "preview",
+      quoteScope,
+    ],
+    enabled:
+      orderType === "market" &&
+      !isV4Route &&
+      !!payToken &&
+      !!receiveToken &&
+      decimalsReady &&
+      debouncedIn > 0n,
+    queryFn: ({ signal }) =>
+      fetchExternalSwapQuote(
+        {
+          chainId: SPOT_CHAIN_ID,
+          fromToken: payToken!.address,
+          toToken: receiveToken!.address,
+          fromAmount: debouncedIn,
+          slippageBps,
+          fromAddress: address,
+          scope: quoteScope,
+        },
+        signal,
+      ),
+    staleTime: 6_000,
+    refetchInterval: 12_000,
+    retry: 0,
+  });
+
+  const quotedOutRaw = useMemo<bigint | undefined>(() => {
+    if (debouncedIn <= 0n || !receiveToken?.decimalsReady) return undefined;
+    if (isV4Route) return v4Quote.data?.amountOut;
+    if (lifiQuoteQuery.isError || !lifiQuoteQuery.data) return undefined;
+    try {
+      return BigInt(lifiQuoteQuery.data.toAmount);
+    } catch {
+      return undefined;
+    }
+  }, [debouncedIn, receiveToken, isV4Route, v4Quote.data, lifiQuoteQuery.isError, lifiQuoteQuery.data]);
+
+  const minOutRaw = useMemo<bigint>(() => {
+    if (quotedOutRaw === undefined || quotedOutRaw <= 0n) return 0n;
+    if (!isV4Route && lifiQuoteQuery.data && !lifiQuoteQuery.isError) {
+      try {
+        return BigInt(lifiQuoteQuery.data.toAmountMin);
+      } catch {
+        // fall through to bps calculation
+      }
+    }
+    return (quotedOutRaw * (BPS - BigInt(slippageBps))) / BPS;
+  }, [quotedOutRaw, isV4Route, lifiQuoteQuery.data, lifiQuoteQuery.isError, slippageBps]);
+
+  const isQuoting =
+    orderType === "market" &&
+    debouncedIn > 0n &&
+    (inputStale || (isV4Route ? v4Quote.isFetching : lifiQuoteQuery.isFetching));
+
+  const quoteErrorMsg = useMemo<string | null>(() => {
+    if (orderType !== "market" || debouncedIn <= 0n || inputStale) return null;
+    if (isV4Route && v4Quote.error) {
+      const err = v4Quote.error as { shortMessage?: string; message?: string };
+      return err.shortMessage || err.message || "Unable to quote Uniswap v4 pool.";
+    }
+    if (!isV4Route && lifiQuoteQuery.isError) {
+      return lifiQuoteQuery.error.message || "No route found for this amount.";
+    }
+    return null;
+  }, [orderType, debouncedIn, inputStale, isV4Route, v4Quote.error, lifiQuoteQuery.isError, lifiQuoteQuery.error]);
+
+  const needsApproval = Boolean(
+    isConnected &&
+      !wrongSpotNetwork &&
+      payToken &&
+      !payToken.isNative &&
+      amountInRaw !== undefined &&
+      amountInRaw > 0n &&
+      (payAllowance ?? 0n) < amountInRaw,
+  );
+
+  const insufficientBalance = Boolean(
+    isConnected &&
+      payBalance !== undefined &&
+      amountInRaw !== undefined &&
+      amountInRaw > 0n &&
+      amountInRaw > payBalance,
+  );
+
+  const refreshWalletState = useCallback(() => {
+    void refetchEthBalance();
+    void refetchErc20Balances();
+    void refetchPayAllowance();
+    if (isV4Route) void refetchV4Tokens();
+  }, [refetchEthBalance, refetchErc20Balances, refetchPayAllowance, isV4Route, refetchV4Tokens]);
 
   const candles = useMemo(
     () => buildMockCandles(market.seed, market.price, market.change24h, timeframe),
@@ -193,42 +596,66 @@ export default function SpotPage() {
     );
   }, [dexSort, dexSpotMarkets, pairFilter, pairSearch, spots]);
 
-  const effectivePrice =
-    orderType === "market" ? (market.price ?? 0) : Math.max(0, Number(priceInput) || 0);
-  const parsedAmount = Math.max(0, Number(amountInput) || 0);
-  const orderTotalUsd = effectivePrice * parsedAmount;
-  const estFeeUsd = orderTotalUsd * 0.0005; // 5 bps maker/taker fee
-  const currentBaseBalance = baseBalances[market.id] ?? market.mockBaseBalance;
-
-  const availableDisplay =
-    side === "buy"
-      ? `${fmtPrice(usdcBalance, 2)} USDC`
-      : `${currentBaseBalance.toFixed(market.sizeDecimals)} ${market.base}`;
+  const availableDisplay = !isConnected
+    ? "Connect wallet"
+    : !payToken?.decimalsReady
+      ? "Loading…"
+      : `${formatTokenBalance(payBalance, payToken.decimals)} ${payToken.symbol}`;
 
   const applyPct = (pct: 25 | 50 | 75 | 100) => {
-    if (side === "buy") {
-      if (effectivePrice <= 0) return;
-      const spend = (usdcBalance * pct) / 100;
-      const qty = spend / effectivePrice;
-      setAmountInput(qty.toFixed(market.sizeDecimals));
-    } else {
-      const qty = (currentBaseBalance * pct) / 100;
-      setAmountInput(qty.toFixed(market.sizeDecimals));
+    if (!isConnected || !payToken?.decimalsReady || payBalance === undefined || payBalance <= 0n) {
+      return;
     }
+    const spendable = payToken.isNative
+      ? payBalance > ETH_GAS_BUFFER
+        ? payBalance - ETH_GAS_BUFFER
+        : 0n
+      : payBalance;
+    if (spendable <= 0n) {
+      toast.error("Insufficient ETH balance after reserving gas.");
+      return;
+    }
+    const part = pct === 100 ? spendable : (spendable * BigInt(pct)) / 100n;
+    setAmountInput(formatExactInput(part, payToken.decimals));
   };
 
-  const handleSubmitOrder = (e: React.FormEvent) => {
+  const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (parsedAmount <= 0 || effectivePrice <= 0) {
-      toast.error("Enter a valid order price and size.");
+
+    // Limit orders are informational / coming soon — never mutate local fake state
+    if (orderType === "limit") return;
+
+    if (!isConnected || !address) {
+      openConnectModal?.();
       return;
     }
-    if (side === "buy" && orderTotalUsd > usdcBalance) {
-      toast.error("Insufficient USDC balance.");
+
+    if (wrongSpotNetwork) {
+      try {
+        await switchChainAsync({ chainId: SPOT_CHAIN_ID });
+      } catch {
+        toast.error("Please switch your wallet to Ink Mainnet (57073) to trade.");
+      }
       return;
     }
-    if (side === "sell" && parsedAmount > currentBaseBalance) {
-      toast.error(`Insufficient ${market.base} balance.`);
+
+    if (!payToken || !receiveToken || !decimalsReady) {
+      toast.error("Token metadata is still loading. Try again in a moment.");
+      return;
+    }
+
+    if (amountInRaw === undefined || amountInRaw <= 0n) {
+      toast.error(`Enter a valid ${payToken.symbol} amount.`);
+      return;
+    }
+
+    if (payBalance !== undefined && amountInRaw > payBalance) {
+      toast.error(`Insufficient ${payToken.symbol} balance.`);
+      return;
+    }
+
+    if (quotedOutRaw === undefined || quotedOutRaw <= 0n) {
+      toast.error(quoteErrorMsg || "Waiting for a valid live swap route.");
       return;
     }
 
@@ -239,61 +666,360 @@ export default function SpotPage() {
       hour12: false,
     });
 
-    const newOrder: SpotOrder = {
-      id: `sp-${Date.now().toString().slice(-5)}`,
-      pair: market.pair,
-      side,
-      type: orderType,
-      price: effectivePrice,
-      amount: parsedAmount,
-      filledPct: orderType === "market" ? 100 : 0,
-      status: orderType === "market" ? "Filled" : "Open",
-      time: nowStr,
-    };
+    try {
+      // Path A: Direct Uniswap v4 swap via InktusSwapRouter (for InktusFactory-launched pools)
+      if (isV4Route && matchedV4Token && v4MainnetConfig) {
+        if (!payToken.isNative && (payAllowance ?? 0n) < amountInRaw) {
+          setStepLabel(`Approving ${payToken.symbol}…`);
+          const appReceipt = await runTx(`Approve ${payToken.symbol}`, () =>
+            writeContractAsync({
+              address: payToken.address,
+              abi: erc20Abi,
+              functionName: "approve",
+              args: [v4MainnetConfig.swapRouter, amountInRaw],
+              chainId: SPOT_CHAIN_ID,
+            }),
+          );
+          if (appReceipt?.status !== "success") return;
+          await refetchPayAllowance();
+        }
 
-    if (orderType === "market") {
-      setHistory((prev) => [newOrder, ...prev]);
-      if (side === "buy") {
-        setUsdcBalance((b) => Math.max(0, b - orderTotalUsd));
-        setBaseBalances((prev) => ({
-          ...prev,
-          [market.id]: (prev[market.id] ?? market.mockBaseBalance) + parsedAmount,
-        }));
-      } else {
-        setUsdcBalance((b) => b + orderTotalUsd);
-        setBaseBalances((prev) => ({
-          ...prev,
-          [market.id]: Math.max(0, (prev[market.id] ?? market.mockBaseBalance) - parsedAmount),
-        }));
+        const pk = matchedV4Token.poolKey;
+        const actionLabel = `${side === "buy" ? "Buy" : "Sell"} ${market.base}`;
+        setStepLabel(`${actionLabel} via Inktus v4…`);
+        const receipt = await runTx(actionLabel, () =>
+          writeContractAsync({
+            address: v4MainnetConfig.swapRouter,
+            abi: inktusSwapRouterAbi,
+            functionName: "swapExactIn",
+            args: [
+              {
+                currency0: pk.currency0,
+                currency1: pk.currency1,
+                fee: pk.fee,
+                tickSpacing: pk.tickSpacing,
+                hooks: pk.hooks,
+              },
+              v4ZeroForOne,
+              amountInRaw,
+              minOutRaw,
+              address,
+            ],
+            value: payToken.isNative ? amountInRaw : 0n,
+            chainId: SPOT_CHAIN_ID,
+          }),
+        );
+
+        if (receipt?.status === "success") {
+          setHistory((prev) => [
+            {
+              id: `fill-${receipt.transactionHash.slice(-8)}`,
+              pair: market.pair,
+              side,
+              payText: `${formatTokenBalance(amountInRaw, payToken.decimals)} ${payToken.symbol}`,
+              receiveText: `~${formatTokenBalance(quotedOutRaw, receiveToken.decimals)} ${receiveToken.symbol}`,
+              routeLabel: "Inktus v4",
+              txHash: receipt.transactionHash,
+              time: nowStr,
+            },
+            ...prev,
+          ]);
+          setAmountInput("");
+          setBottomTab("history");
+          refreshWalletState();
+        }
+        return;
       }
-      setBottomTab("history");
-      toast.success(
-        `Order filled: ${side.toUpperCase()} ${parsedAmount.toFixed(market.sizeDecimals)} ${market.base} @ $${fmtPrice(effectivePrice, market.priceDecimals)}`,
+
+      // Path B: Ink Mainnet Spot & Ink DEX swap via verified LiFiDiamond aggregator
+      if (!payToken.isNative && (payAllowance ?? 0n) < amountInRaw) {
+        if (
+          lifiQuoteQuery.data &&
+          lifiQuoteQuery.data.approvalAddress.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase()
+        ) {
+          toast.error("Approval target verification failed. Order cancelled.");
+          return;
+        }
+        setStepLabel(`Approving ${payToken.symbol}…`);
+        const appReceipt = await runTx(`Approve ${payToken.symbol}`, () =>
+          writeContractAsync({
+            address: payToken.address,
+            abi: erc20Abi,
+            functionName: "approve",
+            args: [LIFI_DIAMOND_INK, amountInRaw],
+            chainId: SPOT_CHAIN_ID,
+          }),
+        );
+        if (appReceipt?.status !== "success") return;
+        await refetchPayAllowance();
+      }
+
+      setStepLabel("Refreshing route…");
+      let freshQuote: ExternalSwapQuote;
+      try {
+        freshQuote = await fetchExternalSwapQuote({
+          chainId: SPOT_CHAIN_ID,
+          fromToken: payToken.address,
+          toToken: receiveToken.address,
+          fromAmount: amountInRaw,
+          slippageBps,
+          fromAddress: address,
+          fresh: true,
+          scope: quoteScope,
+        });
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to refresh swap route.");
+        return;
+      }
+
+      // Client-side defense-in-depth router, approval, token, and ETH value verification
+      let txValue: bigint;
+      try {
+        txValue = BigInt(freshQuote.tx.value || "0");
+      } catch {
+        toast.error("Invalid transaction value returned by quote provider.");
+        return;
+      }
+
+      const expectedValue = payToken.isNative ? amountInRaw : 0n;
+      if (
+        freshQuote.tx.to.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase() ||
+        freshQuote.approvalAddress.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase() ||
+        freshQuote.fromToken.toLowerCase() !== payToken.address.toLowerCase() ||
+        freshQuote.toToken.toLowerCase() !== receiveToken.address.toLowerCase() ||
+        freshQuote.fromAmount !== amountInRaw.toString() ||
+        !freshQuote.tx.data.startsWith("0x") ||
+        freshQuote.tx.data.length <= 10 ||
+        txValue !== expectedValue
+      ) {
+        toast.error("Router verification failed. Order cancelled for safety.");
+        return;
+      }
+
+      const actionLabel = `${side === "buy" ? "Buy" : "Sell"} ${market.base}`;
+      setStepLabel(`${actionLabel}…`);
+      const receipt = await runTx(`${actionLabel} (${payToken.symbol} → ${receiveToken.symbol})`, () =>
+        sendTransactionAsync({
+          to: LIFI_DIAMOND_INK,
+          data: freshQuote.tx.data,
+          value: txValue,
+          chainId: SPOT_CHAIN_ID,
+        }),
       );
-    } else {
-      setOpenOrders((prev) => [newOrder, ...prev]);
-      setBottomTab("open");
-      toast.success(
-        `Limit order placed: ${side.toUpperCase()} ${parsedAmount.toFixed(market.sizeDecimals)} ${market.base} @ $${fmtPrice(effectivePrice, market.priceDecimals)}`,
-      );
+
+      if (receipt?.status === "success") {
+        let freshOutBig = quotedOutRaw;
+        try {
+          freshOutBig = BigInt(freshQuote.toAmount);
+        } catch {
+          // keep preview out
+        }
+        setHistory((prev) => [
+          {
+            id: `fill-${receipt.transactionHash.slice(-8)}`,
+            pair: market.pair,
+            side,
+            payText: `${formatTokenBalance(amountInRaw, payToken.decimals)} ${payToken.symbol}`,
+            receiveText: `~${formatTokenBalance(freshOutBig, receiveToken.decimals)} ${receiveToken.symbol}`,
+            routeLabel: `LI.FI · ${freshQuote.toolName}`,
+            txHash: receipt.transactionHash,
+            time: nowStr,
+          },
+          ...prev,
+        ]);
+        setAmountInput("");
+        setBottomTab("history");
+        refreshWalletState();
+      }
+    } catch {
+      // handled by useTxToast / wallet rejection
+    } finally {
+      setStepLabel(null);
     }
-    setAmountInput("");
   };
 
-  const cancelOrder = (id: string) => {
-    const found = openOrders.find((o) => o.id === id);
-    setOpenOrders((prev) => prev.filter((o) => o.id !== id));
-    if (found) {
-      setHistory((prev) => [{ ...found, status: "Cancelled" }, ...prev]);
-      toast.message(`Cancelled ${found.pair} limit order`);
+  // Real wallet balances table rows for the bottom Balances tab
+  const walletBalanceRows = useMemo(() => {
+    const rows: Array<{
+      id: string;
+      symbol: string;
+      name: string;
+      address: Address;
+      decimals: number;
+      decimalsReady: boolean;
+      logo?: string;
+      logoPadded?: boolean;
+      balanceRaw: bigint | undefined;
+      usdPrice: number | null;
+      marketIdToTrade?: string;
+    }> = [
+      {
+        id: "usdc",
+        symbol: "USDC",
+        name: "USD Coin",
+        address: USDC_INK,
+        decimals: 6,
+        decimalsReady: true,
+        logo: "/pairs/usdc.png",
+        balanceRaw: balanceByAddr.get(USDC_INK.toLowerCase()),
+        usdPrice: 1,
+      },
+      {
+        id: "usdt0",
+        symbol: "USDT0",
+        name: "Tether USD0",
+        address: USDT0_INK,
+        decimals: 6,
+        decimalsReady: true,
+        logo: "/pairs/usdt0.jpg",
+        balanceRaw: balanceByAddr.get(USDT0_INK.toLowerCase()),
+        usdPrice: 1,
+      },
+      {
+        id: "usdg",
+        symbol: "USDG",
+        name: "Global Dollar",
+        address: USDG_INK,
+        decimals: 6,
+        decimalsReady: true,
+        logo: "/pairs/usdg.png",
+        balanceRaw: balanceByAddr.get(USDG_INK.toLowerCase()),
+        usdPrice: 1,
+      },
+      {
+        id: "weth",
+        symbol: "WETH",
+        name: "Wrapped Ether",
+        address: WETH_INK,
+        decimals: 18,
+        decimalsReady: true,
+        logo: "/pairs/eth.png",
+        logoPadded: true,
+        balanceRaw: balanceByAddr.get(WETH_INK.toLowerCase()),
+        usdPrice: getLivePrice("ETH")?.price ?? null,
+      },
+    ];
+
+    for (const s of spots) {
+      const addr = CORE_SPOT_BASE_ADDRESS[s.id];
+      if (!addr) continue;
+      const low = addr.toLowerCase();
+      const isNative = low === zeroAddress;
+      const dec = isNative ? 18 : decimalsByAddr.get(low);
+      rows.push({
+        id: s.id,
+        symbol: s.base,
+        name: s.name,
+        address: addr,
+        decimals: dec ?? 18,
+        decimalsReady: isNative || dec !== undefined,
+        logo: s.logo,
+        logoPadded: s.logoPadded,
+        balanceRaw: balanceByAddr.get(low),
+        usdPrice: s.price,
+        marketIdToTrade: s.id,
+      });
     }
-  };
+
+    // Also include active Ink DEX base/quote tokens if they aren't already in the core table
+    const seenAddrs = new Set(rows.map((r) => r.address.toLowerCase()));
+    if (market.isExternalDex && baseToken && !seenAddrs.has(baseToken.address.toLowerCase())) {
+      rows.unshift({
+        id: `dex-base-${baseToken.address.toLowerCase()}`,
+        symbol: baseToken.symbol,
+        name: market.dexPair?.baseName || baseToken.symbol,
+        address: baseToken.address,
+        decimals: baseToken.decimals,
+        decimalsReady: baseToken.decimalsReady,
+        logo: market.logo,
+        logoPadded: market.logoPadded,
+        balanceRaw: balanceByAddr.get(baseToken.address.toLowerCase()),
+        usdPrice: market.price,
+        marketIdToTrade: market.id,
+      });
+      seenAddrs.add(baseToken.address.toLowerCase());
+    }
+    if (market.isExternalDex && quoteToken && !seenAddrs.has(quoteToken.address.toLowerCase())) {
+      rows.unshift({
+        id: `dex-quote-${quoteToken.address.toLowerCase()}`,
+        symbol: quoteToken.symbol,
+        name: quoteToken.symbol,
+        address: quoteToken.address,
+        decimals: quoteToken.decimals,
+        decimalsReady: quoteToken.decimalsReady,
+        balanceRaw: balanceByAddr.get(quoteToken.address.toLowerCase()),
+        usdPrice: getLivePrice(quoteToken.symbol)?.price ?? null,
+      });
+    }
+
+    // Sort non-zero balances to the top when wallet is connected
+    if (isConnected) {
+      rows.sort((a, b) => {
+        const aNonZero = (a.balanceRaw ?? 0n) > 0n ? 1 : 0;
+        const bNonZero = (b.balanceRaw ?? 0n) > 0n ? 1 : 0;
+        return bNonZero - aNonZero;
+      });
+    }
+
+    return rows;
+  }, [spots, balanceByAddr, decimalsByAddr, getLivePrice, market, baseToken, quoteToken, isConnected]);
 
   const isUp = (market.change24h ?? 0) >= 0;
   const activeFeedOffline = !market.isExternalDex && feedStatus === "offline";
   const activeFeedDelayed = market.isExternalDex
     ? !dexIsLive
     : feedStatus === "delayed" || feedStatus === "partial";
+
+  const pending = stepLabel !== null;
+  const routeDisplayLabel = isV4Route
+    ? "Inktus v4 (Uniswap v4)"
+    : lifiQuoteQuery.data
+      ? `LI.FI · ${lifiQuoteQuery.data.toolName}`
+      : "LI.FI · Ink DEX";
+
+  const uniswapFallbackUrl =
+    payToken && receiveToken
+      ? buildUniswapSwapUrl(
+          { address: payToken.address, isNative: payToken.isNative },
+          { address: receiveToken.address, isNative: receiveToken.isNative },
+        )
+      : null;
+
+  // Compute primary submit CTA text & enabled state for Market orders
+  let marketCtaLabel = `${side === "buy" ? "Buy" : "Sell"} ${market.base} (Market)`;
+  let marketCtaDisabled = false;
+  let marketCtaVariant: "buy" | "sell" | "connect" | "switch" = side;
+
+  if (!isConnected) {
+    marketCtaLabel = "Connect Wallet";
+    marketCtaVariant = "connect";
+    marketCtaDisabled = false;
+  } else if (wrongSpotNetwork) {
+    marketCtaLabel = isSwitchingNetwork ? "Switching to Ink Mainnet…" : "Switch to Ink Mainnet (57073)";
+    marketCtaVariant = "switch";
+    marketCtaDisabled = isSwitchingNetwork;
+  } else if (pending) {
+    marketCtaLabel = stepLabel;
+    marketCtaDisabled = true;
+  } else if (!decimalsReady) {
+    marketCtaLabel = "Loading token metadata…";
+    marketCtaDisabled = true;
+  } else if (!amountInRaw || amountInRaw <= 0n) {
+    marketCtaLabel = `Enter ${payToken?.symbol ?? "amount"}`;
+    marketCtaDisabled = true;
+  } else if (insufficientBalance) {
+    marketCtaLabel = `Insufficient ${payToken?.symbol ?? ""} balance`;
+    marketCtaDisabled = true;
+  } else if (isQuoting) {
+    marketCtaLabel = "Fetching live quote…";
+    marketCtaDisabled = true;
+  } else if (quoteErrorMsg || !quotedOutRaw || quotedOutRaw <= 0n) {
+    marketCtaLabel = "No route available";
+    marketCtaDisabled = true;
+  } else if (needsApproval) {
+    marketCtaLabel = `Approve ${payToken?.symbol} & ${side === "buy" ? "Buy" : "Sell"} ${market.base}`;
+    marketCtaDisabled = false;
+  }
 
   return (
     <div className="space-y-4 pb-6">
@@ -480,7 +1206,10 @@ export default function SpotPage() {
                     )}
                   </div>
                   <div className="flex items-center justify-between border-t border-line bg-panel-2/60 px-3 py-1.5 text-[10px] text-fg-subtle">
-                    <span>Ink Mainnet DEX · Sorted by {dexSort === "liquidity" ? "Liquidity" : dexSort === "change" ? "24h %" : "24h Vol"}</span>
+                    <span>
+                      Ink Mainnet DEX · Sorted by{" "}
+                      {dexSort === "liquidity" ? "Liquidity" : dexSort === "change" ? "24h %" : "24h Vol"}
+                    </span>
                     <div className="inline-flex items-center gap-2">
                       <span className="inline-flex items-center gap-1 font-semibold text-fg-muted">
                         <span
@@ -612,7 +1341,7 @@ export default function SpotPage() {
                 href="/swap"
                 className="rounded-full border border-line bg-panel px-2.5 py-1 text-[11px] font-semibold text-fg transition hover:border-slate-300 hover:bg-panel-2 dark:hover:border-white/[0.22]"
               >
-                On-Chain Swap →
+                Swap →
               </Link>
             </div>
           </div>
@@ -676,15 +1405,9 @@ export default function SpotPage() {
               {/* Asks */}
               <div className="space-y-0.5">
                 {orderbook.asks.map((lvl, idx) => (
-                  <button
+                  <div
                     key={`ask-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      setOrderType("limit");
-                      setPriceInput(lvl.price.toFixed(market.priceDecimals));
-                    }}
-                    title="Click to set limit price"
-                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left transition hover:bg-panel-2 cursor-pointer"
+                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left"
                   >
                     <span
                       aria-hidden="true"
@@ -700,13 +1423,17 @@ export default function SpotPage() {
                     <span className="relative z-10 text-right text-fg-subtle">
                       {lvl.total.toFixed(2)}
                     </span>
-                  </button>
+                  </div>
                 ))}
               </div>
 
               {/* Mid Spread Bar */}
               <div className="my-2 flex items-center justify-between rounded-lg border border-line/70 bg-panel-2/70 px-2.5 py-1.5">
-                <span className={`text-sm font-extrabold ${market.price === null ? "text-fg-subtle" : isUp ? "text-up" : "text-down"}`}>
+                <span
+                  className={`text-sm font-extrabold ${
+                    market.price === null ? "text-fg-subtle" : isUp ? "text-up" : "text-down"
+                  }`}
+                >
                   {market.price !== null ? `$${fmtPrice(market.price, market.priceDecimals)}` : "—"}
                 </span>
                 <span className="text-[11px] text-fg-subtle">
@@ -717,15 +1444,9 @@ export default function SpotPage() {
               {/* Bids */}
               <div className="space-y-0.5">
                 {orderbook.bids.map((lvl, idx) => (
-                  <button
+                  <div
                     key={`bid-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      setOrderType("limit");
-                      setPriceInput(lvl.price.toFixed(market.priceDecimals));
-                    }}
-                    title="Click to set limit price"
-                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left transition hover:bg-panel-2 cursor-pointer"
+                    className="relative grid w-full grid-cols-3 items-center overflow-hidden rounded px-1.5 py-1 text-left"
                   >
                     <span
                       aria-hidden="true"
@@ -741,7 +1462,7 @@ export default function SpotPage() {
                     <span className="relative z-10 text-right text-fg-subtle">
                       {lvl.total.toFixed(2)}
                     </span>
-                  </button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -767,7 +1488,7 @@ export default function SpotPage() {
           )}
         </div>
 
-        {/* Right: Buy / Sell Order Form */}
+        {/* Right: On-Chain Market Buy / Sell Order Form */}
         <form
           onSubmit={handleSubmitOrder}
           className="flex flex-col justify-between rounded-2xl border border-line bg-panel p-4 xl:col-span-3"
@@ -799,218 +1520,352 @@ export default function SpotPage() {
               </button>
             </div>
 
-            {/* Limit / Market Tabs */}
+            {/* Market / Limit (Coming Soon) Tabs */}
             <div className="flex items-center justify-between border-b border-line/70 pb-2 text-xs font-semibold">
               <div className="flex items-center gap-3">
-                {(["limit", "market"] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setOrderType(t)}
-                    className={`capitalize transition cursor-pointer ${
-                      orderType === t
-                        ? "text-ink-600 dark:text-ink-300 font-bold"
-                        : "text-fg-subtle hover:text-fg"
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
-              <span className="font-mono text-[11px] text-fg-subtle">Avail: {availableDisplay}</span>
-            </div>
-
-            {/* Price Input */}
-            <div>
-              <label className="mb-1 flex items-center justify-between text-xs font-medium text-fg-muted">
-                <span>Price ({market.quote})</span>
-                {orderType === "limit" && (
-                  <button
-                    type="button"
-                    disabled={market.price === null}
-                    onClick={() => {
-                      if (market.price !== null) {
-                        setPriceInput(market.price.toFixed(market.priceDecimals));
-                      }
-                    }}
-                    className="font-mono text-[11px] font-semibold text-ink-600 hover:underline disabled:opacity-40 dark:text-ink-300 cursor-pointer"
-                  >
-                    Mid
-                  </button>
-                )}
-              </label>
-              <div className="relative">
-                <input
-                  inputMode="decimal"
-                  disabled={orderType === "market"}
-                  value={orderType === "market" ? "Market Price" : priceInput}
-                  onChange={(e) => setPriceInput(e.target.value.replace(/[^0-9.]/g, ""))}
-                  className="input h-10 pr-14 font-mono text-sm font-semibold disabled:opacity-70"
-                />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs text-fg-subtle">
-                  {market.quote}
-                </span>
-              </div>
-            </div>
-
-            {/* Amount Input */}
-            <div>
-              <label className="mb-1 block text-xs font-medium text-fg-muted">
-                Amount ({market.base})
-              </label>
-              <div className="relative">
-                <input
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  value={amountInput}
-                  onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9.]/g, ""))}
-                  className="input h-10 pr-16 font-mono text-sm font-semibold"
-                />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs text-fg-subtle">
-                  {market.base}
-                </span>
-              </div>
-            </div>
-
-            {/* Quick % Chips */}
-            <div className="grid grid-cols-4 gap-1.5">
-              {([25, 50, 75, 100] as const).map((pct) => (
                 <button
-                  key={pct}
                   type="button"
-                  onClick={() => applyPct(pct)}
-                  className="rounded-lg border border-line bg-panel-2 py-1.5 font-mono text-xs font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
+                  onClick={() => setOrderType("market")}
+                  className={`transition cursor-pointer ${
+                    orderType === "market"
+                      ? "font-bold text-ink-600 dark:text-ink-300"
+                      : "text-fg-subtle hover:text-fg"
+                  }`}
                 >
-                  {pct}%
+                  Market
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setOrderType("limit")}
+                  className={`inline-flex items-center gap-1 transition cursor-pointer ${
+                    orderType === "limit"
+                      ? "font-bold text-fg"
+                      : "text-fg-subtle hover:text-fg"
+                  }`}
+                >
+                  Limit
+                  <span className="rounded border border-line bg-panel-2 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-fg-subtle">
+                    Soon
+                  </span>
+                </button>
+              </div>
+              <span className="truncate font-mono text-[11px] text-fg-subtle">
+                Avail: {availableDisplay}
+              </span>
             </div>
 
-            {/* Summary Breakdown */}
-            <div className="space-y-1.5 rounded-xl border border-line/70 bg-panel-2/50 p-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-fg-muted">Order Total</span>
-                <span className="font-mono tabular-nums font-bold text-fg">${fmtPrice(orderTotalUsd, 2)}</span>
+            {/* Wrong Network Prompt Banner */}
+            {wrongSpotNetwork && orderType === "market" && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                Connected to chain #{walletChainId}. Switch to <b>Ink Mainnet (57073)</b> to execute Spot trades.
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-fg-muted">Est. Fee (0.05%)</span>
-                <span className="font-mono tabular-nums text-fg-muted">${fmtPrice(estFeeUsd, 2)}</span>
+            )}
+
+            {orderType === "limit" ? (
+              /* Limit Order Coming Soon Panel (no fake local order submission) */
+              <div className="space-y-3 rounded-xl border border-dashed border-line bg-panel-2/40 p-4 text-center">
+                <div className="inline-flex items-center rounded-full border border-line bg-panel px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
+                  Limit Orders · Coming Soon
+                </div>
+                <p className="text-xs leading-relaxed text-fg-muted">
+                  On-chain limit orders require our upcoming Ink L2 orderbook settlement integration. Use{" "}
+                  <strong className="text-fg">Market</strong> orders to execute real on-chain swaps right now.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setOrderType("market")}
+                  className="inline-flex items-center justify-center rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-semibold text-fg transition hover:border-slate-300 hover:bg-panel-2 dark:hover:border-white/[0.2] cursor-pointer"
+                >
+                  Switch to Market Order
+                </button>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-fg-muted">Settlement</span>
-                <span className="font-mono text-fg-subtle">Ink L2</span>
-              </div>
-            </div>
+            ) : (
+              /* Real On-Chain Market Order Inputs */
+              <>
+                <div>
+                  <label className="mb-1 flex items-center justify-between text-xs font-medium text-fg-muted">
+                    <span>
+                      {side === "buy"
+                        ? `Spend (${payToken?.symbol ?? market.quote})`
+                        : `Sell Amount (${payToken?.symbol ?? market.base})`}
+                    </span>
+                    <span className="font-mono text-[10px] text-fg-subtle">Market Execution</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      value={amountInput}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9.]/g, "");
+                        if ((raw.match(/\./g) ?? []).length <= 1) setAmountInput(raw);
+                      }}
+                      className="input h-10 pr-16 font-mono tabular-nums text-sm font-semibold"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs text-fg-subtle">
+                      {payToken?.symbol ?? (side === "buy" ? market.quote : market.base)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Quick Wallet Balance % Chips */}
+                <div className="grid grid-cols-4 gap-1.5">
+                  {([25, 50, 75, 100] as const).map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      disabled={!isConnected || !payToken?.decimalsReady || !payBalance || payBalance <= 0n}
+                      onClick={() => applyPct(pct)}
+                      className="rounded-lg border border-line bg-panel-2 py-1.5 font-mono text-xs font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+
+                {/* Live Quote & Execution Breakdown */}
+                <div className="space-y-1.5 rounded-xl border border-line/70 bg-panel-2/50 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-fg-muted">Est. Receive</span>
+                    <span className="font-mono tabular-nums font-bold text-fg">
+                      {isQuoting ? (
+                        <span className="text-fg-subtle">Quoting…</span>
+                      ) : quotedOutRaw !== undefined && receiveToken?.decimalsReady ? (
+                        `~${formatTokenBalance(quotedOutRaw, receiveToken.decimals)} ${receiveToken.symbol}`
+                      ) : (
+                        "—"
+                      )}
+                    </span>
+                  </div>
+
+                  {!isV4Route && lifiQuoteQuery.data?.toAmountUSD && !lifiQuoteQuery.isError && debouncedIn > 0n && (
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-fg-subtle">Est. Value</span>
+                      <span className="font-mono tabular-nums text-fg-muted">
+                        {formatUsdString(lifiQuoteQuery.data.toAmountUSD) ?? "—"}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-fg-muted">Min. Received</span>
+                    <span className="font-mono tabular-nums text-fg-muted">
+                      {minOutRaw > 0n && receiveToken?.decimalsReady
+                        ? `${formatTokenBalance(minOutRaw, receiveToken.decimals)} ${receiveToken.symbol}`
+                        : "—"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-fg-muted">Slippage</span>
+                    <div className="inline-flex items-center gap-1">
+                      {SLIPPAGE_PRESETS.map((bps) => (
+                        <button
+                          key={bps}
+                          type="button"
+                          onClick={() => setSlippageBps(bps)}
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer ${
+                            slippageBps === bps
+                              ? "bg-slate-900 text-white dark:bg-white dark:text-[#07060A]"
+                              : "border border-line bg-panel text-fg-subtle hover:text-fg"
+                          }`}
+                        >
+                          {(bps / 100).toFixed(bps === 50 ? 1 : 0)}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-fg-muted">Route</span>
+                    <span className="truncate font-mono text-[11px] text-fg-subtle">{routeDisplayLabel}</span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-fg-muted">Network</span>
+                    <span className="font-mono text-[11px] text-fg-subtle">Ink Mainnet (57073)</span>
+                  </div>
+                </div>
+
+                {/* Quote Error + Uniswap Fallback Link */}
+                {quoteErrorMsg && (
+                  <div className="space-y-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-700 dark:text-rose-200">
+                    <div>{quoteErrorMsg}</div>
+                    {uniswapFallbackUrl && (
+                      <a
+                        href={uniswapFallbackUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold underline hover:opacity-80"
+                      >
+                        Swap on Uniswap ↗
+                      </a>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
-          <button
-            type="submit"
-            className={`mt-4 w-full rounded-xl py-3 text-sm font-bold transition cursor-pointer ${
-              side === "buy"
-                ? "bg-emerald-600 text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-[#07060A] dark:hover:bg-emerald-400"
-                : "bg-rose-600 text-white hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400"
-            }`}
-          >
-            {side === "buy" ? `Buy ${market.base}` : `Sell ${market.base}`} ({orderType === "market" ? "Market" : "Limit"})
-          </button>
+          {orderType === "limit" ? (
+            <button
+              type="button"
+              disabled
+              className="mt-4 w-full cursor-not-allowed rounded-xl border border-line bg-panel-2 py-3 text-sm font-bold text-fg-subtle opacity-70"
+            >
+              Limit Orders Coming Soon
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={marketCtaDisabled}
+              className={`mt-4 w-full rounded-xl py-3 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer ${
+                marketCtaVariant === "connect"
+                  ? "bg-[#0F172A] text-white hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90"
+                  : marketCtaVariant === "switch"
+                    ? "bg-amber-500 text-[#07060A] hover:bg-amber-400"
+                    : marketCtaVariant === "buy"
+                      ? "bg-emerald-600 text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-[#07060A] dark:hover:bg-emerald-400"
+                      : "bg-rose-600 text-white hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400"
+              }`}
+            >
+              {marketCtaLabel}
+            </button>
+          )}
         </form>
       </div>
 
-      {/* Bottom Orders & Balances Panel */}
+      {/* Bottom Balances, On-Chain Fills & Open Orders Panel */}
       <div className="overflow-hidden rounded-2xl border border-line bg-panel">
-        <div className="flex flex-wrap items-center gap-1 border-b border-line px-4 py-2.5">
-          {(
-            [
-              { id: "open", label: `Open Orders (${openOrders.length})` },
-              { id: "history", label: `Order History (${history.length})` },
-              { id: "balances", label: "Balances" },
-            ] as const
-          ).map((t) => (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { id: "balances", label: "Wallet Balances" },
+                { id: "history", label: `Order History (${history.length})` },
+                { id: "open", label: "Open Orders (Soon)" },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setBottomTab(t.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                  bottomTab === t.id
+                    ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
+                    : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {isConnected && (
             <button
-              key={t.id}
               type="button"
-              onClick={() => setBottomTab(t.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                bottomTab === t.id
-                  ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
-                  : "text-fg-muted hover:text-fg"
-              }`}
+              onClick={refreshWalletState}
+              className="text-xs font-semibold text-fg-muted transition hover:text-fg cursor-pointer"
             >
-              {t.label}
+              Refresh balances
             </button>
-          ))}
+          )}
         </div>
 
         <div className="overflow-x-auto">
           {bottomTab === "balances" ? (
-            <table className="w-full min-w-[540px] text-left text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-line/70 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                  <th className="px-4 py-2.5">Asset</th>
-                  <th className="px-3 py-2.5 text-right">Available</th>
-                  <th className="px-3 py-2.5 text-right">Est. Value (USD)</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line/60 font-mono tabular-nums">
-                <tr>
-                  <td className="px-4 py-2.5 font-sans font-bold text-fg">USDC</td>
-                  <td className="px-3 py-2.5 text-right text-fg">{fmtPrice(usdcBalance, 2)}</td>
-                  <td className="px-3 py-2.5 text-right text-fg-muted">${fmtPrice(usdcBalance, 2)}</td>
-                  <td className="px-4 py-2.5 text-right font-sans text-xs text-fg-subtle">Quote collateral</td>
-                </tr>
-                {spots.slice(0, 4).map((m) => {
-                  const bal = baseBalances[m.id] ?? m.mockBaseBalance;
-                  return (
-                    <tr key={m.id}>
-                      <td className="px-4 py-2.5 font-sans">
-                        <div className="flex items-center gap-2 font-bold text-fg">
-                          <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={20} />
-                          {m.base}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-fg">
-                        {bal.toFixed(m.sizeDecimals)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-fg-muted">
-                        {m.price !== null ? `$${fmtPrice(bal * m.price, 2)}` : "—"}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-sans">
-                        <button
-                          type="button"
-                          onClick={() => setMarketId(m.id)}
-                          className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
-                        >
-                          Trade
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            !isConnected ? (
+              <div className="flex flex-col items-center justify-center gap-3 px-4 py-10 text-center">
+                <p className="text-sm text-fg-muted">
+                  Connect your wallet to view live Ink Mainnet (57073) token balances and execute Market orders.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => openConnectModal?.()}
+                  className="rounded-full bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90 cursor-pointer"
+                >
+                  Connect Wallet
+                </button>
+              </div>
+            ) : (
+              <table className="w-full min-w-[540px] text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-line/70 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                    <th className="px-4 py-2.5">Asset</th>
+                    <th className="px-3 py-2.5 text-right">Wallet Balance</th>
+                    <th className="px-3 py-2.5 text-right">Est. Value (USD)</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line/60 font-mono tabular-nums">
+                  {walletBalanceRows.map((row) => {
+                    const humanBal =
+                      row.balanceRaw !== undefined && row.decimalsReady
+                        ? Number(formatUnits(row.balanceRaw, row.decimals))
+                        : null;
+                    const estUsd =
+                      humanBal !== null && row.usdPrice !== null ? humanBal * row.usdPrice : null;
+                    return (
+                      <tr key={row.id} className="hover:bg-panel-2/50">
+                        <td className="px-4 py-2.5 font-sans">
+                          <div className="flex items-center gap-2">
+                            <PairLogo logo={row.logo} symbol={row.symbol} padded={row.logoPadded} size={20} />
+                            <div>
+                              <span className="font-bold text-fg">{row.symbol}</span>
+                              <span className="ml-2 text-xs text-fg-subtle">{row.name}</span>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right text-fg">
+                          {row.decimalsReady ? formatTokenBalance(row.balanceRaw, row.decimals) : "—"}
+                        </td>
+                        <td className="px-3 py-2.5 text-right text-fg-muted">
+                          {estUsd !== null ? `$${fmtPrice(estUsd, 2)}` : "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-sans">
+                          {row.marketIdToTrade ? (
+                            <button
+                              type="button"
+                              onClick={() => setMarketId(row.marketIdToTrade!)}
+                              className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
+                            >
+                              Trade
+                            </button>
+                          ) : (
+                            <span className="text-xs text-fg-subtle">Quote asset</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )
+          ) : bottomTab === "open" ? (
+            <div className="px-4 py-9 text-center text-sm text-fg-subtle">
+              On-chain limit orders are coming soon. Market Buy/Sell orders settle directly on Ink Mainnet (57073).
+            </div>
           ) : (
             <table className="w-full min-w-[640px] text-left text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-line/70 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
                   <th className="px-4 py-2.5">Pair</th>
-                  <th className="px-3 py-2.5">Side / Type</th>
-                  <th className="px-3 py-2.5 text-right">Price</th>
-                  <th className="px-3 py-2.5 text-right">Amount</th>
-                  <th className="px-3 py-2.5 text-right">Total</th>
-                  <th className="px-3 py-2.5 text-right">Status</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
+                  <th className="px-3 py-2.5">Side</th>
+                  <th className="px-3 py-2.5 text-right">Paid</th>
+                  <th className="px-3 py-2.5 text-right">Received</th>
+                  <th className="px-3 py-2.5">Route</th>
+                  <th className="px-3 py-2.5 text-right">Tx</th>
+                  <th className="px-4 py-2.5 text-right">Time</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line/60 font-mono tabular-nums">
-                {(bottomTab === "open" ? openOrders : history).length === 0 ? (
+                {history.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center font-sans text-sm text-fg-subtle">
-                      No {bottomTab === "open" ? "open orders" : "order history"} yet.
+                      No confirmed on-chain Spot orders in this session yet.
                     </td>
                   </tr>
                 ) : (
-                  (bottomTab === "open" ? openOrders : history).map((o) => (
+                  history.map((o) => (
                     <tr key={o.id} className="hover:bg-panel-2/60">
                       <td className="px-4 py-2.5 font-sans font-bold text-fg">{o.pair}</td>
                       <td className="px-3 py-2.5 font-sans">
@@ -1023,30 +1878,22 @@ export default function SpotPage() {
                         >
                           {o.side}
                         </span>
-                        <span className="ml-1.5 text-xs capitalize text-fg-subtle">{o.type}</span>
+                        <span className="ml-1.5 text-xs text-fg-subtle">Market</span>
                       </td>
-                      <td className="px-3 py-2.5 text-right text-fg">${fmtPrice(o.price, 2)}</td>
-                      <td className="px-3 py-2.5 text-right text-fg">{o.amount}</td>
-                      <td className="px-3 py-2.5 text-right text-fg-muted">
-                        ${fmtPrice(o.price * o.amount, 2)}
+                      <td className="px-3 py-2.5 text-right text-fg">{o.payText}</td>
+                      <td className="px-3 py-2.5 text-right text-fg">{o.receiveText}</td>
+                      <td className="px-3 py-2.5 font-sans text-xs text-fg-muted">{o.routeLabel}</td>
+                      <td className="px-3 py-2.5 text-right">
+                        <a
+                          href={explorerTx(SPOT_CHAIN_ID, o.txHash)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300"
+                        >
+                          {shortAddress(o.txHash, 4)} ↗
+                        </a>
                       </td>
-                      <td className="px-3 py-2.5 text-right font-sans text-xs text-fg-muted">
-                        {o.status}
-                        {o.status === "Open" && o.filledPct > 0 ? ` (${o.filledPct}%)` : ""}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-sans">
-                        {o.status === "Open" ? (
-                          <button
-                            type="button"
-                            onClick={() => cancelOrder(o.id)}
-                            className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-semibold text-fg-muted transition hover:border-rose-500/50 hover:text-down cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        ) : (
-                          <span className="font-mono text-xs text-fg-subtle">{o.time}</span>
-                        )}
-                      </td>
+                      <td className="px-4 py-2.5 text-right text-xs text-fg-subtle">{o.time}</td>
                     </tr>
                   ))
                 )}
