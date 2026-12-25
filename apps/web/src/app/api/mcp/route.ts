@@ -400,10 +400,10 @@ async function lookupTokenInternal(
  * ========================================================================== */
 async function toolListInkTokens(args: Record<string, unknown>): Promise<ToolCallOutcome> {
   const sourceFilter = asOptionalString(args.sourceFilter, "sourceFilter") || "all";
-  const allowedFilters = new Set(["all", "core", "dex", "Hookit", "Krakt", "Ink DEX"]);
+  const allowedFilters = new Set(["all", "core", "dex", "Sentry", "Hookit", "Krakt", "Ink DEX"]);
   if (!allowedFilters.has(sourceFilter)) {
     throw new InvalidParamsError(
-      'Parameter "sourceFilter" must be one of: all, core, dex, Hookit, Krakt, Ink DEX.',
+      'Parameter "sourceFilter" must be one of: all, core, dex, Sentry, Hookit, Krakt, Ink DEX.',
     );
   }
 
@@ -464,7 +464,12 @@ async function toolListInkTokens(args: Record<string, unknown>): Promise<ToolCal
     ? rawDexPairs
         .filter((p) => {
           const tag = p.sourceTag ?? "Ink DEX";
-          if (sourceFilter === "Hookit" || sourceFilter === "Krakt" || sourceFilter === "Ink DEX") {
+          if (
+            sourceFilter === "Sentry" ||
+            sourceFilter === "Hookit" ||
+            sourceFilter === "Krakt" ||
+            sourceFilter === "Ink DEX"
+          ) {
             if (tag !== sourceFilter) return false;
           }
           if (!search) return true;

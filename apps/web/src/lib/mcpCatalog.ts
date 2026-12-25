@@ -42,8 +42,8 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
     name: "list_ink_tokens",
     category: "read",
     badge: "Read-only",
-    description:
-      "Returns core Ink Mainnet (57073) tokens (ETH, USDC, USDT0, USDG, xStocks, kBTC, kHYPE) and trending graduated Ink DEX tokens (Hookit, Krakt, Ink DEX) with live USD price, 24h volume, liquidity, and sourceTag.",
+      description:
+      "Returns core Ink Mainnet (57073) tokens (ETH, USDC, USDT0, USDG, xStocks, kBTC, kHYPE) and trending graduated Ink DEX tokens (Sentry, Hookit, Krakt, Ink DEX) with live USD price, 24h volume, liquidity, and sourceTag.",
     inputSchema: {
       type: "object",
       properties: {
@@ -51,7 +51,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           description:
             "Optional filter by token group or launchpad origin.",
-          enum: ["all", "core", "dex", "Hookit", "Krakt", "Ink DEX"],
+          enum: ["all", "core", "dex", "Sentry", "Hookit", "Krakt", "Ink DEX"],
           default: "all",
         },
         search: {
