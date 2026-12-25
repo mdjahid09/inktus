@@ -79,8 +79,38 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="relative bg-surface font-sans text-fg antialiased selection:bg-[#8B7CFF]/25 selection:text-fg">
-        {/* Subtle low-opacity architectural ruled grid backdrop */}
-        <div aria-hidden="true" className="ink-grid-bg pointer-events-none fixed inset-0 -z-10" />
+        {/* Editorial hairline grid + faint flowing Inktus contour wave backdrop */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+        >
+          <div className="ink-grid-bg absolute inset-0" />
+          <svg
+            viewBox="0 0 1440 900"
+            preserveAspectRatio="xMidYMid slice"
+            fill="none"
+            className="ink-contour-bg absolute inset-0 h-full w-full"
+          >
+            {/* Top-right flowing contour ribbon */}
+            <g stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" vectorEffect="non-scaling-stroke">
+              <path d="M 690 -40 C 835 115, 1005 160, 1175 125 C 1305 98, 1390 155, 1500 265" />
+              <path d="M 745 -50 C 885 100, 1045 142, 1210 106 C 1335 78, 1412 135, 1515 235" />
+              <path d="M 800 -60 C 935 84, 1085 124, 1245 86 C 1365 58, 1435 114, 1530 205" />
+              <path d="M 855 -70 C 985 68, 1125 106, 1280 66 C 1395 38, 1458 92, 1545 175" />
+              <path d="M 910 -80 C 1035 52, 1165 88, 1315 46 C 1425 18, 1480 70, 1560 145" />
+              <path d="M 980 260 C 1110 215, 1250 250, 1365 340 C 1430 392, 1475 450, 1520 515" />
+              <path d="M 1035 225 C 1155 185, 1285 218, 1395 305 C 1452 350, 1492 405, 1535 465" />
+            </g>
+
+            {/* Outer bottom-left balancing contour arc */}
+            <g stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" vectorEffect="non-scaling-stroke">
+              <path d="M -70 555 C 85 580, 195 665, 295 775 C 355 840, 425 892, 525 935" />
+              <path d="M -70 598 C 75 622, 178 702, 270 802 C 326 862, 390 910, 480 950" />
+              <path d="M -70 640 C 65 664, 160 738, 244 828 C 296 884, 355 928, 435 964" />
+              <path d="M -70 682 C 55 706, 142 774, 218 854 C 266 906, 320 946, 390 978" />
+            </g>
+          </svg>
+        </div>
 
         <Providers>
           <Header />

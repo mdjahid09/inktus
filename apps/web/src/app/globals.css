@@ -114,14 +114,14 @@ body {
   background-color: #161619;
 }
 
-/* Subtle architectural ruled grid texture (~3.5% opacity, softly faded) */
+/* Subtle editorial hairline grid texture (48px spacing, softly faded toward outer edges) */
 .ink-grid-bg {
   background-image:
-    linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
+    linear-gradient(to right, rgba(15, 17, 23, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 17, 23, 0.04) 1px, transparent 1px);
   background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse 88% 76% at 50% 22%, #000 40%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 88% 76% at 50% 22%, #000 40%, transparent 100%);
+  mask-image: radial-gradient(ellipse 92% 82% at 50% 24%, #000 42%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 92% 82% at 50% 24%, #000 42%, transparent 100%);
 }
 
 .dark .ink-grid-bg {
@@ -129,8 +129,19 @@ body {
     linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
   background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse 88% 76% at 50% 22%, #000 40%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 88% 76% at 50% 22%, #000 40%, transparent 100%);
+  mask-image: radial-gradient(ellipse 92% 82% at 50% 24%, #000 42%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 92% 82% at 50% 24%, #000 42%, transparent 100%);
+}
+
+/* Faint flowing editorial contour wave lines (zero glow, strict low opacity) */
+.ink-contour-bg {
+  color: #6d5ce7;
+  opacity: 0.055;
+}
+
+.dark .ink-contour-bg {
+  color: #9b8cff;
+  opacity: 0.065;
 }
 
 @layer base {
