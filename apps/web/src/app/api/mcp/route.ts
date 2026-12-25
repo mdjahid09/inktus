@@ -17,7 +17,7 @@ import { GET as getPricesHandler, type LivePricesResponse } from "@/app/api/pric
 import { GET as getSwapQuoteHandler } from "@/app/api/swap-quote/route";
 import { isHiddenToken } from "@/config/tokenBadges";
 import { inkMainnetV4Deployment } from "@/contracts/v4/inkMainnetDeployment";
-import type { DexTokensResponse, TokenLookupResult } from "@/lib/dexTokens";
+import { resolveDexSymbolLogo, type DexTokensResponse, type TokenLookupResult } from "@/lib/dexTokens";
 import {
   buildUniswapSwapUrl,
   EXTERNAL_SWAP_CHAIN_ID,
@@ -444,6 +444,7 @@ async function toolListInkTokens(args: Record<string, unknown>): Promise<ToolCal
           t.category === "Stablecoin"
             ? 0
             : livePrices[t.priceKey]?.change24h ?? null;
+        const logoMeta = resolveDexSymbolLogo(t.symbol);
         return {
           symbol: t.symbol,
           name: t.name,
@@ -452,8 +453,11 @@ async function toolListInkTokens(args: Record<string, unknown>): Promise<ToolCal
           isNative: t.isNative,
           category: t.category,
           sourceTag: "Core Ink" as const,
+          logoUrl: logoMeta.logo ?? null,
+          logoPadded: Boolean(logoMeta.padded),
           priceUsd,
           change24h,
+          marketCapUsd: null,
           hasDexPool: true,
         };
       })
@@ -494,10 +498,15 @@ async function toolListInkTokens(args: Record<string, unknown>): Promise<ToolCal
           pairAddress: p.pairAddress,
           dexName: p.dexName,
           sourceTag: p.sourceTag ?? "Ink DEX",
+          venueTag: p.venueTag ?? null,
+          logoUrl: p.logo ?? null,
+          logoPadded: Boolean(p.logoPadded),
           priceUsd: p.priceUsd > 0 ? p.priceUsd : null,
           change24h: p.priceUsd > 0 ? p.change24h : null,
           volume24hUsd: p.volume24hUsd > 0 ? p.volume24hUsd : null,
           liquidityUsd: p.liquidityUsd > 0 ? p.liquidityUsd : null,
+          marketCapUsd: p.marketCapUsd ?? p.fdvUsd ?? null,
+          fdvUsd: p.fdvUsd ?? null,
           hasDexPool: true,
           explorerUrl: p.explorerUrl,
         }))
@@ -545,10 +554,14 @@ async function toolLookupToken(args: Record<string, unknown>): Promise<ToolCallO
         symbol: "ETH",
         decimals: 18,
         sourceTag: "Core Ink",
+        logoUrl: "/pairs/eth.png",
+        logoPadded: true,
         hasDexPool: true,
         graduated: true,
         priceUsd: eth?.price ?? null,
         change24h: eth?.change24h ?? null,
+        marketCapUsd: null,
+        fdvUsd: null,
         explorerUrl: "https://explorer.inkonchain.com",
         source: "native",
       },
@@ -577,7 +590,10 @@ async function toolLookupToken(args: Record<string, unknown>): Promise<ToolCallO
       name: t.name,
       symbol: t.symbol,
       decimals: t.decimals,
+      logoUrl: t.logo ?? null,
+      logoPadded: Boolean(t.logoPadded),
       sourceTag: t.sourceTag,
+      venueTag: t.venueTag ?? null,
       hasDexPool: t.hasDexPool,
       graduated: t.graduated,
       ...(t.hasDexPool
@@ -587,6 +603,7 @@ async function toolLookupToken(args: Record<string, unknown>): Promise<ToolCallO
       change24h: t.change24h,
       volume24hUsd: t.volume24hUsd,
       liquidityUsd: t.liquidityUsd,
+      marketCapUsd: t.marketCapUsd ?? t.fdvUsd ?? null,
       fdvUsd: t.fdvUsd ?? null,
       dexName: t.dexName ?? null,
       pairAddress: t.pairAddress ?? null,
@@ -673,6 +690,8 @@ interface ResolvedSwapToken {
   isNative: boolean;
   hasDexPool: boolean;
   sourceTag: string;
+  logoUrl?: string | null;
+  logoPadded?: boolean;
 }
 
 async function resolveSwapToken(
@@ -684,6 +703,7 @@ async function resolveSwapToken(
 > {
   const bySymbol = CORE_BY_SYMBOL.get(input.toLowerCase());
   if (bySymbol) {
+    const logoMeta = resolveDexSymbolLogo(bySymbol.symbol);
     return {
       ok: true,
       token: {
@@ -694,6 +714,8 @@ async function resolveSwapToken(
         isNative: bySymbol.isNative,
         hasDexPool: true,
         sourceTag: "Core Ink",
+        logoUrl: logoMeta.logo ?? null,
+        logoPadded: Boolean(logoMeta.padded),
       },
     };
   }
@@ -715,6 +737,7 @@ async function resolveSwapToken(
 
   const byCoreAddr = CORE_BY_ADDRESS.get(checksum.toLowerCase());
   if (byCoreAddr) {
+    const logoMeta = resolveDexSymbolLogo(byCoreAddr.symbol);
     return {
       ok: true,
       token: {
@@ -725,6 +748,8 @@ async function resolveSwapToken(
         isNative: byCoreAddr.isNative,
         hasDexPool: true,
         sourceTag: "Core Ink",
+        logoUrl: logoMeta.logo ?? null,
+        logoPadded: Boolean(logoMeta.padded),
       },
     };
   }
@@ -749,6 +774,8 @@ async function resolveSwapToken(
       isNative: false,
       hasDexPool: t.hasDexPool,
       sourceTag: t.sourceTag,
+      logoUrl: t.logo ?? null,
+      logoPadded: Boolean(t.logoPadded),
     },
   };
 }
@@ -932,6 +959,7 @@ async function toolPrepareSwap(args: Record<string, unknown>): Promise<ToolCallO
         : "Unsigned Ink Mainnet (57073) swap transaction prepared. Sign and broadcast with your own wallet.",
       chainId: INK_CHAIN_ID,
       network: "Ink Mainnet",
+      preparedFor: userAddress ?? null,
       quote: {
         provider: quote.provider,
         routeTool: quote.toolName,
@@ -940,12 +968,16 @@ async function toolPrepareSwap(args: Record<string, unknown>): Promise<ToolCallO
           symbol: tokenIn.symbol,
           decimals: tokenIn.decimals,
           sourceTag: tokenIn.sourceTag,
+          logoUrl: tokenIn.logoUrl ?? null,
+          logoPadded: Boolean(tokenIn.logoPadded),
         },
         tokenOut: {
           address: tokenOut.address,
           symbol: tokenOut.symbol,
           decimals: tokenOut.decimals,
           sourceTag: tokenOut.sourceTag,
+          logoUrl: tokenOut.logoUrl ?? null,
+          logoPadded: Boolean(tokenOut.logoPadded),
         },
         amountInRaw: amountInWei.toString(),
         amountInFormatted: formatUnits(amountInWei, tokenIn.decimals),

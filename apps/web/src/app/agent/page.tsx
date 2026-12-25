@@ -2,16 +2,47 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAccount } from "wagmi";
+import { useConnectModal } from "@rainbow-me/rainbowkit";
+import { toast } from "sonner";
+import {
+  useAccount,
+  useChainId,
+  usePublicClient,
+  useSendTransaction,
+  useSwitchChain,
+} from "wagmi";
+import {
+  encodeFunctionData,
+  getAddress,
+  isAddress,
+  parseAbi,
+  zeroAddress,
+  type Address,
+  type Hash,
+  type Hex,
+} from "viem";
 import { InktusLogo } from "@/components/InktusLogo";
 import { McpConfigModal } from "@/components/McpConfigModal";
 import { PairLogo } from "@/components/PairLogo";
-import { SpotSourceBadge } from "@/components/SpotMarketExplorerModal";
+import { SpotSourceBadge, SpotVenueBadge } from "@/components/SpotMarketExplorerModal";
 import type { AgentCardType, AgentChatResponse } from "@/app/api/agent-chat/route";
-import { SENTRY_TOKEN_ADDRESS, type DexTokenSourceTag } from "@/lib/dexTokens";
-import { shortAddress } from "@/lib/format";
+import { explorerTx, inkMainnet } from "@/lib/chains";
+import {
+  SENTRY_TOKEN_ADDRESS,
+  type DexTokenSourceTag,
+  type DexTokenVenueTag,
+} from "@/lib/dexTokens";
+import { fetchExternalSwapQuote, LIFI_DIAMOND_INK } from "@/lib/externalSwap";
+import { formatSmall, shortAddress } from "@/lib/format";
 import { MCP_PRINCIPLE } from "@/lib/mcpCatalog";
 import { fmtCompactUsd, fmtPrice } from "@/lib/showcaseMarkets";
+
+const INK_MAINNET_ID = inkMainnet.id; // 57073
+
+const ERC20_APPROVAL_ABI = parseAbi([
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function approve(address spender, uint256 value) returns (bool)",
+]);
 
 interface ChatMessage {
   id: string;
@@ -54,6 +85,63 @@ function pricePrecision(p: number): number {
   if (p >= 1) return 4;
   if (p >= 0.01) return 5;
   return 6;
+}
+
+function formatCardPrice(price: number | null): string {
+  if (price === null || !Number.isFinite(price) || price <= 0) return "—";
+  if (price < 0.001) return `$${formatSmall(price, 4)}`;
+  return `$${fmtPrice(price, pricePrecision(price))}`;
+}
+
+function isSafeLogoSrc(src: string): boolean {
+  return src.startsWith("/") || /^https:\/\//i.test(src);
+}
+
+/**
+ * Renders the live remote/local token image (`<img src={logoUrl} />`) inside a circular badge
+ * with a clean `onError` fallback to built-in SVG brand logos or crisp initials.
+ */
+function AgentTokenAvatar({
+  logoUrl,
+  symbol,
+  padded,
+  size = 28,
+}: {
+  logoUrl?: string | null;
+  symbol: string;
+  padded?: boolean;
+  size?: number;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [logoUrl]);
+
+  const cleanUrl = (logoUrl ?? "").trim();
+  if (cleanUrl && isSafeLogoSrc(cleanUrl) && !imgFailed) {
+    return (
+      <span
+        style={{ width: size, height: size }}
+        className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-line bg-panel ${
+          padded ? "p-1" : ""
+        }`}
+      >
+        <img
+          src={cleanUrl}
+          alt={symbol}
+          width={size}
+          height={size}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className={padded ? "h-full w-full object-contain" : "h-full w-full object-cover"}
+        />
+      </span>
+    );
+  }
+
+  return <PairLogo symbol={symbol} size={size} />;
 }
 
 export default function AgentPage() {
@@ -377,32 +465,52 @@ function InkTokensCard({ data }: { data: Record<string, unknown> }) {
       <div className="divide-y divide-line/60">
         {rows.map((row, idx) => {
           const symbol = asString(row.symbol);
+          const address = asString(row.address);
           const pair = asString(row.pair) || symbol;
+          const logoUrl = asString(row.logoUrl) || null;
+          const logoPadded = Boolean(row.logoPadded);
           const priceUsd = asNumber(row.priceUsd);
           const change24h = asNumber(row.change24h);
           const liq = asNumber(row.liquidityUsd);
+          const mcap = asNumber(row.marketCapUsd) ?? asNumber(row.fdvUsd);
           const sourceTag = asString(row.sourceTag) as DexTokenSourceTag | "";
+          const venueTag = asString(row.venueTag) as DexTokenVenueTag | "";
           const isValidBadge =
             sourceTag === "Sentry" ||
             sourceTag === "Hookit" ||
             sourceTag === "Krakt" ||
             sourceTag === "Ink DEX";
+          const validVenue: DexTokenVenueTag | undefined =
+            venueTag === "Uniswap" || venueTag === "InkyPump" ? venueTag : undefined;
+
+          const discoverHref =
+            address && isAddress(address)
+              ? `/spot?token=${encodeURIComponent(address)}`
+              : `/spot?token=${encodeURIComponent(symbol)}`;
 
           return (
             <div
-              key={`${asString(row.address)}-${idx}`}
+              key={`${address}-${idx}`}
               className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
             >
               <div className="flex min-w-0 items-center gap-2.5">
-                <PairLogo symbol={symbol} size={24} />
+                <AgentTokenAvatar
+                  logoUrl={logoUrl}
+                  symbol={symbol}
+                  padded={logoPadded}
+                  size={26}
+                />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="truncate font-bold text-fg">{pair}</span>
                     {isValidBadge && <SpotSourceBadge tag={sourceTag} />}
+                    {validVenue && <SpotVenueBadge venue={validVenue} />}
                   </div>
                   <div className="truncate text-[11px] text-fg-subtle">
                     {showingDex
-                      ? `${asString(row.dexName) || "Ink DEX"}${liq ? ` · Liq ${fmtCompactUsd(liq)}` : ""}`
+                      ? `${mcap ? `MC ${fmtCompactUsd(mcap)}` : asString(row.dexName) || "Ink DEX"}${
+                          liq ? ` · Liq ${fmtCompactUsd(liq)}` : ""
+                        }`
                       : asString(row.name)}
                   </div>
                 </div>
@@ -410,9 +518,7 @@ function InkTokensCard({ data }: { data: Record<string, unknown> }) {
 
               <div className="flex shrink-0 items-center gap-3">
                 <div className="text-right font-mono tabular-nums">
-                  <div className="font-semibold text-fg">
-                    {priceUsd !== null ? `$${fmtPrice(priceUsd, pricePrecision(priceUsd))}` : "—"}
-                  </div>
+                  <div className="font-semibold text-fg">{formatCardPrice(priceUsd)}</div>
                   {change24h !== null && (
                     <div className={change24h >= 0 ? "text-[11px] text-up" : "text-[11px] text-down"}>
                       {change24h >= 0 ? "+" : ""}
@@ -421,10 +527,10 @@ function InkTokensCard({ data }: { data: Record<string, unknown> }) {
                   )}
                 </div>
                 <Link
-                  href={`/spot?market=${encodeURIComponent(symbol)}`}
+                  href={discoverHref}
                   className="rounded-lg border border-line bg-panel px-2.5 py-1 text-[11px] font-semibold text-fg transition hover:border-slate-300 dark:hover:border-white/[0.2]"
                 >
-                  Spot
+                  Trade
                 </Link>
               </div>
             </div>
@@ -439,29 +545,52 @@ function TokenLookupCard({ data }: { data: Record<string, unknown> }) {
   const symbol = asString(data.symbol) || "TOKEN";
   const name = asString(data.name) || symbol;
   const address = asString(data.address);
+  const logoUrl = asString(data.logoUrl) || null;
+  const logoPadded = Boolean(data.logoPadded);
   const hasDexPool = Boolean(data.hasDexPool);
   const priceUsd = asNumber(data.priceUsd);
   const change24h = asNumber(data.change24h);
+  const marketCapUsd = asNumber(data.marketCapUsd) ?? asNumber(data.fdvUsd);
   const liquidityUsd = asNumber(data.liquidityUsd);
   const volume24hUsd = asNumber(data.volume24hUsd);
   const explorerUrl = asString(data.explorerUrl);
   const sourceTag = asString(data.sourceTag) as DexTokenSourceTag | "";
+  const venueTag = asString(data.venueTag) as DexTokenVenueTag | "";
   const isValidBadge =
     sourceTag === "Sentry" ||
     sourceTag === "Hookit" ||
     sourceTag === "Krakt" ||
     sourceTag === "Ink DEX";
+  const validVenue: DexTokenVenueTag | undefined =
+    venueTag === "Uniswap" || venueTag === "InkyPump" ? venueTag : undefined;
+
+  const discoverHref = address
+    ? `/spot?token=${encodeURIComponent(address)}`
+    : `/spot?token=${encodeURIComponent(symbol)}`;
+  const swapHref = address
+    ? `/swap?outputCurrency=${encodeURIComponent(address)}`
+    : "/swap";
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-panel-2/55 p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <PairLogo symbol={symbol} size={28} />
+        <div className="flex min-w-0 items-center gap-3">
+          <AgentTokenAvatar
+            logoUrl={logoUrl}
+            symbol={symbol}
+            padded={logoPadded}
+            size={34}
+          />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-sm font-bold text-fg">{symbol}</span>
               {isValidBadge && <SpotSourceBadge tag={sourceTag} />}
-              {!hasDexPool && (
+              {validVenue && <SpotVenueBadge venue={validVenue} />}
+              {hasDexPool ? (
+                <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  Graduated
+                </span>
+              ) : (
                 <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                   Ungraduated
                 </span>
@@ -475,9 +604,7 @@ function TokenLookupCard({ data }: { data: Record<string, unknown> }) {
 
         {priceUsd !== null && (
           <div className="text-right font-mono tabular-nums">
-            <div className="text-sm font-bold text-fg">
-              ${fmtPrice(priceUsd, pricePrecision(priceUsd))}
-            </div>
+            <div className="text-sm font-bold text-fg">{formatCardPrice(priceUsd)}</div>
             {change24h !== null && (
               <div className={change24h >= 0 ? "text-up" : "text-down"}>
                 {change24h >= 0 ? "+" : ""}
@@ -489,7 +616,13 @@ function TokenLookupCard({ data }: { data: Record<string, unknown> }) {
       </div>
 
       {hasDexPool ? (
-        <div className="grid grid-cols-3 gap-2 rounded-lg border border-line/70 bg-panel p-2.5 font-mono tabular-nums">
+        <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-line/70 bg-panel p-3 font-mono tabular-nums sm:grid-cols-4">
+          <div>
+            <div className="text-[10px] text-fg-subtle">MCAP</div>
+            <div className="font-semibold text-fg">
+              {marketCapUsd !== null ? fmtCompactUsd(marketCapUsd) : "—"}
+            </div>
+          </div>
           <div>
             <div className="text-[10px] text-fg-subtle">LIQUIDITY</div>
             <div className="font-semibold text-fg">{fmtCompactUsd(liquidityUsd)}</div>
@@ -500,7 +633,9 @@ function TokenLookupCard({ data }: { data: Record<string, unknown> }) {
           </div>
           <div>
             <div className="text-[10px] text-fg-subtle">VENUE</div>
-            <div className="truncate font-semibold text-fg">{asString(data.dexName) || "Ink DEX"}</div>
+            <div className="truncate font-semibold text-fg">
+              {asString(data.dexName) || "Ink DEX"}
+            </div>
           </div>
         </div>
       ) : (
@@ -522,22 +657,22 @@ function TokenLookupCard({ data }: { data: Record<string, unknown> }) {
         ) : (
           <span />
         )}
-        {hasDexPool && (
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={discoverHref}
+            className="rounded-lg border border-line bg-panel px-3 py-1.5 font-semibold text-fg transition hover:border-slate-300 dark:hover:border-white/[0.2]"
+          >
+            Open in Discover
+          </Link>
+          {hasDexPool && (
             <Link
-              href={`/spot?market=${encodeURIComponent(symbol)}`}
-              className="rounded-lg border border-line bg-panel px-2.5 py-1.5 font-semibold text-fg transition hover:border-slate-300 dark:hover:border-white/[0.2]"
-            >
-              Open Spot
-            </Link>
-            <Link
-              href="/swap"
+              href={swapHref}
               className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#161619] dark:hover:bg-white/90"
             >
-              Review in Wallet →
+              Swap Token →
             </Link>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
@@ -593,9 +728,7 @@ function PerpMarketsCard({ data }: { data: Record<string, unknown> }) {
 
               <div className="flex shrink-0 items-center gap-3">
                 <div className="text-right font-mono tabular-nums">
-                  <div className="font-semibold text-fg">
-                    {markPrice !== null ? `$${fmtPrice(markPrice, pricePrecision(markPrice))}` : "—"}
-                  </div>
+                  <div className="font-semibold text-fg">{formatCardPrice(markPrice)}</div>
                   {change !== null && (
                     <div className={change >= 0 ? "text-[11px] text-up" : "text-[11px] text-down"}>
                       {change >= 0 ? "+" : ""}
@@ -621,12 +754,38 @@ function PerpMarketsCard({ data }: { data: Record<string, unknown> }) {
 function SwapPreviewCard({ data }: { data: Record<string, unknown> }) {
   const [showRaw, setShowRaw] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [txStage, setTxStage] = useState<string | null>(null);
+  const [txHash, setTxHash] = useState<Hash | null>(null);
+  const [txError, setTxError] = useState<string | null>(null);
+
+  const { address, isConnected } = useAccount();
+  const activeChainId = useChainId();
+  const { openConnectModal } = useConnectModal();
+  const { switchChainAsync, isPending: isSwitching } = useSwitchChain();
+  const { sendTransactionAsync } = useSendTransaction();
+  const inkClient = usePublicClient({ chainId: INK_MAINNET_ID });
 
   const quote = (data.quote ?? {}) as Record<string, unknown>;
   const tokenIn = (quote.tokenIn ?? {}) as Record<string, unknown>;
   const tokenOut = (quote.tokenOut ?? {}) as Record<string, unknown>;
   const unsignedTx = (data.unsignedTransaction ?? {}) as Record<string, unknown>;
   const approval = (data.approval ?? {}) as Record<string, unknown>;
+  const preparedFor = asString(data.preparedFor);
+
+  const tokenInAddr = asString(tokenIn.address);
+  const tokenOutAddr = asString(tokenOut.address);
+  const tokenInSym = asString(tokenIn.symbol);
+  const tokenOutSym = asString(tokenOut.symbol);
+  const amountInRawStr = asString(quote.amountInRaw);
+  const slippageBps = asNumber(quote.slippageBps) ?? 100;
+  const isPreview = Boolean(quote.isPreview);
+
+  const wrongChain = isConnected && activeChainId !== INK_MAINNET_ID;
+
+  const swapFallbackHref =
+    isAddress(tokenInAddr) && isAddress(tokenOutAddr)
+      ? `/swap?from=${encodeURIComponent(tokenInAddr)}&to=${encodeURIComponent(tokenOutAddr)}`
+      : "/swap";
 
   const copyPayload = async () => {
     try {
@@ -637,6 +796,161 @@ function SwapPreviewCard({ data }: { data: Record<string, unknown> }) {
       // ignore
     }
   };
+
+  const handleReviewInWallet = async () => {
+    setTxError(null);
+
+    if (!isConnected || !address) {
+      openConnectModal?.();
+      return;
+    }
+
+    if (activeChainId !== INK_MAINNET_ID) {
+      try {
+        setTxStage("Switching to Ink Mainnet…");
+        await switchChainAsync({ chainId: INK_MAINNET_ID });
+      } catch {
+        setTxError("Please switch your wallet to Ink Mainnet (57073) to review this transaction.");
+      } finally {
+        setTxStage(null);
+      }
+      return;
+    }
+
+    if (!isAddress(tokenInAddr) || !isAddress(tokenOutAddr) || !amountInRawStr) {
+      setTxError("Missing token or amount metadata in swap payload.");
+      return;
+    }
+
+    let amountInBig: bigint;
+    try {
+      amountInBig = BigInt(amountInRawStr);
+      if (amountInBig <= 0n) throw new Error("non-positive");
+    } catch {
+      setTxError("Invalid swap input amount.");
+      return;
+    }
+
+    const fromTokenChecksum = getAddress(tokenInAddr);
+    const toTokenChecksum = getAddress(tokenOutAddr);
+    const isNativeIn = fromTokenChecksum.toLowerCase() === zeroAddress;
+
+    try {
+      // 1. Check ERC-20 allowance and request approval first if paying with a non-native token
+      if (!isNativeIn) {
+        let currentAllowance = 0n;
+        if (inkClient) {
+          try {
+            currentAllowance = await inkClient.readContract({
+              address: fromTokenChecksum,
+              abi: ERC20_APPROVAL_ABI,
+              functionName: "allowance",
+              args: [address, LIFI_DIAMOND_INK],
+            });
+          } catch {
+            currentAllowance = 0n;
+          }
+        }
+
+        if (currentAllowance < amountInBig) {
+          setTxStage(`Approve ${tokenInSym} in wallet…`);
+          const approveData = encodeFunctionData({
+            abi: ERC20_APPROVAL_ABI,
+            functionName: "approve",
+            args: [LIFI_DIAMOND_INK, amountInBig],
+          });
+          const approveHash = await sendTransactionAsync({
+            to: fromTokenChecksum,
+            data: approveData,
+            value: 0n,
+            chainId: INK_MAINNET_ID,
+          });
+          toast.info(`Approval submitted for ${tokenInSym}…`);
+          if (inkClient) {
+            setTxStage(`Confirming ${tokenInSym} approval…`);
+            await inkClient.waitForTransactionReceipt({ hash: approveHash });
+          }
+        }
+      }
+
+      // 2. Ensure calldata is bound to the user's connected wallet address (never send preview/dEaD calldata)
+      let targetTo = asString(unsignedTx.to);
+      let targetData = asString(unsignedTx.data);
+      let targetValueStr = asString(unsignedTx.value) || "0";
+
+      const needsRecipientRefresh =
+        isPreview ||
+        !preparedFor ||
+        preparedFor.toLowerCase() !== address.toLowerCase() ||
+        !targetTo ||
+        !targetData;
+
+      if (needsRecipientRefresh) {
+        setTxStage("Building fresh calldata…");
+        const fresh = await fetchExternalSwapQuote({
+          chainId: INK_MAINNET_ID,
+          fromToken: fromTokenChecksum,
+          toToken: toTokenChecksum,
+          fromAmount: amountInBig,
+          slippageBps,
+          fromAddress: address,
+          fresh: true,
+          scope: "dex",
+        });
+        targetTo = fresh.tx.to;
+        targetData = fresh.tx.data;
+        targetValueStr = fresh.tx.value || "0";
+      }
+
+      // Defense-in-depth router & value verification before prompting user's wallet
+      let txValue: bigint;
+      try {
+        txValue = BigInt(targetValueStr);
+      } catch {
+        throw new Error("Invalid transaction ETH value.");
+      }
+
+      const expectedValue = isNativeIn ? amountInBig : 0n;
+      if (
+        !isAddress(targetTo) ||
+        targetTo.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase() ||
+        !targetData.startsWith("0x") ||
+        targetData.length <= 10 ||
+        txValue !== expectedValue
+      ) {
+        throw new Error("Router verification failed. Transaction cancelled for safety.");
+      }
+
+      setTxStage("Confirm in wallet…");
+      const hash = await sendTransactionAsync({
+        to: LIFI_DIAMOND_INK,
+        data: targetData as Hex,
+        value: txValue,
+        chainId: INK_MAINNET_ID,
+      });
+
+      setTxHash(hash);
+      toast.success(`Swap submitted (${tokenInSym} → ${tokenOutSym})`);
+    } catch (err) {
+      const e = err as { shortMessage?: string; message?: string };
+      const raw = e?.shortMessage || e?.message || "Transaction cancelled or failed.";
+      const clean = /user rejected|user denied|rejected the request/i.test(raw)
+        ? "Transaction rejected in wallet."
+        : raw.slice(0, 160);
+      setTxError(clean);
+    } finally {
+      setTxStage(null);
+    }
+  };
+
+  const busy = txStage !== null || isSwitching;
+  const walletCtaLabel = txStage
+    ? txStage
+    : !isConnected
+      ? "Review in Wallet"
+      : wrongChain
+        ? "Switch to Ink (57073)"
+        : "Review in Wallet";
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-panel-2/55 p-4 text-xs">
@@ -650,30 +964,46 @@ function SwapPreviewCard({ data }: { data: Record<string, unknown> }) {
       </div>
 
       <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-line/70 bg-panel p-3 font-mono tabular-nums">
-        <div>
-          <div className="text-[10px] text-fg-subtle">PAY</div>
-          <div className="mt-0.5 text-sm font-bold text-fg">
-            {asString(quote.amountInFormatted)} {asString(tokenIn.symbol)}
-          </div>
-          {asString(quote.fromAmountUSD) && (
-            <div className="text-[11px] text-fg-subtle">
-              ≈ ${Number(quote.fromAmountUSD).toFixed(2)}
+        <div className="flex items-start gap-2.5">
+          <AgentTokenAvatar
+            logoUrl={asString(tokenIn.logoUrl) || null}
+            symbol={tokenInSym}
+            padded={Boolean(tokenIn.logoPadded)}
+            size={26}
+          />
+          <div className="min-w-0">
+            <div className="text-[10px] text-fg-subtle">PAY</div>
+            <div className="mt-0.5 truncate text-sm font-bold text-fg">
+              {asString(quote.amountInFormatted)} {tokenInSym}
             </div>
-          )}
+            {asString(quote.fromAmountUSD) && (
+              <div className="text-[11px] text-fg-subtle">
+                ≈ ${Number(quote.fromAmountUSD).toFixed(2)}
+              </div>
+            )}
+          </div>
         </div>
-        <div className="text-right">
-          <div className="text-[10px] text-fg-subtle">EST. RECEIVE</div>
-          <div className="mt-0.5 text-sm font-bold text-fg">
-            {Number(asString(quote.amountOutFormatted) || "0").toLocaleString("en-US", {
-              maximumFractionDigits: 6,
-            })}{" "}
-            {asString(tokenOut.symbol)}
-          </div>
-          {asString(quote.toAmountUSD) && (
-            <div className="text-[11px] text-fg-subtle">
-              ≈ ${Number(quote.toAmountUSD).toFixed(2)}
+        <div className="flex items-start justify-end gap-2.5 text-right">
+          <div className="min-w-0">
+            <div className="text-[10px] text-fg-subtle">EST. RECEIVE</div>
+            <div className="mt-0.5 truncate text-sm font-bold text-fg">
+              {Number(asString(quote.amountOutFormatted) || "0").toLocaleString("en-US", {
+                maximumFractionDigits: 6,
+              })}{" "}
+              {tokenOutSym}
             </div>
-          )}
+            {asString(quote.toAmountUSD) && (
+              <div className="text-[11px] text-fg-subtle">
+                ≈ ${Number(quote.toAmountUSD).toFixed(2)}
+              </div>
+            )}
+          </div>
+          <AgentTokenAvatar
+            logoUrl={asString(tokenOut.logoUrl) || null}
+            symbol={tokenOutSym}
+            padded={Boolean(tokenOut.logoPadded)}
+            size={26}
+          />
         </div>
       </div>
 
@@ -689,10 +1019,30 @@ function SwapPreviewCard({ data }: { data: Record<string, unknown> }) {
         <div className="flex justify-between gap-2">
           <span>ERC-20 approval</span>
           <span className="font-mono text-fg">
-            {approval.required ? `Required (${asString(tokenIn.symbol)})` : "Not required"}
+            {approval.required ? `Checked before swap (${tokenInSym})` : "Not required"}
           </span>
         </div>
       </div>
+
+      {txHash && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+          <span>Transaction sent from wallet</span>
+          <a
+            href={explorerTx(INK_MAINNET_ID, txHash)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono font-semibold underline"
+          >
+            {shortAddress(txHash, 5)} ↗
+          </a>
+        </div>
+      )}
+
+      {txError && (
+        <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-200">
+          {txError}
+        </div>
+      )}
 
       {showRaw && (
         <pre className="max-h-40 overflow-auto rounded-lg border border-line bg-panel p-2.5 font-mono text-[10.5px] leading-relaxed text-fg">
@@ -701,7 +1051,7 @@ function SwapPreviewCard({ data }: { data: Record<string, unknown> }) {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={() => setShowRaw((v) => !v)}
@@ -716,14 +1066,26 @@ function SwapPreviewCard({ data }: { data: Record<string, unknown> }) {
           >
             {copied ? "Copied" : "Copy JSON"}
           </button>
+          <Link
+            href={swapFallbackHref}
+            className="font-mono text-[11px] text-fg-subtle transition hover:text-fg"
+          >
+            Open /swap
+          </Link>
         </div>
 
-        <Link
-          href="/swap"
-          className="inline-flex items-center rounded-lg bg-[#0F172A] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#161619] dark:hover:bg-white/90"
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleReviewInWallet()}
+          className={`inline-flex items-center rounded-lg px-3.5 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-55 cursor-pointer ${
+            wrongChain
+              ? "bg-amber-500 text-[#161619] hover:bg-amber-400"
+              : "bg-[#0F172A] text-white hover:bg-[#1E293B] dark:bg-white dark:text-[#161619] dark:hover:bg-white/90"
+          }`}
         >
-          Review in Wallet →
-        </Link>
+          {walletCtaLabel}
+        </button>
       </div>
     </div>
   );
@@ -744,7 +1106,11 @@ function PerpOrderPreviewCard({ data }: { data: Record<string, unknown> }) {
   const copyPayload = async () => {
     try {
       await navigator.clipboard.writeText(
-        JSON.stringify({ action: data.action, nonce: data.nonce, eip712TypedData: typedData }, null, 2),
+        JSON.stringify(
+          { action: data.action, nonce: data.nonce, eip712TypedData: typedData },
+          null,
+          2,
+        ),
       );
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
@@ -759,9 +1125,7 @@ function PerpOrderPreviewCard({ data }: { data: Record<string, unknown> }) {
         <div className="flex items-center gap-2">
           <span
             className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-              isLong
-                ? "bg-emerald-500/15 text-up"
-                : "bg-rose-500/15 text-down"
+              isLong ? "bg-emerald-500/15 text-up" : "bg-rose-500/15 text-down"
             }`}
           >
             {side}
@@ -788,7 +1152,9 @@ function PerpOrderPreviewCard({ data }: { data: Record<string, unknown> }) {
         <div className="text-right">
           <div className="text-[10px] text-fg-subtle">EST. NOTIONAL</div>
           <div className="font-semibold text-fg">
-            {notional !== null ? `$${notional.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : "—"}
+            {notional !== null
+              ? `$${notional.toLocaleString("en-US", { maximumFractionDigits: 2 })}`
+              : "—"}
           </div>
         </div>
       </div>
@@ -832,7 +1198,7 @@ function PerpOrderPreviewCard({ data }: { data: Record<string, unknown> }) {
           href={`/perp?market=${encodeURIComponent(pair)}`}
           className="inline-flex items-center rounded-lg bg-[#0F172A] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#161619] dark:hover:bg-white/90"
         >
-          Review in Wallet →
+          Open in Perp Terminal →
         </Link>
       </div>
     </div>

@@ -56,6 +56,7 @@ import {
   shortAddress,
 } from "@/lib/format";
 import { getChain } from "@/lib/chains";
+import { lookupInkTokenByAddress } from "@/lib/dexTokens";
 import {
   buildUniswapSwapUrl,
   EXTERNAL_SWAP_CHAIN_ID,
@@ -301,12 +302,50 @@ function SwapContent() {
     };
   }, [slippageOpen]);
 
-  // Initialize default pair (or respect ?from=...&to=... query params) once assets hydrate
+  // Auto-resolve `?outputCurrency=0x...` or `?to=0x...` when pasting/linking an Ink Mainnet token not yet in default list
+  const requestedOutputRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (chainId !== EXTERNAL_SWAP_CHAIN_ID) return;
+    const rawOut = (searchParams.get("outputCurrency") ?? searchParams.get("to") ?? "").trim();
+    if (!isAddress(rawOut)) return;
+    const low = rawOut.toLowerCase();
+    if (low === zeroAddress || assetById.has(low) || requestedOutputRef.current === low) return;
+    requestedOutputRef.current = low;
+    const controller = new AbortController();
+    void lookupInkTokenByAddress(rawOut, controller.signal).then(({ token }) => {
+      if (controller.signal.aborted || !token) return;
+      const checksum = getAddress(token.address);
+      const imported: SwapAsset = {
+        id: checksum.toLowerCase(),
+        address: checksum,
+        symbol: token.symbol,
+        name: token.name,
+        decimals: token.decimals,
+        kind: "external",
+        isNative: false,
+        logo: token.logo,
+        logoPadded: token.logoPadded,
+        sourceTag: token.sourceTag,
+        venueTag: token.venueTag,
+        priceUsd: token.priceUsd,
+        liquidityUsd: token.liquidityUsd,
+        dexName: token.dexName,
+        hasDexPool: token.hasDexPool,
+      };
+      setImportedAssets((prev) => (prev.some((a) => a.id === imported.id) ? prev : [...prev, imported]));
+      setPayId(zeroAddress);
+      setReceiveId(imported.id);
+      initializedRef.current = true;
+    });
+    return () => controller.abort();
+  }, [chainId, searchParams, assetById]);
+
+  // Initialize default pair (or respect ?from=...&to=... / ?outputCurrency=... query params) once assets hydrate
   useEffect(() => {
     if (initializedRef.current || allAssets.length === 0) return;
 
     const fromParam = searchParams.get("from")?.toLowerCase();
-    const toParam = searchParams.get("to")?.toLowerCase();
+    const toParam = (searchParams.get("to") ?? searchParams.get("outputCurrency"))?.toLowerCase();
     const defaultCounterQuote = (excludeId: string) => {
       const quotes = allAssets.filter((a) => a.kind === "quote" && a.id !== excludeId);
       if (excludeId === zeroAddress) {
@@ -314,6 +353,13 @@ function SwapContent() {
       }
       return quotes.find((q) => q.isNative)?.id ?? quotes[0]?.id ?? "";
     };
+
+    if (!fromParam && toParam && assetById.has(toParam)) {
+      setPayId(toParam === zeroAddress ? defaultCounterQuote(zeroAddress) : zeroAddress);
+      setReceiveId(toParam);
+      initializedRef.current = true;
+      return;
+    }
 
     if (fromParam && assetById.has(fromParam)) {
       setPayId(fromParam);
