@@ -669,7 +669,32 @@ function PortfolioContent() {
       </section>
 
       {/* Tab Content */}
-      {activeTab === "activity" ? (
+      {!isConnected || !address ? (
+        <div className="mx-auto max-w-xl py-8">
+          <div className="ink-fluid-shell">
+            <div className="flex flex-col items-center gap-4 rounded-[22px] bg-panel px-6 py-12 text-center">
+              <InktusLogo size={52} />
+              <div className="space-y-1.5">
+                <h2 className="text-xl font-extrabold text-fg">
+                  {activeTab === "activity"
+                    ? "Connect wallet to view your activity"
+                    : "Connect your wallet"}
+                </h2>
+                <p className="max-w-md text-sm text-fg-muted">
+                  {activeTab === "activity"
+                    ? "Connect your wallet to see your own on-chain swaps, token activity, and fee claims on Ink Mainnet."
+                    : "Connect your wallet to view your real-time ETH & token balances, Uniswap v4 holdings, claimable hook fees, and transaction history."}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button type="button" onClick={openConnectModal} className="btn-primary px-6 py-2.5">
+                  Connect Wallet
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : activeTab === "activity" ? (
         <ActivityFeed
           tokens={tokens}
           trades={tradeList}
@@ -679,31 +704,9 @@ function PortfolioContent() {
           chainId={chainId}
           ethUsd={ethUsd}
           walletAddress={address}
+          lockedWallet={address}
           loading={tokensLoading || (tradesLoading && tradeList.length === 0)}
         />
-      ) : !isConnected || !address ? (
-        <div className="mx-auto max-w-xl py-8">
-          <div className="ink-fluid-shell">
-            <div className="flex flex-col items-center gap-4 rounded-[22px] bg-panel px-6 py-12 text-center">
-              <InktusLogo size={52} />
-              <div className="space-y-1.5">
-                <h2 className="text-xl font-extrabold text-fg">Connect your wallet</h2>
-                <p className="max-w-md text-sm text-fg-muted">
-                  Connect your wallet to view your real-time ETH &amp; wNVDAx balances, Uniswap v4 holdings, claimable hook
-                  fees, and transaction history — or browse the Global Activity feed.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                <button type="button" onClick={openConnectModal} className="btn-primary px-6 py-2.5">
-                  Connect Wallet
-                </button>
-                <button type="button" onClick={() => selectTab("activity")} className="btn-ghost px-4 py-2.5">
-                  View Global Activity
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       ) : activeTab === "transactions" ? (
         telemetry.isLoading ? (
           <div className="card h-56 animate-pulse" />

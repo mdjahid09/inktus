@@ -5,7 +5,6 @@ import { BRAND } from "@/config/brand";
 import { Providers } from "./providers";
 import { Header } from "@/components/Header";
 import { InktusLogo } from "@/components/InktusLogo";
-import { LiveActivityTicker } from "@/components/LiveActivityTicker";
 import { NetworkBanner } from "@/components/NetworkBanner";
 
 const nunito = Nunito({
@@ -66,7 +65,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#F8F9FB" },
-    { media: "(prefers-color-scheme: dark)", color: "#07060A" },
+    { media: "(prefers-color-scheme: dark)", color: "#161619" },
   ],
 };
 
@@ -79,18 +78,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="relative bg-surface font-sans text-fg antialiased selection:bg-violet-500/25 selection:text-fg">
-        {/* Soft, blurred abstract dark-violet ink-wash backdrop (Dark Mode only) */}
-        <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 hidden overflow-hidden dark:block">
-          <div className="absolute left-1/2 top-[-220px] h-[640px] w-[980px] -translate-x-1/2 rounded-full bg-[#3A1B5C]/[0.26] blur-[160px]" />
-          <div className="absolute -left-56 top-[16%] h-[520px] w-[560px] rounded-full bg-[#29133F]/[0.32] blur-[150px]" />
-          <div className="absolute -right-56 top-[8%] h-[480px] w-[540px] rounded-full bg-[#341A54]/[0.22] blur-[155px]" />
-          <div className="absolute bottom-[-240px] left-1/2 h-[420px] w-[760px] -translate-x-1/2 rounded-full bg-[#1F1033]/[0.24] blur-[150px]" />
-        </div>
+      <body className="relative bg-surface font-sans text-fg antialiased selection:bg-[#8B7CFF]/25 selection:text-fg">
+        {/* Subtle low-opacity architectural ruled grid backdrop */}
+        <div aria-hidden="true" className="ink-grid-bg pointer-events-none fixed inset-0 -z-10" />
 
         <Providers>
           <Header />
-          <LiveActivityTicker />
           <NetworkBanner />
           <main className="mx-auto w-full max-w-7xl 2xl:max-w-[1440px] overflow-x-clip px-4 pb-20 pt-4 sm:px-6">
             {children}

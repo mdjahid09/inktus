@@ -50,25 +50,25 @@
   --slider-track-fill: #0f172a;
 }
 
-/* Dark Mode (Default) — Minimal Dark Ink-Wash Palette */
+/* Dark Mode (Default) — Soft Matte Charcoal Palette */
 .dark {
   color-scheme: dark;
-  --bg-surface: #07060a;
-  --bg-panel: #0b0b0f;
-  --bg-panel-2: #121218;
+  --bg-surface: #161619;
+  --bg-panel: #1e1e22;
+  --bg-panel-2: #24242a;
   --border-line: rgba(255, 255, 255, 0.08);
-  --text-primary: #ffffff;
-  --text-secondary: #a1a0ae;
-  --text-muted: #686778;
-  --accent: #8b5cf6;
-  --accent-strong: #7c3aed;
-  --card-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  --text-primary: #f4f6fa;
+  --text-secondary: #a1a4b3;
+  --text-muted: #717484;
+  --accent: #8b7cff;
+  --accent-strong: #7c6df2;
+  --card-shadow: 0 8px 28px rgba(0, 0, 0, 0.24);
   --pnl-up: #10b981;
   --pnl-down: #f43f5e;
-  --slider-thumb-bg: #ffffff;
-  --slider-thumb-ring: #0b0b0f;
-  --slider-track-rest: rgba(255, 255, 255, 0.12);
-  --slider-track-fill: rgba(255, 255, 255, 0.85);
+  --slider-thumb-bg: #f4f6fa;
+  --slider-thumb-ring: #1e1e22;
+  --slider-track-rest: rgba(255, 255, 255, 0.14);
+  --slider-track-fill: rgba(244, 246, 250, 0.85);
 }
 
 /* Device-adaptive root typography scale */
@@ -105,20 +105,32 @@ html {
 
 body {
   background-color: var(--bg-surface);
-  background-image:
-    radial-gradient(ellipse 75% 42% at 50% -10%, rgba(124, 58, 237, 0.06), transparent 65%);
-  background-attachment: fixed;
   color: var(--text-primary);
   min-height: 100vh;
   overflow-x: clip;
 }
 
 .dark body {
-  background-color: #07060a;
+  background-color: #161619;
+}
+
+/* Subtle architectural ruled grid texture (~3.5% opacity, softly faded) */
+.ink-grid-bg {
   background-image:
-    radial-gradient(ellipse 75% 48% at 50% -12%, rgba(76, 36, 118, 0.28), transparent 65%),
-    radial-gradient(ellipse 50% 42% at 15% 18%, rgba(56, 22, 82, 0.22), transparent 62%),
-    radial-gradient(ellipse 52% 40% at 86% 14%, rgba(64, 28, 102, 0.18), transparent 62%);
+    linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 88% 76% at 50% 22%, #000 40%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 88% 76% at 50% 22%, #000 40%, transparent 100%);
+}
+
+.dark .ink-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 88% 76% at 50% 22%, #000 40%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 88% 76% at 50% 22%, #000 40%, transparent 100%);
 }
 
 @layer base {
@@ -223,7 +235,7 @@ body {
 }
 
 @utility btn-primary {
-  @apply btn bg-[#0F172A] text-white hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90;
+  @apply btn bg-[#0F172A] text-white hover:bg-[#1E293B] dark:bg-[#F4F6FA] dark:text-[#161619] dark:hover:bg-white;
 }
 
 @utility btn-ghost {
