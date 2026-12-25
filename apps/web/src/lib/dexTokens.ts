@@ -5,6 +5,213 @@ export type DexFeedSource = "geckoterminal" | "dexscreener" | "fallback";
 export type DexTokenSourceTag = "Sentry" | "Hookit" | "Krakt" | "Ink DEX";
 export type DexTokenVenueTag = "Uniswap" | "InkyPump";
 
+/** Canonical Ink Mainnet (57073) quote, stablecoin, and bridged asset addresses (lowercase). */
+export const INK_ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+export const INK_WETH_ADDRESS = "0x4200000000000000000000000000000000000006";
+export const INK_USDC_ADDRESS = "0x2d270e6886d130d724215a266106e6832161eaed";
+export const INK_USDT0_ADDRESS = "0x0200c29006150606b650577bbe7b6248f58470c1";
+export const INK_USDG_ADDRESS = "0xe343167631d89b6ffc58b88d6b7fb0228795491d";
+
+export const INK_CANONICAL_ETH_ADDRESSES = new Set<string>([
+  INK_ZERO_ADDRESS,
+  INK_WETH_ADDRESS,
+]);
+
+export const INK_CANONICAL_STABLE_ADDRESSES = new Set<string>([
+  INK_USDC_ADDRESS,
+  INK_USDT0_ADDRESS,
+  INK_USDG_ADDRESS,
+]);
+
+export const INK_CANONICAL_QUOTE_ADDRESSES = new Set<string>([
+  INK_ZERO_ADDRESS,
+  INK_WETH_ADDRESS,
+  INK_USDC_ADDRESS,
+  INK_USDT0_ADDRESS,
+  INK_USDG_ADDRESS,
+]);
+
+export const INK_CANONICAL_BRIDGED_ADDRESSES = new Set<string>([
+  INK_ZERO_ADDRESS,
+  INK_WETH_ADDRESS,
+  INK_USDC_ADDRESS,
+  INK_USDT0_ADDRESS,
+  INK_USDG_ADDRESS,
+  "0x73e0c0d45e048d25fc26fa3159b0aa04bfa4db98", // kBTC
+  "0xad09cd20e513e4d8cb78036f77ab9afde8555929", // kHYPE
+  "0xe7e553cd128f0011777323a0b44a7b96ea1cb540", // wSPYx
+  "0xa8ddb5cd96b5222afe198316e9a57caa642850d5", // wNVDAx
+  "0xc3fdbe3a68ee5de461d30415a8165cf9aefe1171", // wTSLAx
+  "0x943bf64d566c32a2bcd41ac92fb63c111cc9de8f", // wAAPLx
+  "0x8e2eed8b8b5e13ea7bf38e50d7821d2c57309072", // wSPCXx
+  "0xb724964f0671bc623338f73f5b1581001c69c842", // wPLTRx
+  "0x6010324e4c19a7d6c6d0d508194816ef4f0565d7", // wNFLXx
+]);
+
+const ETH_FALLBACK_MIN_USD = 100;
+const ETH_FALLBACK_MAX_USD = 50_000;
+const STABLE_PEG_MIN_USD = 0.85;
+const STABLE_PEG_MAX_USD = 1.15;
+const ETH_DEVIATION_TOLERANCE = 0.25;
+const MAX_BRIDGED_MCAP_USD = 5_000_000_000_000; // $5T hard ceiling
+const MAX_NATIVE_MCAP_USD = 2_000_000_000; // $2B ceiling for single-chain Ink DEX token
+const MAX_NATIVE_MCAP_TO_LIQ = 250;
+const MIN_NATIVE_MCAP_TO_LIQ = 0.25;
+const ONCHAIN_SUPPLY_MCAP_TOLERANCE = 1.15; // allow 15% snapshot drift, reject inflated stale supply
+
+export function isCanonicalInkEth(address?: string): boolean {
+  return Boolean(address && INK_CANONICAL_ETH_ADDRESSES.has(address.toLowerCase()));
+}
+
+export function isCanonicalInkStable(address?: string): boolean {
+  return Boolean(address && INK_CANONICAL_STABLE_ADDRESSES.has(address.toLowerCase()));
+}
+
+export function isCanonicalInkQuote(address?: string): boolean {
+  return Boolean(address && INK_CANONICAL_QUOTE_ADDRESSES.has(address.toLowerCase()));
+}
+
+export function isCanonicalInkBridged(address?: string): boolean {
+  return Boolean(address && INK_CANONICAL_BRIDGED_ADDRESSES.has(address.toLowerCase()));
+}
+
+function isEthPriceSane(price: number, consensusEthUsd?: number): boolean {
+  if (!Number.isFinite(price) || price <= 0) return false;
+  if (consensusEthUsd && Number.isFinite(consensusEthUsd) && consensusEthUsd > 0) {
+    return (
+      price >= consensusEthUsd * (1 - ETH_DEVIATION_TOLERANCE) &&
+      price <= consensusEthUsd * (1 + ETH_DEVIATION_TOLERANCE)
+    );
+  }
+  return price >= ETH_FALLBACK_MIN_USD && price <= ETH_FALLBACK_MAX_USD;
+}
+
+/**
+ * Guards against inverted pools (e.g. WETH/MEME or USDC/MEME) and corrupted/outlier quote prices
+ * by verifying base/quote orientation and prices against Ink Mainnet (57073) WETH/USDC/USDT0/USDG.
+ */
+export function isValidInkPoolOrientationAndPrice(params: {
+  baseAddress?: string;
+  quoteAddress?: string;
+  priceUsd: number;
+  quotePriceUsd?: number;
+  consensusEthUsd?: number;
+}): boolean {
+  const { baseAddress, quoteAddress, priceUsd, quotePriceUsd, consensusEthUsd } = params;
+  if (!Number.isFinite(priceUsd) || priceUsd <= 0 || priceUsd > 1e9) return false;
+
+  const baseIsQuote = isCanonicalInkQuote(baseAddress);
+  const quoteIsBridgedOrQuote =
+    isCanonicalInkQuote(quoteAddress) || isCanonicalInkBridged(quoteAddress);
+
+  // Reject inverted pools where a canonical quote (WETH/ETH/USDC/USDT0/USDG) is listed as base
+  // against a non-canonical token (e.g. WETH / MEME instead of MEME / WETH).
+  if (baseIsQuote && quoteAddress && !quoteIsBridgedOrQuote) {
+    return false;
+  }
+
+  // Stablecoin peg check when base or quote is USDC / USDT0 / USDG
+  if (isCanonicalInkStable(baseAddress)) {
+    if (priceUsd < STABLE_PEG_MIN_USD || priceUsd > STABLE_PEG_MAX_USD) return false;
+  }
+  if (isCanonicalInkStable(quoteAddress) && quotePriceUsd !== undefined && quotePriceUsd > 0) {
+    if (quotePriceUsd < STABLE_PEG_MIN_USD || quotePriceUsd > STABLE_PEG_MAX_USD) return false;
+  }
+
+  // WETH / ETH price check when base or quote is ETH / WETH
+  if (isCanonicalInkEth(baseAddress)) {
+    if (!isEthPriceSane(priceUsd, consensusEthUsd)) return false;
+  }
+  if (isCanonicalInkEth(quoteAddress) && quotePriceUsd !== undefined && quotePriceUsd > 0) {
+    if (!isEthPriceSane(quotePriceUsd, consensusEthUsd)) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Sanitizes a token's USD market cap strictly without falling back to FDV:
+ * 1. Prefers verified provider `marketCap` values when sane (and <= on-chain `totalSupply * priceUsd`
+ *    within tolerance for Ink-native ERC-20s so stale/inflated provider supply figures are rejected).
+ * 2. If provider `marketCap` is missing/zero or rejected as inflated, computes from verified
+ *    Ink RPC `totalSupply() * priceUsd` only when sane against pool liquidity.
+ * 3. Returns `undefined` when no trustworthy MCAP source exists (UI displays `—`).
+ */
+export function sanitizeInkMarketCap(params: {
+  baseAddress?: string;
+  priceUsd: number;
+  liquidityUsd: number;
+  providerMarketCaps: Array<number | undefined | null>;
+  onChainSupply?: number | null;
+}): number | undefined {
+  const { baseAddress, priceUsd, liquidityUsd, providerMarketCaps, onChainSupply } = params;
+  if (!Number.isFinite(priceUsd) || priceUsd <= 0) return undefined;
+
+  const cleanProviders = providerMarketCaps.filter(
+    (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0,
+  );
+  const onChainMcap =
+    typeof onChainSupply === "number" &&
+    Number.isFinite(onChainSupply) &&
+    onChainSupply > 0 &&
+    Number.isFinite(onChainSupply * priceUsd) &&
+    onChainSupply * priceUsd > 0
+      ? onChainSupply * priceUsd
+      : undefined;
+
+  const isBridged = isCanonicalInkBridged(baseAddress);
+
+  if (isBridged) {
+    const validProvider = cleanProviders.find(
+      (mc) => mc <= MAX_BRIDGED_MCAP_USD && (liquidityUsd <= 0 || mc >= liquidityUsd * 0.1),
+    );
+    if (validProvider !== undefined) return validProvider;
+    if (
+      onChainMcap !== undefined &&
+      onChainMcap <= MAX_BRIDGED_MCAP_USD &&
+      (liquidityUsd <= 0 || onChainMcap >= liquidityUsd * MIN_NATIVE_MCAP_TO_LIQ)
+    ) {
+      return onChainMcap;
+    }
+    return undefined;
+  }
+
+  const isSaneNativeMcap = (mc: number): boolean => {
+    if (!Number.isFinite(mc) || mc <= 0 || mc > MAX_NATIVE_MCAP_USD) return false;
+    if (liquidityUsd > 0) {
+      if (mc < liquidityUsd * MIN_NATIVE_MCAP_TO_LIQ) return false;
+      if (mc > liquidityUsd * MAX_NATIVE_MCAP_TO_LIQ) return false;
+    }
+    return true;
+  };
+
+  // 1. Prefer real provider `marketCap` when sane and consistent with on-chain totalSupply ceiling
+  for (const mc of cleanProviders) {
+    if (!isSaneNativeMcap(mc)) continue;
+    if (onChainMcap !== undefined && mc > onChainMcap * ONCHAIN_SUPPLY_MCAP_TOLERANCE) {
+      // Provider marketCap exceeds 100% of verified on-chain totalSupply * priceUsd -> stale/inflated
+      continue;
+    }
+    return mc;
+  }
+
+  // 2. Fallback strictly to verified on-chain totalSupply * priceUsd when sane
+  if (onChainMcap !== undefined && isSaneNativeMcap(onChainMcap)) {
+    return onChainMcap;
+  }
+
+  // 3. No trustworthy MCAP source -> return undefined so UI renders `—`
+  return undefined;
+}
+
+/** Returns strictly the sanitized `marketCapUsd` (never falls back to `fdvUsd`). */
+export function getSanitizedMarketCapUsd(
+  market: Pick<ExtendedSpotMarket, "marketCapUsd" | "dexPair">,
+): number | null {
+  const v = market.marketCapUsd ?? market.dexPair?.marketCapUsd ?? null;
+  return v !== null && Number.isFinite(v) && v > 0 ? v : null;
+}
+
 /** Official Sentry Launchpad token ($SENTRY) on Ink Mainnet (57073). */
 export const SENTRY_TOKEN_ADDRESS = "0x33Fff28D963ecD1aF7BFcfFD271B688a137D46B8";
 /** Canonical Hookit ecosystem token ($HKT) on Ink Mainnet (57073). */
@@ -618,7 +825,7 @@ export async function lookupInkTokenByAddress(
   }
 }
 
-export function filterHiddenDexPairs(pairs: DexTokenPair[]): DexTokenPair[] {
+export function filterHiddenDexPairs<T extends DexTokenPair>(pairs: T[]): T[] {
   return pairs.filter(
     (p) =>
       !isHiddenToken({

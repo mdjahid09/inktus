@@ -7,6 +7,7 @@ import { PairLogo } from "@/components/PairLogo";
 import { SpotSourceBadge, SpotVenueBadge } from "@/components/SpotMarketExplorerModal";
 import { inkMainnet } from "@/lib/chains";
 import {
+  getSanitizedMarketCapUsd,
   HOOKIT_TOKEN_ADDRESS,
   KRAKT_TOKEN_ADDRESS,
   lookupInkTokenByAddress,
@@ -189,8 +190,7 @@ function getDiscoverMcapTier(m: ExtendedSpotMarket): 0 | 1 {
 }
 
 function getMcapValue(m: ExtendedSpotMarket): number | null {
-  const v = m.marketCapUsd ?? m.fdvUsd ?? m.dexPair?.marketCapUsd ?? m.dexPair?.fdvUsd ?? null;
-  return v !== null && Number.isFinite(v) && v > 0 ? v : null;
+  return getSanitizedMarketCapUsd(m);
 }
 
 function getVolumeValue(m: ExtendedSpotMarket): number | null {

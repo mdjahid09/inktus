@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createPublicClient, fallback, getAddress, http, isAddress, parseAbi, type Address } from "viem";
+import {
+  createPublicClient,
+  fallback,
+  formatUnits,
+  getAddress,
+  http,
+  isAddress,
+  parseAbi,
+  type Address,
+} from "viem";
 import { isHiddenToken } from "@/config/tokenBadges";
 import { inkMainnet } from "@/lib/chains";
 import {
@@ -9,7 +18,13 @@ import {
   FALLBACK_INK_DEX_PAIRS,
   filterHiddenDexPairs,
   formatDexName,
+  INK_WETH_ADDRESS,
+  INK_ZERO_ADDRESS,
+  isCanonicalInkEth,
+  isCanonicalInkStable,
+  isValidInkPoolOrientationAndPrice,
   resolveDexSymbolLogo,
+  sanitizeInkMarketCap,
   type DexTokenPair,
   type DexTokensResponse,
   type TokenLookupResult,
@@ -30,8 +45,10 @@ const MIN_ACTIVE_TXNS_24H = 3;
 const MIN_PASSIVE_LIQ_USD = 10_000;
 const MIN_GRADUATED_LOOKUP_LIQ_USD = 100;
 
-const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
-const WETH_INK_ADDRESS = "0x4200000000000000000000000000000000000006";
+const ZERO_ADDRESS = INK_ZERO_ADDRESS;
+const WETH_INK_ADDRESS = INK_WETH_ADDRESS;
+const SUPPLY_CACHE_TTL_MS = 10 * 60_000;
+const MAX_SUPPLY_CACHE_ENTRIES = 400;
 
 const CURATED_ADDRESS_SEEDS = CURATED_INK_ECOSYSTEM_SEEDS.map((s) => s.address).filter(
   (a): a is string => Boolean(a && isAddress(a)),
@@ -80,6 +97,12 @@ const ERC20_META_ABI = parseAbi([
   "function name() view returns (string)",
   "function symbol() view returns (string)",
   "function decimals() view returns (uint8)",
+  "function totalSupply() view returns (uint256)",
+]);
+
+const ERC20_SUPPLY_ABI = parseAbi([
+  "function decimals() view returns (uint8)",
+  "function totalSupply() view returns (uint256)",
 ]);
 
 const inkPublicClient = createPublicClient({
@@ -95,6 +118,23 @@ let cachedAt = 0;
 let feedInFlight: Promise<DexTokensResponse> | null = null;
 
 const addressCache = new Map<string, { data: TokenLookupResult; at: number }>();
+const onChainSupplyCache = new Map<
+  string,
+  { decimals: number; supply: number; at: number }
+>();
+
+function pruneSupplyCache() {
+  if (onChainSupplyCache.size <= MAX_SUPPLY_CACHE_ENTRIES) return;
+  const now = Date.now();
+  for (const [k, v] of onChainSupplyCache) {
+    if (now - v.at >= SUPPLY_CACHE_TTL_MS) onChainSupplyCache.delete(k);
+  }
+  while (onChainSupplyCache.size > MAX_SUPPLY_CACHE_ENTRIES) {
+    const oldest = onChainSupplyCache.keys().next().value;
+    if (oldest) onChainSupplyCache.delete(oldest);
+    else break;
+  }
+}
 
 function pruneAddressCache() {
   if (addressCache.size <= MAX_ADDRESS_CACHE_ENTRIES) return;
@@ -138,6 +178,7 @@ interface GeckoIncludedItem {
     total_reserve_in_usd?: string | null;
     volume_usd?: { h24?: string | null };
     base_token_price_usd?: string | null;
+    quote_token_price_usd?: string | null;
     reserve_in_usd?: string | null;
     price_change_percentage?: {
       m5?: string | null;
@@ -161,6 +202,7 @@ interface GeckoPoolItem {
     name?: string;
     pool_created_at?: string | null;
     base_token_price_usd?: string | null;
+    quote_token_price_usd?: string | null;
     market_cap_usd?: string | null;
     fdv_usd?: string | null;
     reserve_in_usd?: string | null;
@@ -199,6 +241,7 @@ interface DexScreenerPair {
   pairCreatedAt?: number;
   baseToken?: { address?: string; name?: string; symbol?: string };
   quoteToken?: { address?: string; name?: string; symbol?: string };
+  priceNative?: string;
   priceUsd?: string;
   txns?: { h24?: { buys?: number; sells?: number } };
   volume?: { h24?: number };
@@ -318,16 +361,133 @@ function isActiveGraduatedPool(p: DexTokenPair): boolean {
   );
 }
 
+interface CandidateDexPair extends DexTokenPair {
+  /** Quote token USD price (from GeckoTerminal or implied via DexScreener priceUsd / priceNative). */
+  _quotePriceUsd?: number;
+  /** Distinct provider-reported marketCap values (never includes FDV) collected across merged pools. */
+  _providerMarketCaps?: number[];
+}
+
+function computeConsensusInkEthUsd(candidates: CandidateDexPair[]): number | undefined {
+  const ethPrices: number[] = [];
+  for (const c of candidates) {
+    if (
+      isCanonicalInkEth(c.baseAddress) &&
+      isCanonicalInkStable(c.quoteAddress) &&
+      c.liquidityUsd >= 5_000 &&
+      c.priceUsd >= 100 &&
+      c.priceUsd <= 50_000
+    ) {
+      ethPrices.push(c.priceUsd);
+    } else if (
+      isCanonicalInkEth(c.quoteAddress) &&
+      c._quotePriceUsd !== undefined &&
+      c._quotePriceUsd >= 100 &&
+      c._quotePriceUsd <= 50_000 &&
+      c.liquidityUsd >= 5_000
+    ) {
+      ethPrices.push(c._quotePriceUsd);
+    }
+  }
+  if (ethPrices.length === 0) return undefined;
+  ethPrices.sort((a, b) => a - b);
+  return ethPrices[Math.floor(ethPrices.length / 2)];
+}
+
 /**
- * Merges duplicate pools across GeckoTerminal & DexScreener, preserving the strongest
- * launchpad `sourceTag`, `venueTag`, `isNewPool` signal, and logo while keeping dead/dust pools out.
+ * Batch-reads verified on-chain `decimals()` + `totalSupply()` on Ink Mainnet (57073)
+ * with a 10-minute per-address cache so MCAP verification stays fast and accurate.
  */
-function rankAndDeduplicatePools(candidates: DexTokenPair[]): DexTokenPair[] {
-  const active = filterHiddenDexPairs(candidates).filter(isActiveGraduatedPool);
+async function batchReadOnChainSupplies(
+  addresses: string[],
+): Promise<Map<string, { decimals: number; supply: number }>> {
+  const result = new Map<string, { decimals: number; supply: number }>();
+  const now = Date.now();
+  const toQuery: Address[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of addresses) {
+    if (!isAddress(raw)) continue;
+    const low = raw.toLowerCase();
+    if (low === ZERO_ADDRESS || seen.has(low)) continue;
+    seen.add(low);
+
+    const hit = onChainSupplyCache.get(low);
+    if (hit && now - hit.at < SUPPLY_CACHE_TTL_MS) {
+      result.set(low, { decimals: hit.decimals, supply: hit.supply });
+    } else {
+      toQuery.push(getAddress(raw));
+    }
+  }
+
+  if (toQuery.length === 0) return result;
+
+  // Query in chunks of 35 tokens (70 multicall sub-calls per chunk) to avoid RPC gas/payload caps
+  const CHUNK_SIZE = 35;
+  for (let i = 0; i < toQuery.length; i += CHUNK_SIZE) {
+    const chunk = toQuery.slice(i, i + CHUNK_SIZE);
+    try {
+      const calls = chunk.flatMap((address) => [
+        { address, abi: ERC20_SUPPLY_ABI, functionName: "decimals" as const },
+        { address, abi: ERC20_SUPPLY_ABI, functionName: "totalSupply" as const },
+      ]);
+      const responses = await inkPublicClient.multicall({
+        allowFailure: true,
+        contracts: calls,
+      });
+
+      for (let idx = 0; idx < chunk.length; idx++) {
+        const decRes = responses[idx * 2];
+        const supRes = responses[idx * 2 + 1];
+        if (
+          decRes?.status === "success" &&
+          supRes?.status === "success" &&
+          typeof decRes.result === "number" &&
+          Number.isInteger(decRes.result) &&
+          decRes.result >= 0 &&
+          decRes.result <= 36 &&
+          typeof supRes.result === "bigint" &&
+          supRes.result > 0n
+        ) {
+          const supplyNum = Number(formatUnits(supRes.result, decRes.result));
+          if (Number.isFinite(supplyNum) && supplyNum > 0) {
+            const low = chunk[idx].toLowerCase();
+            const entry = { decimals: decRes.result, supply: supplyNum };
+            result.set(low, entry);
+            onChainSupplyCache.set(low, { ...entry, at: Date.now() });
+          }
+        }
+      }
+    } catch {
+      // RPC chunk failure is non-fatal; tokens without supply rely strictly on verified provider MCAP or `—`
+    }
+  }
+
+  pruneSupplyCache();
+  return result;
+}
+
+/**
+ * Guards against inverted/outlier pools, merges duplicate pools across GeckoTerminal & DexScreener,
+ * and preserves provider `marketCap` candidates separately from `fdv` for on-chain supply verification.
+ */
+function rankAndDeduplicatePools(candidates: CandidateDexPair[]): CandidateDexPair[] {
+  const consensusEthUsd = computeConsensusInkEthUsd(candidates);
+  const active = filterHiddenDexPairs(candidates).filter(
+    (p) =>
+      isActiveGraduatedPool(p) &&
+      isValidInkPoolOrientationAndPrice({
+        baseAddress: p.baseAddress,
+        quoteAddress: p.quoteAddress,
+        priceUsd: p.priceUsd,
+        quotePriceUsd: p._quotePriceUsd,
+        consensusEthUsd,
+      }),
+  );
 
   // Merge metadata across duplicate pool IDs or canonical base tokens so Uniswap-routed
   // GeckoTerminal pools inherit DexScreener launchpad/social tags (`Hookit`, `Krakt`, `Sentry`, `InkyPump`).
-  const mergedByBase = new Map<string, DexTokenPair>();
+  const mergedByBase = new Map<string, CandidateDexPair>();
 
   // Sort richest volume/liquidity first so the primary pool wins prices/reserves
   active.sort((a, b) => b.volume24hUsd - a.volume24hUsd || b.liquidityUsd - a.liquidityUsd);
@@ -336,7 +496,10 @@ function rankAndDeduplicatePools(candidates: DexTokenPair[]): DexTokenPair[] {
     const baseKey = canonicalBaseKey(pool.baseAddress, pool.baseSymbol);
     const existing = mergedByBase.get(baseKey);
     if (!existing) {
-      mergedByBase.set(baseKey, { ...pool });
+      mergedByBase.set(baseKey, {
+        ...pool,
+        _providerMarketCaps: pool.marketCapUsd ? [pool.marketCapUsd] : [],
+      });
       continue;
     }
 
@@ -362,11 +525,23 @@ function rankAndDeduplicatePools(candidates: DexTokenPair[]): DexTokenPair[] {
     if (!existing.isPinned && pool.isPinned) {
       existing.isPinned = true;
     }
-    if (!existing.marketCapUsd && pool.marketCapUsd) {
-      existing.marketCapUsd = pool.marketCapUsd;
-    }
-    if (!existing.fdvUsd && pool.fdvUsd) {
-      existing.fdvUsd = pool.fdvUsd;
+
+    // Only accept marketCap / FDV from secondary pools whose price agrees within 2x of the primary pool
+    const priceRatio =
+      existing.priceUsd > 0 && pool.priceUsd > 0
+        ? Math.max(existing.priceUsd / pool.priceUsd, pool.priceUsd / existing.priceUsd)
+        : Infinity;
+    if (priceRatio <= 2) {
+      if (pool.marketCapUsd && pool.marketCapUsd > 0) {
+        existing._providerMarketCaps = existing._providerMarketCaps ?? [];
+        existing._providerMarketCaps.push(pool.marketCapUsd);
+        if (!existing.marketCapUsd) {
+          existing.marketCapUsd = pool.marketCapUsd;
+        }
+      }
+      if (!existing.fdvUsd && pool.fdvUsd) {
+        existing.fdvUsd = pool.fdvUsd;
+      }
     }
     if (existing.change5m === undefined && pool.change5m !== undefined) {
       existing.change5m = pool.change5m;
@@ -417,7 +592,48 @@ function rankAndDeduplicatePools(candidates: DexTokenPair[]): DexTokenPair[] {
   return primary;
 }
 
-async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
+/**
+ * Verifies every merged pool's `marketCapUsd` against Ink Mainnet RPC `decimals()` + `totalSupply()`,
+ * strips internal metadata, and keeps `fdvUsd` strictly separate from `marketCapUsd`.
+ */
+async function sanitizeRankedPairsWithOnChainSupply(
+  ranked: CandidateDexPair[],
+): Promise<DexTokenPair[]> {
+  const supplyMap = await batchReadOnChainSupplies(ranked.map((p) => p.baseAddress));
+
+  return ranked.map((candidate) => {
+    const onChain = candidate.baseAddress
+      ? supplyMap.get(candidate.baseAddress.toLowerCase())
+      : undefined;
+
+    const sanitizedMcap = sanitizeInkMarketCap({
+      baseAddress: candidate.baseAddress,
+      priceUsd: candidate.priceUsd,
+      liquidityUsd: candidate.liquidityUsd,
+      providerMarketCaps: candidate._providerMarketCaps ?? [candidate.marketCapUsd],
+      onChainSupply: onChain?.supply,
+    });
+
+    const { _quotePriceUsd: _q, _providerMarketCaps: _mc, ...cleanPair } = candidate;
+    void _q;
+    void _mc;
+
+    return {
+      ...cleanPair,
+      baseDecimals: cleanPair.baseDecimals ?? onChain?.decimals,
+      marketCapUsd: sanitizedMcap,
+      // Keep provider FDV strictly separate from MCAP (never copied into marketCapUsd)
+      fdvUsd:
+        cleanPair.fdvUsd !== undefined &&
+        Number.isFinite(cleanPair.fdvUsd) &&
+        cleanPair.fdvUsd > 0
+          ? cleanPair.fdvUsd
+          : undefined,
+    };
+  });
+}
+
+async function fetchFromGeckoTerminal(): Promise<CandidateDexPair[]> {
   const headers = {
     Accept: "application/json;version=20230203",
     "User-Agent": "InktusTerminal/1.0",
@@ -456,7 +672,7 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
   if (rawPools.length === 0) return [];
 
   const seenPoolIds = new Set<string>();
-  const candidates: DexTokenPair[] = [];
+  const candidates: CandidateDexPair[] = [];
   const nowMs = Date.now();
 
   for (const { pool, fromNewFeed, fromTrendingFeed } of rawPools) {
@@ -549,17 +765,18 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       explorerUrl: buildExplorerUrl(pairAddress, poolIdent.isPoolId, baseAddress, quoteAddress),
       dexUrl,
       source: "geckoterminal",
+      _quotePriceUsd: toOptNum(attrs.quote_token_price_usd),
     });
   }
 
   return candidates;
 }
 
-function normalizeDexScreenerPairs(payload: DexScreenerPair[] | null | undefined): DexTokenPair[] {
+function normalizeDexScreenerPairs(payload: DexScreenerPair[] | null | undefined): CandidateDexPair[] {
   if (!Array.isArray(payload) || payload.length === 0) return [];
 
   const seenPoolIds = new Set<string>();
-  const candidates: DexTokenPair[] = [];
+  const candidates: CandidateDexPair[] = [];
   const nowMs = Date.now();
 
   for (const item of payload) {
@@ -572,6 +789,11 @@ function normalizeDexScreenerPairs(payload: DexScreenerPair[] | null | undefined
     if (seenPoolIds.has(pairKey)) continue;
 
     const priceUsd = toNum(item.priceUsd);
+    const priceNative = toNum(item.priceNative);
+    const impliedQuotePriceUsd =
+      priceUsd > 0 && priceNative > 0 && Number.isFinite(priceUsd / priceNative)
+        ? priceUsd / priceNative
+        : undefined;
     const liquidityUsd = toNum(item.liquidity?.usd);
     const volume24hUsd = toNum(item.volume?.h24);
     const baseSymbol = normalizeDisplaySymbol(item.baseToken?.symbol || "");
@@ -645,13 +867,14 @@ function normalizeDexScreenerPairs(payload: DexScreenerPair[] | null | undefined
       explorerUrl: buildExplorerUrl(pairAddress, poolIdent.isPoolId, baseAddress, quoteAddress),
       dexUrl,
       source: "dexscreener",
+      _quotePriceUsd: impliedQuotePriceUsd,
     });
   }
 
   return candidates;
 }
 
-async function fetchFromDexScreener(tokenAddresses: string[] = INK_SEED_TOKENS): Promise<DexTokenPair[]> {
+async function fetchFromDexScreener(tokenAddresses: string[] = INK_SEED_TOKENS): Promise<CandidateDexPair[]> {
   if (tokenAddresses.length === 0) return [];
   const chunks: string[][] = [];
   for (let i = 0; i < tokenAddresses.length; i += 30) {
@@ -668,7 +891,7 @@ async function fetchFromDexScreener(tokenAddresses: string[] = INK_SEED_TOKENS):
   return normalizeDexScreenerPairs(results.flatMap((r) => (Array.isArray(r) ? r : [])));
 }
 
-async function fetchDexScreenerInkSearches(queries: readonly string[]): Promise<DexTokenPair[]> {
+async function fetchDexScreenerInkSearches(queries: readonly string[]): Promise<CandidateDexPair[]> {
   if (queries.length === 0) return [];
   const payloads = await Promise.all(
     queries.map((q) =>
@@ -684,20 +907,21 @@ async function fetchDexScreenerInkSearches(queries: readonly string[]): Promise<
   return normalizeDexScreenerPairs(inkOnly);
 }
 
-/** Reads on-chain ERC-20 metadata (`name`, `symbol`, `decimals`) directly from Ink Mainnet (57073) RPC. */
+/** Reads on-chain ERC-20 metadata (`name`, `symbol`, `decimals`, `totalSupply`) directly from Ink Mainnet (57073) RPC. */
 async function readOnChainErc20Metadata(
   address: Address,
-): Promise<{ name: string; symbol: string; decimals: number } | null> {
+): Promise<{ name: string; symbol: string; decimals: number; totalSupply?: number } | null> {
   try {
     const code = await inkPublicClient.getCode({ address });
     if (!code || code === "0x") return null;
 
-    const [nameRes, symbolRes, decRes] = await inkPublicClient.multicall({
+    const [nameRes, symbolRes, decRes, supRes] = await inkPublicClient.multicall({
       allowFailure: true,
       contracts: [
         { address, abi: ERC20_META_ABI, functionName: "name" },
         { address, abi: ERC20_META_ABI, functionName: "symbol" },
         { address, abi: ERC20_META_ABI, functionName: "decimals" },
+        { address, abi: ERC20_META_ABI, functionName: "totalSupply" },
       ],
     });
 
@@ -713,6 +937,22 @@ async function readOnChainErc20Metadata(
       nameRes.status === "success" && typeof nameRes.result === "string"
         ? cleanText(nameRes.result, 64)
         : "";
+    let totalSupply: number | undefined;
+    if (
+      decimals !== null &&
+      decimals >= 0 &&
+      decimals <= 36 &&
+      supRes.status === "success" &&
+      typeof supRes.result === "bigint" &&
+      supRes.result > 0n
+    ) {
+      const parsed = Number(formatUnits(supRes.result, decimals));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        totalSupply = parsed;
+        onChainSupplyCache.set(address.toLowerCase(), { decimals, supply: parsed, at: Date.now() });
+        pruneSupplyCache();
+      }
+    }
 
     if (decimals === null || (!symbol && !name)) return null;
 
@@ -720,6 +960,7 @@ async function readOnChainErc20Metadata(
       name: name || symbol,
       symbol: symbol || name.slice(0, 12).toUpperCase(),
       decimals,
+      totalSupply,
     };
   } catch {
     return null;
@@ -827,13 +1068,39 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       return NextResponse.json({ error: "This token is not available on Inktus." }, { status: 404 });
     }
 
-    const priceUsd = isBase ? toNum(bestDs.priceUsd) : null;
+    const rawPriceUsd = isBase ? toNum(bestDs.priceUsd) : 0;
+    const rawPriceNative = isBase ? toNum(bestDs.priceNative) : 0;
+    const impliedQuotePriceUsd =
+      rawPriceUsd > 0 && rawPriceNative > 0 && Number.isFinite(rawPriceUsd / rawPriceNative)
+        ? rawPriceUsd / rawPriceNative
+        : undefined;
+    const priceValid =
+      isBase &&
+      rawPriceUsd > 0 &&
+      isValidInkPoolOrientationAndPrice({
+        baseAddress: checksumAddr,
+        quoteAddress,
+        priceUsd: rawPriceUsd,
+        quotePriceUsd: impliedQuotePriceUsd,
+      });
+    const priceUsd = priceValid ? rawPriceUsd : null;
     const liquidityUsd = toNum(bestDs.liquidity?.usd);
     const volume24hUsd = toNum(bestDs.volume?.h24);
-    const change5m = isBase ? toOptNum(bestDs.priceChange?.m5) : undefined;
-    const change1h = isBase ? toOptNum(bestDs.priceChange?.h1) : undefined;
-    const change6h = isBase ? toOptNum(bestDs.priceChange?.h6) : undefined;
-    const change24h = isBase ? toNum(bestDs.priceChange?.h24) : null;
+    const sanitizedMcap =
+      priceUsd !== null
+        ? sanitizeInkMarketCap({
+            baseAddress: checksumAddr,
+            priceUsd,
+            liquidityUsd,
+            providerMarketCaps: [toNum(bestDs.marketCap) || undefined],
+            onChainSupply: rpcMeta?.totalSupply,
+          })
+        : undefined;
+    const fdvUsd = priceValid ? toNum(bestDs.fdv) || undefined : undefined;
+    const change5m = priceValid ? toOptNum(bestDs.priceChange?.m5) : undefined;
+    const change1h = priceValid ? toOptNum(bestDs.priceChange?.h1) : undefined;
+    const change6h = priceValid ? toOptNum(bestDs.priceChange?.h6) : undefined;
+    const change24h = priceValid ? toNum(bestDs.priceChange?.h24) : null;
     const dsBuys = toOptNum(bestDs.txns?.h24?.buys);
     const dsSells = toOptNum(bestDs.txns?.h24?.sells);
     const buys24h = dsBuys !== undefined ? Math.max(0, Math.floor(dsBuys)) : undefined;
@@ -881,8 +1148,8 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       change24h: change24h ?? 0,
       volume24hUsd,
       liquidityUsd,
-      marketCapUsd: toNum(bestDs.marketCap) || undefined,
-      fdvUsd: toNum(bestDs.fdv) || undefined,
+      marketCapUsd: sanitizedMcap,
+      fdvUsd,
       buys24h,
       sells24h,
       logo: logoMeta.logo,
@@ -917,8 +1184,8 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       change24h,
       volume24hUsd,
       liquidityUsd,
-      marketCapUsd: toNum(bestDs.marketCap) || undefined,
-      fdvUsd: toNum(bestDs.fdv) || undefined,
+      marketCapUsd: sanitizedMcap,
+      fdvUsd,
       buys24h,
       sells24h,
       dexName,
@@ -954,17 +1221,53 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const topPools = (gtRes?.included ?? []).filter((item) => item.type === "pool");
     const bestPool = topPools
       .filter((p) => toNum(p.attributes?.reserve_in_usd) >= MIN_GRADUATED_LOOKUP_LIQ_USD)
-      .sort((a, b) => toNum(b.attributes?.reserve_in_usd) - toNum(a.attributes?.reserve_in_usd))[0];
+      .sort((a, b) => {
+        const aIsBase = a.relationships?.base_token?.data?.id?.toLowerCase() === `ink_${addrLower}` ? 1 : 0;
+        const bIsBase = b.relationships?.base_token?.data?.id?.toLowerCase() === `ink_${addrLower}` ? 1 : 0;
+        if (aIsBase !== bIsBase) return bIsBase - aIsBase;
+        return toNum(b.attributes?.reserve_in_usd) - toNum(a.attributes?.reserve_in_usd);
+      })[0];
 
+    const poolMatchesBase =
+      bestPool?.relationships?.base_token?.data?.id?.toLowerCase() === `ink_${addrLower}`;
     const liquidityUsd = bestPool
       ? toNum(bestPool.attributes?.reserve_in_usd)
       : toNum(gtTokenAttrs.total_reserve_in_usd);
-    const priceUsd = toNum(bestPool?.attributes?.base_token_price_usd) || toNum(gtTokenAttrs.price_usd);
+    const rawQuoteId = bestPool?.relationships?.quote_token?.data?.id ?? "";
+    const quoteAddress =
+      normalizeEvmAddress(rawQuoteId.replace(/^ink_/i, "")) ||
+      "0x2D270e6886d130D724215A266106e6832161EAEd";
+    const candidatePriceUsd = poolMatchesBase
+      ? toNum(bestPool?.attributes?.base_token_price_usd) || toNum(gtTokenAttrs.price_usd)
+      : toNum(gtTokenAttrs.price_usd);
+    const priceValid =
+      candidatePriceUsd > 0 &&
+      isValidInkPoolOrientationAndPrice({
+        baseAddress: checksumAddr,
+        quoteAddress: poolMatchesBase ? quoteAddress : undefined,
+        priceUsd: candidatePriceUsd,
+        quotePriceUsd: poolMatchesBase ? toOptNum(bestPool?.attributes?.quote_token_price_usd) : undefined,
+      });
+    const priceUsd = priceValid ? candidatePriceUsd : 0;
+    const sanitizedGtMcap =
+      priceUsd > 0
+        ? sanitizeInkMarketCap({
+            baseAddress: checksumAddr,
+            priceUsd,
+            liquidityUsd,
+            providerMarketCaps: [
+              toNum(gtTokenAttrs.market_cap_usd) || undefined,
+              poolMatchesBase ? toNum(bestPool?.attributes?.market_cap_usd) || undefined : undefined,
+            ],
+            onChainSupply: rpcMeta?.totalSupply,
+          })
+        : undefined;
+    const gtFdvUsd = priceUsd > 0 ? toNum(gtTokenAttrs.fdv_usd) || undefined : undefined;
     const volume24hUsd = toNum(bestPool?.attributes?.volume_usd?.h24) || toNum(gtTokenAttrs.volume_usd?.h24);
-    const change5m = toOptNum(bestPool?.attributes?.price_change_percentage?.m5);
-    const change1h = toOptNum(bestPool?.attributes?.price_change_percentage?.h1);
-    const change6h = toOptNum(bestPool?.attributes?.price_change_percentage?.h6);
-    const change24h = toNum(bestPool?.attributes?.price_change_percentage?.h24);
+    const change5m = poolMatchesBase ? toOptNum(bestPool?.attributes?.price_change_percentage?.m5) : undefined;
+    const change1h = poolMatchesBase ? toOptNum(bestPool?.attributes?.price_change_percentage?.h1) : undefined;
+    const change6h = poolMatchesBase ? toOptNum(bestPool?.attributes?.price_change_percentage?.h6) : undefined;
+    const change24h = poolMatchesBase ? toNum(bestPool?.attributes?.price_change_percentage?.h24) : 0;
     const gtBuys = toOptNum(bestPool?.attributes?.transactions?.h24?.buys);
     const gtSells = toOptNum(bestPool?.attributes?.transactions?.h24?.sells);
     const buys24h = gtBuys !== undefined ? Math.max(0, Math.floor(gtBuys)) : undefined;
@@ -995,10 +1298,6 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       .split("/")
       .map((s) => s.trim());
     const quoteSymbol = normalizeDisplaySymbol(rawParts[1] || "USDC");
-    const rawQuoteId = bestPool?.relationships?.quote_token?.data?.id ?? "";
-    const quoteAddress =
-      normalizeEvmAddress(rawQuoteId.replace(/^ink_/i, "")) ||
-      "0x2D270e6886d130D724215A266106e6832161EAEd";
 
     const pair: DexTokenPair | undefined = hasDexPool
       ? {
@@ -1021,8 +1320,8 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
           change24h,
           volume24hUsd,
           liquidityUsd,
-          marketCapUsd: toNum(gtTokenAttrs.market_cap_usd) || undefined,
-          fdvUsd: toNum(gtTokenAttrs.fdv_usd) || undefined,
+          marketCapUsd: sanitizedGtMcap,
+          fdvUsd: gtFdvUsd,
           buys24h,
           sells24h,
           logo: logoMeta.logo,
@@ -1053,8 +1352,8 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       change24h: hasDexPool ? change24h : null,
       volume24hUsd: volume24hUsd > 0 ? volume24hUsd : null,
       liquidityUsd: liquidityUsd > 0 ? liquidityUsd : null,
-      marketCapUsd: toNum(gtTokenAttrs.market_cap_usd) || undefined,
-      fdvUsd: toNum(gtTokenAttrs.fdv_usd) || undefined,
+      marketCapUsd: sanitizedGtMcap,
+      fdvUsd: gtFdvUsd,
       buys24h: hasDexPool ? buys24h : undefined,
       sells24h: hasDexPool ? sells24h : undefined,
       dexName: hasDexPool ? dexName : undefined,
@@ -1181,7 +1480,8 @@ export async function GET(req: NextRequest) {
         geckoAddrsToEnrich.length > 0 ? await fetchFromDexScreener(geckoAddrsToEnrich) : [];
 
       const combined = [...geckoPairs, ...dsSeedPairs, ...dsSearchPairs, ...dsEnrichedPairs];
-      const pairs = rankAndDeduplicatePools(combined);
+      const ranked = rankAndDeduplicatePools(combined);
+      const pairs = await sanitizeRankedPairsWithOnChainSupply(ranked);
       const source: DexTokensResponse["source"] =
         geckoPairs.length > 0 ? "geckoterminal" : "dexscreener";
 
