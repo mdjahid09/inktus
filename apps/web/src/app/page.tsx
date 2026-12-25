@@ -1,695 +1,408 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { useLiveMarkets } from "@/components/LiveMarketProvider";
 import { PairLogo } from "@/components/PairLogo";
-import { useDexTokens } from "@/hooks/useDexTokens";
-import { computePricePrecision } from "@/lib/dexTokens";
-import { shortAddress } from "@/lib/format";
-import {
-  buildMockCandles,
-  buildMockOrderbook,
-  fmtCompactUsd,
-  fmtPrice,
-} from "@/lib/showcaseMarkets";
+import { fmtCompactUsd, fmtPrice, type PerpMarket, type SpotMarket } from "@/lib/showcaseMarkets";
 
-type MarketsTab = "perp" | "spot" | "dex";
-type DexSortKey = "volume" | "liquidity" | "change";
+type ScannerView = "featured" | "perps" | "spot";
 
-export default function MarketsHomePage() {
-  const router = useRouter();
+const FEATURED_SCANNER_IDS = [
+  "eth-perp",
+  "btc-perp",
+  "hype-perp",
+  "spy-perp",
+  "nvda-perp",
+] as const;
+
+const PERP_TO_SPOT_ID: Record<string, string> = {
+  "eth-perp": "eth-usdc",
+  "btc-perp": "kbtc-usdc",
+  "hype-perp": "khype-usdc",
+  "spy-perp": "wspyx-usdc",
+  "nvda-perp": "wnvdax-usdc",
+  "tsla-perp": "wtslax-usdc",
+};
+
+const MINI_TICKER_IDS = ["btc-perp", "sol-perp", "hype-perp"] as const;
+
+const FEATURE_PILLARS = [
+  {
+    index: "01",
+    title: "Perpetual Trading",
+    description:
+      "Hyperliquid L1 execution with EIP-712 wallet signing, live L2 orderbook depth, and up to 50x cross or isolated leverage.",
+    meta: "Hyperliquid L1 · Up to 50x",
+    href: "/perp",
+    cta: "Open Perps",
+  },
+  {
+    index: "02",
+    title: "Spot & Ink DEX",
+    description:
+      "Direct on-chain market execution routed across Uniswap v4 pools and LI.FI liquidity on Ink Mainnet (57073).",
+    meta: "Uniswap v4 · LI.FI · Ink 57073",
+    href: "/spot",
+    cta: "Open Spot",
+  },
+  {
+    index: "03",
+    title: "Tokenized xStocks",
+    description:
+      "24/7 synthetic exposure to SPY, NVDA, TSLA, AAPL, PLTR, and more—traded alongside crypto in one unified terminal.",
+    meta: "24/7 Equity Exposure",
+    href: "/spot?market=wspyx-usdc",
+    cta: "Explore xStocks",
+  },
+] as const;
+
+export default function HomePage() {
   const {
     perps,
     spots,
     ticks,
     status: priceStatus,
     isLoading: pricesLoading,
-    getLivePrice,
     refetch: refetchPrices,
   } = useLiveMarkets();
-  const [tab, setTab] = useState<MarketsTab>("perp");
-  const [dexVenue, setDexVenue] = useState<string>("all");
-  const [dexSort, setDexSort] = useState<DexSortKey>("volume");
-  const [search, setSearch] = useState("");
-  const {
-    pairs: dexPairs,
-    source: dexSource,
-    isLive: dexIsLive,
-    isLoading: dexLoading,
-    isFetching: dexFetching,
-    refetch: refetchDex,
-  } = useDexTokens();
 
-  const q = search.trim().toLowerCase();
+  const [scannerView, setScannerView] = useState<ScannerView>("featured");
 
-  const filteredPerps = useMemo(() => {
-    if (!q) return perps;
-    return perps.filter(
-      (m) =>
-        m.pair.toLowerCase().includes(q) ||
-        m.name.toLowerCase().includes(q) ||
-        m.category.toLowerCase().includes(q),
+  const ethPerp = useMemo(
+    () => perps.find((m) => m.id === "eth-perp") ?? perps[0],
+    [perps],
+  );
+
+  const miniTickerPerps = useMemo(() => {
+    const byId = new Map(perps.map((m) => [m.id, m]));
+    return MINI_TICKER_IDS.map((id) => byId.get(id)).filter((m): m is PerpMarket => Boolean(m));
+  }, [perps]);
+
+  const featuredPerps = useMemo(() => {
+    const byId = new Map(perps.map((m) => [m.id, m]));
+    return FEATURED_SCANNER_IDS.map((id) => byId.get(id)).filter(
+      (m): m is PerpMarket => Boolean(m),
     );
-  }, [perps, q]);
+  }, [perps]);
 
-  const filteredSpot = useMemo(() => {
-    if (!q) return spots;
-    return spots.filter(
-      (m) =>
-        m.pair.toLowerCase().includes(q) ||
-        m.name.toLowerCase().includes(q) ||
-        m.category.toLowerCase().includes(q),
-    );
-  }, [spots, q]);
-
-  const dexVenues = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const p of dexPairs) {
-      counts.set(p.dexName, (counts.get(p.dexName) ?? 0) + 1);
-    }
-    return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([name]) => name);
-  }, [dexPairs]);
-
-  const filteredDex = useMemo(() => {
-    const list = dexPairs.filter((p) => {
-      if (dexVenue !== "all" && p.dexName !== dexVenue) return false;
-      if (!q) return true;
-      return (
-        p.pair.toLowerCase().includes(q) ||
-        p.baseSymbol.toLowerCase().includes(q) ||
-        p.baseName.toLowerCase().includes(q) ||
-        p.dexName.toLowerCase().includes(q) ||
-        p.pairAddress.toLowerCase().includes(q) ||
-        p.baseAddress.toLowerCase().includes(q)
-      );
-    });
-    return [...list].sort((a, b) => {
-      if (dexSort === "liquidity") return b.liquidityUsd - a.liquidityUsd || b.volume24hUsd - a.volume24hUsd;
-      if (dexSort === "change") return b.change24h - a.change24h;
-      return b.volume24hUsd - a.volume24hUsd || b.liquidityUsd - a.liquidityUsd;
-    });
-  }, [dexPairs, dexVenue, dexSort, q]);
-
-  const dexSourceLabel =
-    dexSource === "geckoterminal"
-      ? "GeckoTerminal Live"
-      : dexSource === "dexscreener"
-        ? "DexScreener Live"
-        : "Delayed";
-
-  const priceStatusPill =
+  const statusMeta =
     priceStatus === "live"
       ? { label: "Live", dot: "bg-emerald-500 dark:bg-emerald-400" }
-      : priceStatus === "partial"
-        ? { label: "Partial", dot: "bg-amber-500 dark:bg-amber-400" }
-        : priceStatus === "delayed"
-          ? { label: "Delayed", dot: "bg-amber-500 dark:bg-amber-400" }
-          : priceStatus === "offline"
-            ? { label: "Offline", dot: "bg-rose-500 dark:bg-rose-400" }
-            : { label: "Syncing…", dot: "bg-fg-subtle animate-pulse" };
+      : priceStatus === "partial" || priceStatus === "delayed"
+        ? { label: "Delayed", dot: "bg-amber-500 dark:bg-amber-400" }
+        : priceStatus === "offline"
+          ? { label: "Offline", dot: "bg-rose-500 dark:bg-rose-400" }
+          : { label: "Syncing", dot: "bg-slate-400 animate-pulse" };
 
   return (
-    <div className="space-y-14 pb-10">
-      {/* Centered Minimal Institutional Hero */}
-      <section className="pt-10 sm:pt-16">
-        <div className="mx-auto max-w-3xl text-center">
-          <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.6rem] font-extrabold leading-[1.06] tracking-[-0.035em] text-fg">
-            Trade Ink markets with AI
-          </h1>
+    <div className="relative space-y-16 sm:space-y-24 pb-12">
+      {/* Pure Midnight Obsidian (#0B0D11) flat canvas backdrop in Dark Mode (zero glow/neon) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 hidden bg-[#0B0D11] dark:block"
+      />
 
-          <p className="mx-auto mt-4 max-w-xl text-base sm:text-lg leading-relaxed text-fg-muted">
-            Perpetuals, spot liquidity, and an AI trading copilot in one unified terminal on Ink.
-          </p>
+      {/* =================================================================
+          SECTION 1: HERO & READ-ONLY MIDNIGHT OBSIDIAN TERMINAL PREVIEW
+         ================================================================= */}
+      <section className="mx-auto max-w-6xl pt-8 sm:pt-14">
+        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
+          {/* Left: Institutional Copy & CTAs */}
+          <div className="lg:col-span-6">
+            <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 font-mono text-[11px] font-medium tracking-wide text-slate-600 dark:border-[#242936] dark:bg-[#11141B] dark:text-[#9AA3B5]">
+              <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dot}`} />
+              <span>INK MAINNET · 57073</span>
+            </div>
 
-          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-            <Link
-              href="/perp"
-              className="inline-flex h-11 items-center justify-center rounded-full bg-[#0F172A] px-6 text-sm font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90"
-            >
-              Start trading
-            </Link>
-            <Link
-              href="/agent"
-              className="inline-flex h-11 items-center justify-center rounded-full border border-line bg-panel px-6 text-sm font-semibold text-fg transition hover:border-slate-300 hover:bg-panel-2 dark:border-white/[0.14] dark:bg-white/[0.03] dark:text-white dark:hover:border-white/[0.28] dark:hover:bg-white/[0.07]"
-            >
-              Chat with Agent
-            </Link>
+            <h1 className="mt-5 font-display text-4xl font-extrabold leading-[1.06] tracking-[-0.035em] text-slate-900 sm:text-5xl lg:text-[3.35rem] dark:text-[#F4F6FA]">
+              Trade Perps, Spot &amp; xStocks on Ink L2.
+            </h1>
+
+            <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-600 sm:text-[17px] dark:text-[#9AA3B5]">
+              Deep liquidity, sub-second execution, and non-custodial perpetuals up to 50x leverage.
+              Direct on Ink Mainnet.
+            </p>
+
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <Link
+                href="/perp"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-slate-900 px-6 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-[#F4F6FA] dark:text-[#0B0D11] dark:hover:bg-white"
+              >
+                <span>Launch App</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+              <Link
+                href="#markets"
+                className="inline-flex h-11 items-center justify-center rounded-full border border-slate-300 bg-white px-6 text-sm font-semibold text-slate-900 transition hover:border-slate-400 hover:bg-slate-50 dark:border-[#2A3040] dark:bg-[#11141B] dark:text-[#F4F6FA] dark:hover:border-[#414A60] dark:hover:bg-[#151923]"
+              >
+                Explore Markets
+              </Link>
+            </div>
+
+            {/* Quiet institutional metric strip */}
+            <div className="mt-10 grid grid-cols-3 gap-4 border-t border-slate-200 pt-6 dark:border-[#202532]">
+              <div>
+                <div className="font-mono tabular-nums text-base sm:text-lg font-bold text-slate-900 dark:text-[#F4F6FA]">
+                  50x
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500 dark:text-[#6B7487]">Max leverage</div>
+              </div>
+              <div>
+                <div className="font-mono tabular-nums text-base sm:text-lg font-bold text-slate-900 dark:text-[#F4F6FA]">
+                  24/7
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500 dark:text-[#6B7487]">Crypto &amp; xStocks</div>
+              </div>
+              <div>
+                <div className="font-mono tabular-nums text-base sm:text-lg font-bold text-slate-900 dark:text-[#F4F6FA]">
+                  Non-Custodial
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500 dark:text-[#6B7487]">Wallet-signed</div>
+              </div>
+            </div>
           </div>
-        </div>
 
-        {/* Embedded High-Contrast Terminal Preview Frame */}
-        <div className="relative mx-auto mt-10 sm:mt-12 max-w-6xl">
-          {/* Very subtle restrained atmospheric wash behind frame top (Dark Mode) */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-10 left-1/2 -z-10 hidden h-44 w-3/4 -translate-x-1/2 rounded-full bg-[#4A2075]/[0.2] blur-[95px] dark:block"
-          />
-
-          <TerminalPreviewFrame />
+          {/* Right: Crisp Read-Only Midnight Obsidian Live Terminal Preview Card */}
+          <div className="lg:col-span-6">
+            <HeroMarketPreviewCard
+              ethPerp={ethPerp}
+              miniTickers={miniTickerPerps}
+              ethDirection={ticks[ethPerp.id]?.direction ?? "flat"}
+              statusLabel={statusMeta.label}
+              statusDot={statusMeta.dot}
+              isLoading={pricesLoading}
+            />
+          </div>
         </div>
       </section>
 
-      {/* Unified Markets Overview: Perpetuals | Spot | Ink DEX (Live) */}
-      <section className="mx-auto max-w-6xl space-y-4">
-        <div className="flex flex-col gap-3 border-b border-line lg:flex-row lg:items-end lg:justify-between">
-          <div
-            role="tablist"
-            aria-label="Market categories"
-            className="no-scrollbar -mx-4 -mb-px flex flex-nowrap items-center gap-6 overflow-x-auto scroll-px-3 snap-x snap-proximity px-3 sm:mx-0 sm:px-0"
-          >
-            {(
-              [
-                { id: "perp", label: "Perpetuals", count: perps.length },
-                { id: "spot", label: "Spot", count: spots.length },
-                { id: "dex", label: "Ink DEX (Live)", count: dexPairs.length },
-              ] as const
-            ).map((t) => {
-              const active = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  role="tab"
-                  type="button"
-                  aria-selected={active}
-                  onClick={() => setTab(t.id)}
-                  className={`relative flex shrink-0 snap-start items-center gap-2 whitespace-nowrap pb-3 text-sm sm:text-[15px] transition cursor-pointer ${
-                    active ? "font-semibold text-fg" : "font-medium text-fg-muted hover:text-fg"
-                  }`}
-                >
-                  <span>{t.label}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-medium ${
-                      active
-                        ? "bg-slate-900/[0.08] text-fg dark:bg-white/[0.1] dark:text-white"
-                        : "bg-panel-2 text-fg-subtle dark:bg-white/[0.04]"
-                    }`}
-                  >
-                    {t.count}
+      {/* =================================================================
+          SECTION 2: THREE FEATURE PILLARS + LIVE MARKET SCANNER (#markets)
+         ================================================================= */}
+      <section className="mx-auto max-w-6xl space-y-14">
+        {/* 3 Minimal Institutional Feature Pillars */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {FEATURE_PILLARS.map((pillar) => (
+            <Link
+              key={pillar.title}
+              href={pillar.href}
+              className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 transition-colors hover:border-slate-300 dark:border-[#242936] dark:bg-[#11141B] dark:hover:border-[#3A4254]"
+            >
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-semibold text-slate-400 dark:text-[#667085]">
+                    {pillar.index}
                   </span>
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-fg"
-                    />
-                  )}
-                </button>
-              );
-            })}
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600 dark:border-[#242936] dark:bg-[#0B0D11] dark:text-[#9AA3B5]">
+                    {pillar.meta}
+                  </span>
+                </div>
+
+                <h2 className="mt-5 font-display text-lg font-bold tracking-tight text-slate-900 dark:text-[#F4F6FA]">
+                  {pillar.title}
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-[#9AA3B5]">
+                  {pillar.description}
+                </p>
+              </div>
+
+              <div className="mt-6 flex items-center gap-1.5 border-t border-slate-100 pt-4 text-xs font-semibold text-slate-900 transition-colors group-hover:text-slate-600 dark:border-[#1D222E] dark:text-[#E2E7F0] dark:group-hover:text-white">
+                <span>{pillar.cta}</span>
+                <span aria-hidden="true" className="transition-transform group-hover:translate-x-0.5">
+                  →
+                </span>
+              </div>
+            </Link>
+          ))}
+        </div>
+
+        {/* Live Market Scanner (#markets) */}
+        <div id="markets" className="scroll-mt-24 space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <div className="flex items-center gap-2.5">
+                <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-[#F4F6FA]">
+                  Live Market Scanner
+                </h2>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:border-[#242936] dark:bg-[#11141B] dark:text-[#9AA3B5]">
+                  <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dot}`} />
+                  {statusMeta.label}
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-slate-600 dark:text-[#9AA3B5]">
+                Real-time mark pricing hydrated from Hyperliquid &amp; Pyth feeds.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="tablist"
+                aria-label="Market scanner view"
+                className="inline-flex items-center rounded-full border border-slate-200 bg-white p-0.5 text-xs font-semibold dark:border-[#242936] dark:bg-[#11141B]"
+              >
+                {(
+                  [
+                    { id: "featured", label: "Featured" },
+                    { id: "perps", label: `All Perps (${perps.length})` },
+                    { id: "spot", label: `Spot (${spots.length})` },
+                  ] as const
+                ).map((t) => {
+                  const active = scannerView === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      role="tab"
+                      type="button"
+                      aria-selected={active}
+                      onClick={() => setScannerView(t.id)}
+                      className={`rounded-full px-3 py-1.5 transition cursor-pointer ${
+                        active
+                          ? "bg-slate-900 text-white dark:bg-[#F4F6FA] dark:text-[#0B0D11]"
+                          : "text-slate-600 hover:text-slate-900 dark:text-[#9AA3B5] dark:hover:text-[#F4F6FA]"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void refetchPrices()}
+                disabled={pricesLoading}
+                className="inline-flex h-8 items-center rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:opacity-50 dark:border-[#242936] dark:bg-[#11141B] dark:text-[#9AA3B5] dark:hover:border-[#3A4254] dark:hover:text-[#F4F6FA] cursor-pointer"
+              >
+                Refresh
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 pb-2.5">
-            {tab === "dex" ? (
-              <div className="inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1.5 text-xs">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    dexIsLive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-amber-500 dark:bg-amber-400"
-                  }`}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-[#242936] dark:bg-[#11141B]">
+            <div className="overflow-x-auto">
+              {scannerView === "spot" ? (
+                <SpotScannerTable
+                  markets={spots}
+                  ticks={ticks}
+                  isLoading={pricesLoading}
                 />
-                <span className="font-medium text-fg">{dexSourceLabel}</span>
-                <button
-                  type="button"
-                  onClick={() => void refetchDex()}
-                  disabled={dexFetching}
-                  className="ml-1 text-fg-muted transition hover:text-fg disabled:opacity-50 cursor-pointer"
-                  title="Refresh Ink DEX feed"
-                >
-                  {dexFetching ? "Syncing…" : "Refresh"}
-                </button>
-              </div>
-            ) : (
-              <div className="inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1.5 text-xs">
-                <span className={`h-1.5 w-1.5 rounded-full ${priceStatusPill.dot}`} />
-                <span className="font-medium text-fg">{priceStatusPill.label}</span>
-                <button
-                  type="button"
-                  onClick={() => void refetchPrices()}
-                  disabled={pricesLoading}
-                  className="ml-1 text-fg-muted transition hover:text-fg disabled:opacity-50 cursor-pointer"
-                  title="Refresh live market prices"
-                >
-                  Refresh
-                </button>
-              </div>
-            )}
-
-            <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
-              <input
-                className="input h-9 rounded-full bg-panel pl-9 pr-3.5 text-xs sm:text-sm"
-                placeholder={
-                  tab === "dex" ? "Search pair, DEX, or address..." : "Search markets..."
-                }
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <svg
-                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-subtle"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
+              ) : (
+                <PerpScannerTable
+                  markets={scannerView === "featured" ? featuredPerps : perps}
+                  ticks={ticks}
+                  isLoading={pricesLoading}
+                />
+              )}
             </div>
           </div>
         </div>
+      </section>
 
-        {/* Ink DEX Venue Filter & Sort Strip */}
-        {tab === "dex" && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto">
-              <button
-                type="button"
-                onClick={() => setDexVenue("all")}
-                className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition cursor-pointer ${
-                  dexVenue === "all"
-                    ? "border-slate-900 bg-slate-900 text-white dark:border-white/[0.2] dark:bg-white/[0.1] dark:text-white"
-                    : "border-line bg-panel text-fg-muted hover:text-fg"
-                }`}
-              >
-                All DEXs ({dexPairs.length})
-              </button>
-              {dexVenues.map((venue) => {
-                const active = dexVenue === venue;
-                return (
-                  <button
-                    key={venue}
-                    type="button"
-                    onClick={() => setDexVenue(venue)}
-                    className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition cursor-pointer ${
-                      active
-                        ? "border-slate-900 bg-slate-900 text-white dark:border-white/[0.2] dark:bg-white/[0.1] dark:text-white"
-                        : "border-line bg-panel text-fg-muted hover:text-fg"
-                    }`}
-                  >
-                    {venue}
-                  </button>
-                );
-              })}
-            </div>
+      {/* =================================================================
+          SECTION 3: AI AGENT TEASER ("Prepares, never signs")
+         ================================================================= */}
+      <section className="mx-auto max-w-6xl">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-10 dark:border-[#242936] dark:bg-[#11141B]">
+          <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10">
+            {/* Left: Custody-first message & CTA */}
+            <div className="lg:col-span-7">
+              <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-700 dark:border-[#2C3344] dark:bg-[#0B0D11] dark:text-[#CBD5E1]">
+                <KeyShieldIcon />
+                <span>Prepares, never signs</span>
+              </div>
 
-            <div className="inline-flex items-center gap-1 rounded-full border border-line bg-panel p-0.5 text-xs font-semibold">
-              {(
-                [
-                  { id: "volume", label: "24h Vol" },
-                  { id: "liquidity", label: "Liquidity" },
-                  { id: "change", label: "24h %" },
-                ] as const
-              ).map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setDexSort(s.id)}
-                  className={`rounded-full px-2.5 py-1 transition cursor-pointer ${
-                    dexSort === s.id
-                      ? "bg-slate-900/[0.09] text-fg dark:bg-white/[0.1] dark:text-white"
-                      : "text-fg-muted hover:text-fg"
-                  }`}
+              <h2 className="mt-4 font-display text-2xl sm:text-3xl lg:text-[2.1rem] font-extrabold leading-[1.12] tracking-[-0.03em] text-slate-900 dark:text-[#F4F6FA]">
+                Your AI agent reads the market. You hold the keys.
+              </h2>
+
+              <p className="mt-3.5 max-w-xl text-sm sm:text-base leading-relaxed text-slate-600 dark:text-[#9AA3B5]">
+                Inktus Agent monitors live perpetual funding, Ink Mainnet DEX liquidity, and
+                liquidation geometry to prepare structured entry, take-profit, and stop-loss setups.
+                Every EIP-712 signature and on-chain swap stays strictly inside your wallet.
+              </p>
+
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <Link
+                  href="/agent"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-slate-900 px-5 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-[#F4F6FA] dark:text-[#0B0D11] dark:hover:bg-white"
                 >
-                  {s.label}
-                </button>
-              ))}
+                  <span>Open Inktus Agent</span>
+                  <span aria-hidden="true">→</span>
+                </Link>
+                <span className="font-mono text-xs text-slate-500 dark:text-[#6B7487]">
+                  Zero custody · Read-only telemetry
+                </span>
+              </div>
             </div>
-          </div>
-        )}
 
-        {/* Minimal High-Contrast Markets Table */}
-        <div className="overflow-hidden rounded-2xl border border-line bg-panel shadow-[var(--card-shadow)]">
-          <div className="overflow-x-auto">
-            {tab === "perp" && (
-              <table className="w-full min-w-[720px] text-left text-sm">
-                <thead className="border-b border-line bg-panel-2/60 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle dark:bg-white/[0.02]">
-                  <tr>
-                    <th className="px-4 py-3">Market</th>
-                    <th className="px-4 py-3 text-right">Mark Price</th>
-                    <th className="px-4 py-3 text-right">24h Change</th>
-                    <th className="px-4 py-3 text-right">8h Funding</th>
-                    <th className="px-4 py-3 text-right">Open Interest</th>
-                    <th className="px-4 py-3 text-right">24h Volume</th>
-                    <th className="px-4 py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line font-mono tabular-nums">
-                  {filteredPerps.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center font-sans text-sm text-fg-subtle">
-                        No perpetual markets match &ldquo;{search}&rdquo;.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredPerps.map((m) => {
-                      const hasPrice = m.markPrice !== null;
-                      const up = (m.change24h ?? 0) >= 0;
-                      const dir = ticks[m.id]?.direction ?? "flat";
-                      const href = `/perp?market=${encodeURIComponent(m.pair)}`;
-                      return (
-                        <tr
-                          key={m.id}
-                          onClick={() => router.push(href)}
-                          className="cursor-pointer transition-colors hover:bg-panel-2/75 active:bg-panel-2 dark:hover:bg-white/[0.03] dark:active:bg-white/[0.05]"
-                        >
-                          <td className="px-4 py-3.5 font-sans">
-                            <Link
-                              href={href}
-                              onClick={(e) => e.stopPropagation()}
-                              className="flex items-center gap-3"
-                            >
-                              <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={30} />
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <span className="font-semibold text-fg">{m.pair}</span>
-                                  <span className="rounded border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-muted dark:bg-white/[0.04]">
-                                    {m.maxLeverage}x
-                                  </span>
-                                </div>
-                                <div className="text-xs text-fg-subtle">{m.name}</div>
-                              </div>
-                            </Link>
-                          </td>
-                          <td
-                            className={`px-4 py-3.5 text-right font-semibold transition-colors duration-300 ${
-                              dir === "up"
-                                ? "text-up"
-                                : dir === "down"
-                                  ? "text-down"
-                                  : "text-fg"
-                            }`}
-                          >
-                            {hasPrice ? (
-                              `$${fmtPrice(m.markPrice, m.priceDecimals)}`
-                            ) : pricesLoading ? (
-                              <span className="inline-block h-4 w-16 animate-pulse rounded bg-panel-2" />
-                            ) : (
-                              <span className="text-fg-subtle">—</span>
-                            )}
-                          </td>
-                          <td
-                            className={`px-4 py-3.5 text-right font-semibold ${
-                              m.change24h === null ? "text-fg-subtle" : up ? "text-up" : "text-down"
-                            }`}
-                          >
-                            {m.change24h !== null ? (
-                              `${up ? "+" : ""}${m.change24h.toFixed(2)}%`
-                            ) : pricesLoading ? (
-                              <span className="inline-block h-4 w-12 animate-pulse rounded bg-panel-2" />
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td
-                            className={`px-4 py-3.5 text-right text-xs font-medium ${
-                              m.fundingRate8h === null
-                                ? "text-fg-subtle"
-                                : m.fundingRate8h >= 0
-                                  ? "text-up"
-                                  : "text-down"
-                            }`}
-                          >
-                            {m.fundingRate8h !== null ? (
-                              `${m.fundingRate8h >= 0 ? "+" : ""}${m.fundingRate8h.toFixed(4)}%`
-                            ) : pricesLoading ? (
-                              <span className="inline-block h-3.5 w-14 animate-pulse rounded bg-panel-2" />
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {m.openInterestUsd !== null ? (
-                              fmtCompactUsd(m.openInterestUsd)
-                            ) : pricesLoading ? (
-                              <span className="inline-block h-4 w-14 animate-pulse rounded bg-panel-2" />
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {m.volume24hUsd !== null ? (
-                              fmtCompactUsd(m.volume24hUsd)
-                            ) : pricesLoading ? (
-                              <span className="inline-block h-4 w-14 animate-pulse rounded bg-panel-2" />
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-sans">
-                            <Link
-                              href={href}
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center justify-center rounded-full border border-line bg-panel-2 px-3.5 py-1 text-xs font-semibold text-fg transition hover:border-slate-300 hover:bg-slate-200/70 dark:border-white/[0.12] dark:bg-white/[0.04] dark:hover:border-white/[0.26] dark:hover:bg-white/[0.09]"
-                            >
-                              Trade
-                            </Link>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            )}
+            {/* Right: Minimalist Read-Only Execution Boundary Card + Optional MCP Coming Soon */}
+            <div className="lg:col-span-5">
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-[#242936] dark:bg-[#0B0D11]">
+                <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5 dark:border-[#1E2330]">
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#8A94A6]">
+                    Execution Boundary
+                  </span>
+                  <span className="rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-[#2A3040] dark:bg-[#11141B] dark:text-[#9AA3B5]">
+                    MCP Coming Soon
+                  </span>
+                </div>
 
-            {tab === "spot" && (
-              <table className="w-full min-w-[680px] text-left text-sm">
-                <thead className="border-b border-line bg-panel-2/60 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle dark:bg-white/[0.02]">
-                  <tr>
-                    <th className="px-4 py-3">Market</th>
-                    <th className="px-4 py-3 text-right">Price</th>
-                    <th className="px-4 py-3 text-right">24h Change</th>
-                    <th className="px-4 py-3 text-right">24h High / Low</th>
-                    <th className="px-4 py-3 text-right">24h Volume</th>
-                    <th className="px-4 py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line font-mono tabular-nums">
-                  {filteredSpot.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-10 text-center font-sans text-sm text-fg-subtle">
-                        No spot markets match &ldquo;{search}&rdquo;.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredSpot.map((m) => {
-                      const hasPrice = m.price !== null;
-                      const up = (m.change24h ?? 0) >= 0;
-                      const dir = ticks[m.id]?.direction ?? "flat";
-                      const href = `/spot?market=${encodeURIComponent(m.id)}`;
-                      return (
-                        <tr
-                          key={m.id}
-                          onClick={() => router.push(href)}
-                          className="cursor-pointer transition-colors hover:bg-panel-2/75 active:bg-panel-2 dark:hover:bg-white/[0.03] dark:active:bg-white/[0.05]"
-                        >
-                          <td className="px-4 py-3.5 font-sans">
-                            <Link
-                              href={href}
-                              onClick={(e) => e.stopPropagation()}
-                              className="flex items-center gap-3"
-                            >
-                              <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={30} />
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <span className="font-semibold text-fg">{m.pair}</span>
-                                  <span className="rounded border border-line bg-panel-2 px-1.5 py-0.5 text-[10px] font-medium text-fg-muted dark:bg-white/[0.04]">
-                                    {m.category}
-                                  </span>
-                                </div>
-                                <div className="text-xs text-fg-subtle">{m.name}</div>
-                              </div>
-                            </Link>
-                          </td>
-                          <td
-                            className={`px-4 py-3.5 text-right font-semibold transition-colors duration-300 ${
-                              dir === "up"
-                                ? "text-up"
-                                : dir === "down"
-                                  ? "text-down"
-                                  : "text-fg"
-                            }`}
-                          >
-                            {hasPrice ? (
-                              `$${fmtPrice(m.price, m.priceDecimals)}`
-                            ) : pricesLoading ? (
-                              <span className="inline-block h-4 w-16 animate-pulse rounded bg-panel-2" />
-                            ) : (
-                              <span className="text-fg-subtle">—</span>
-                            )}
-                          </td>
-                          <td
-                            className={`px-4 py-3.5 text-right font-semibold ${
-                              m.change24h === null ? "text-fg-subtle" : up ? "text-up" : "text-down"
-                            }`}
-                          >
-                            {m.change24h !== null ? (
-                              `${up ? "+" : ""}${m.change24h.toFixed(2)}%`
-                            ) : pricesLoading ? (
-                              <span className="inline-block h-4 w-12 animate-pulse rounded bg-panel-2" />
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5 text-right text-xs text-fg-muted">
-                            {m.high24h !== null && m.low24h !== null ? (
-                              `$${fmtPrice(m.high24h, m.priceDecimals)} / $${fmtPrice(m.low24h, m.priceDecimals)}`
-                            ) : pricesLoading ? (
-                              <span className="inline-block h-3.5 w-24 animate-pulse rounded bg-panel-2" />
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {m.volume24hUsd !== null ? (
-                              fmtCompactUsd(m.volume24hUsd)
-                            ) : pricesLoading ? (
-                              <span className="inline-block h-4 w-14 animate-pulse rounded bg-panel-2" />
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-sans">
-                            <Link
-                              href={href}
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center justify-center rounded-full border border-line bg-panel-2 px-3.5 py-1 text-xs font-semibold text-fg transition hover:border-slate-300 hover:bg-slate-200/70 dark:border-white/[0.12] dark:bg-white/[0.04] dark:hover:border-white/[0.26] dark:hover:bg-white/[0.09]"
-                            >
-                              Trade
-                            </Link>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            )}
+                <div className="space-y-3 p-4 font-mono text-xs">
+                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 dark:border-[#1E2330] dark:bg-[#11141B]">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
+                        1. Agent reads live feeds
+                      </div>
+                      <div className="mt-0.5 font-sans text-[11px] text-slate-500 dark:text-[#8A94A6]">
+                        Funding rates, Ink DEX pools, and risk sizing
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      READ
+                    </span>
+                  </div>
 
-            {tab === "dex" && (
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="border-b border-line bg-panel-2/60 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle dark:bg-white/[0.02]">
-                  <tr>
-                    <th className="px-4 py-3">Ink DEX Pair (Read-Only)</th>
-                    <th className="px-4 py-3">DEX</th>
-                    <th className="px-4 py-3 text-right">Price (USD)</th>
-                    <th className="px-4 py-3 text-right">24h Change</th>
-                    <th className="px-4 py-3 text-right">24h Volume</th>
-                    <th className="px-4 py-3 text-right">Liquidity</th>
-                    <th className="px-4 py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line font-mono tabular-nums">
-                  {dexLoading ? (
-                    Array.from({ length: 8 }).map((_, idx) => (
-                      <tr key={`dex-skel-${idx}`}>
-                        <td colSpan={7} className="px-4 py-3.5">
-                          <div className="h-6 animate-pulse rounded-lg bg-panel-2/70" />
-                        </td>
-                      </tr>
-                    ))
-                  ) : filteredDex.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center font-sans text-sm text-fg-subtle">
-                        No Ink DEX pairs match &ldquo;{search || dexVenue}&rdquo;.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredDex.map((p) => {
-                      const liveOverride = p.source === "fallback" ? getLivePrice(p.baseSymbol) : undefined;
-                      const displayPrice = p.priceUsd > 0 ? p.priceUsd : (liveOverride?.price ?? null);
-                      const displayChange =
-                        p.priceUsd > 0 ? p.change24h : (liveOverride ? liveOverride.change24h : null);
-                      const up = (displayChange ?? 0) >= 0;
-                      const { priceDecimals } = computePricePrecision(displayPrice ?? 1);
-                      const href = `/spot?market=${encodeURIComponent(p.id)}`;
-                      return (
-                        <tr
-                          key={p.id}
-                          onClick={() => router.push(href)}
-                          className="cursor-pointer transition-colors hover:bg-panel-2/75 active:bg-panel-2 dark:hover:bg-white/[0.03] dark:active:bg-white/[0.05]"
-                        >
-                          <td className="px-4 py-3.5 font-sans">
-                            <div className="flex items-center gap-3">
-                              <PairLogo
-                                logo={p.logo}
-                                symbol={p.baseSymbol}
-                                padded={p.logoPadded}
-                                size={30}
-                              />
-                              <div className="min-w-0">
-                                <Link
-                                  href={href}
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="font-semibold text-fg hover:underline"
-                                >
-                                  {p.pair}
-                                </Link>
-                                <div className="flex items-center gap-2 text-xs text-fg-subtle">
-                                  <span className="truncate">{p.baseName}</span>
-                                  <span>·</span>
-                                  <a
-                                    href={p.explorerUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="font-mono hover:text-fg-muted hover:underline"
-                                  >
-                                    {shortAddress(p.pairAddress, 4)} ↗
-                                  </a>
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5 font-sans">
-                            <span className="inline-flex items-center rounded-full border border-line bg-panel-2 px-2.5 py-0.5 text-xs font-medium text-fg-muted dark:bg-white/[0.04]">
-                              {p.dexName}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-semibold text-fg">
-                            {displayPrice !== null ? `$${fmtPrice(displayPrice, priceDecimals)}` : "—"}
-                          </td>
-                          <td
-                            className={`px-4 py-3.5 text-right font-semibold ${
-                              displayChange === null ? "text-fg-subtle" : up ? "text-up" : "text-down"
-                            }`}
-                          >
-                            {displayChange !== null
-                              ? `${up ? "+" : ""}${displayChange.toFixed(2)}%`
-                              : "—"}
-                          </td>
-                          <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {p.volume24hUsd > 0 ? fmtCompactUsd(p.volume24hUsd) : "—"}
-                          </td>
-                          <td className="px-4 py-3.5 text-right text-fg-muted">
-                            {p.liquidityUsd > 0 ? fmtCompactUsd(p.liquidityUsd) : "—"}
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-sans">
-                            <div className="inline-flex items-center gap-1.5">
-                              <Link
-                                href={href}
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center justify-center rounded-full border border-line bg-panel-2 px-3 py-1 text-xs font-semibold text-fg transition hover:border-slate-300 dark:border-white/[0.12] dark:bg-white/[0.04] dark:hover:border-white/[0.26]"
-                              >
-                                Chart
-                              </Link>
-                              <Link
-                                href="/swap"
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center justify-center rounded-full border border-line px-3 py-1 text-xs font-medium text-fg-muted transition hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2]"
-                              >
-                                Swap
-                              </Link>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            )}
+                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 dark:border-[#1E2330] dark:bg-[#11141B]">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
+                        2. Agent prepares order ticket
+                      </div>
+                      <div className="mt-0.5 font-sans text-[11px] text-slate-500 dark:text-[#8A94A6]">
+                        Entry zone, TP/SL levels, and liquidation buffer
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-semibold text-slate-500 dark:text-[#9AA3B5]">
+                      DRAFT
+                    </span>
+                  </div>
+
+                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 dark:border-[#1E2330] dark:bg-[#11141B]">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
+                        3. Your wallet signs &amp; settles
+                      </div>
+                      <div className="mt-0.5 font-sans text-[11px] text-slate-500 dark:text-[#8A94A6]">
+                        Explicit EIP-712 or on-chain approval only
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-semibold text-slate-900 dark:text-[#F4F6FA]">
+                      USER KEY
+                    </span>
+                  </div>
+
+                  {/* Optional MCP CLI preview clearly marked Coming Soon */}
+                  <div className="rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-2 text-[11px] text-slate-500 dark:border-[#262C3B] dark:bg-[#0E1118] dark:text-[#6B7487]">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 dark:text-[#5C6476]">
+                      # MCP CLI Integration (Coming Soon)
+                    </div>
+                    <div className="mt-1 truncate text-slate-700 dark:text-[#9AA3B5]">
+                      inktus-mcp --read-only --network ink-mainnet
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -697,471 +410,473 @@ export default function MarketsHomePage() {
   );
 }
 
-/**
- * Framed high-contrast preview window of the Inktus Perp terminal.
- * Adapts cleanly across Light Mode (#FFFFFF / #E2E8F0) and Dark Mode (#0B0B0F / white/8%).
- * Clicking anywhere opens `/perp`.
- */
-function TerminalPreviewFrame() {
-  const { perps, tickSeq, isLoading, status } = useLiveMarkets();
-  const ethPerp = perps[0];
-  const liveMark = ethPerp.markPrice;
+function HeroMarketPreviewCard({
+  ethPerp,
+  miniTickers,
+  ethDirection,
+  statusLabel,
+  statusDot,
+  isLoading,
+}: {
+  ethPerp: PerpMarket;
+  miniTickers: PerpMarket[];
+  ethDirection: "up" | "down" | "flat";
+  statusLabel: string;
+  statusDot: string;
+  isLoading: boolean;
+}) {
   const isUp = (ethPerp.change24h ?? 0) >= 0;
 
-  // Derived purely from live ETH mark price (zero hardcoded entry or liquidation values)
-  const previewMargin = 1_000;
-  const previewNotional = 10_000;
-  const previewSizeEth = liveMark !== null && liveMark > 0 ? previewNotional / liveMark : null;
-  const previewEstLiq = liveMark !== null && liveMark > 0 ? liveMark * 0.905 : null;
-  const livePosEntry = liveMark !== null && liveMark > 0 ? liveMark / Math.max(0.5, 1 + (ethPerp.change24h ?? 0) / 200) : null;
-  const livePosSize = livePosEntry !== null && livePosEntry > 0 ? 6_500 / livePosEntry : null;
-  const livePosPnl =
-    liveMark !== null && livePosEntry !== null && livePosSize !== null
-      ? (liveMark - livePosEntry) * livePosSize
-      : null;
-  const livePosRoe = livePosPnl !== null ? (livePosPnl / 650) * 100 : null;
-
-  const candles = useMemo(
-    () => buildMockCandles(ethPerp.seed, ethPerp.markPrice, ethPerp.change24h, "15m", 46),
-    [ethPerp.seed, ethPerp.markPrice, ethPerp.change24h],
-  );
-  const book = useMemo(
-    () => buildMockOrderbook(ethPerp.seed, ethPerp.markPrice, ethPerp.tickSize, 6, tickSeq),
-    [ethPerp.seed, ethPerp.markPrice, ethPerp.tickSize, tickSeq],
-  );
-
-  // Chart geometry
-  const W = 640;
-  const H = 268;
-  const PAD_L = 10;
-  const PAD_R = 64;
-  const PAD_T = 14;
-  const PAD_B = 22;
-  const VOL_H = 40;
-  const plotW = W - PAD_L - PAD_R;
-  const pricePlotH = H - PAD_T - PAD_B - VOL_H - 8;
-  const volTopY = PAD_T + pricePlotH + 8;
-
-  const { minPrice, maxPrice, maxVol } = useMemo(() => {
-    let lo = Infinity;
-    let hi = -Infinity;
-    let mv = 0;
-    for (const c of candles) {
-      if (c.low < lo) lo = c.low;
-      if (c.high > hi) hi = c.high;
-      if (c.volume > mv) mv = c.volume;
-    }
-    const pad = (hi - lo) * 0.1 || 1;
-    return { minPrice: lo - pad, maxPrice: hi + pad, maxVol: mv > 0 ? mv : 1 };
-  }, [candles]);
-
-  const n = candles.length;
-  const stepW = plotW / Math.max(1, n);
-  const candleW = Math.max(4, Math.min(10, stepW * 0.62));
-  const xAt = (i: number) => PAD_L + i * stepW + stepW / 2;
-  const yPrice = (p: number) =>
-    PAD_T + ((maxPrice - p) / Math.max(maxPrice - minPrice, 1e-9)) * pricePlotH;
-
-  const last = candles[n - 1];
-
   return (
-    <Link
-      href="/perp"
-      aria-label={`Open ${ethPerp.pair} Trading Terminal`}
-      className="group block overflow-hidden rounded-t-2xl rounded-b-xl border border-line bg-panel shadow-[0_16px_48px_rgba(15,23,42,0.08)] transition-colors duration-200 hover:border-slate-300 dark:shadow-[0_24px_80px_rgba(0,0,0,0.72)] dark:hover:border-white/[0.18]"
-    >
-      {/* Top Window Chrome & Live Market Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel-2/70 px-4 py-2.5 dark:bg-[#0E0E13]">
-        <div className="flex flex-wrap items-center gap-3 sm:gap-5">
-          <div className="hidden items-center gap-1.5 sm:flex" aria-hidden="true">
-            <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-white/[0.12]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-white/[0.12]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-white/[0.12]" />
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-[#242936] dark:bg-[#11141B]">
+      {/* Card Top Chrome */}
+      <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-[#202532]">
+        <div className="flex items-center gap-2.5">
+          <PairLogo
+            logo={ethPerp.logo}
+            symbol={ethPerp.base}
+            padded={ethPerp.logoPadded}
+            size={28}
+          />
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-display text-sm font-bold text-slate-900 dark:text-[#F4F6FA]">
+                {ethPerp.pair}
+              </span>
+              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-[#2A3040] dark:bg-[#0B0D11] dark:text-[#9AA3B5]">
+                {ethPerp.maxLeverage}x
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-[#6B7487]">{ethPerp.name}</div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-[#8A94A6]">
+            <span className={`h-1.5 w-1.5 rounded-full ${statusDot}`} />
+            {statusLabel}
+          </span>
+          <Link
+            href={`/perp?market=${encodeURIComponent(ethPerp.pair)}`}
+            className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition hover:border-slate-300 hover:bg-slate-100 dark:border-[#2A3040] dark:bg-[#0B0D11] dark:text-[#E2E7F0] dark:hover:border-[#414A60]"
+          >
+            Trade ↗
+          </Link>
+        </div>
+      </div>
+
+      {/* Live ETH-USDC Price & Telemetry Grid */}
+      <div className="p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div>
+            <div className="font-mono text-[11px] uppercase tracking-wider text-slate-500 dark:text-[#6B7487]">
+              Mark Price
+            </div>
+            <div
+              className={`mt-1 font-mono tabular-nums text-3xl sm:text-4xl font-bold tracking-tight transition-colors duration-300 ${
+                ethPerp.markPrice === null
+                  ? "text-slate-400 dark:text-[#6B7487]"
+                  : ethDirection === "up"
+                    ? "text-up"
+                    : ethDirection === "down"
+                      ? "text-down"
+                      : "text-slate-900 dark:text-[#F4F6FA]"
+              }`}
+            >
+              {ethPerp.markPrice !== null ? (
+                `$${fmtPrice(ethPerp.markPrice, ethPerp.priceDecimals)}`
+              ) : isLoading ? (
+                <span className="inline-block h-9 w-40 animate-pulse rounded-lg bg-slate-200 dark:bg-[#1A1F2B]" />
+              ) : (
+                "—"
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <PairLogo logo={ethPerp.logo} symbol={ethPerp.base} padded={ethPerp.logoPadded} size={22} />
-            <span className="font-display text-sm font-bold text-fg">{ethPerp.pair}</span>
-            <span className="rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fg-muted dark:bg-white/[0.04]">
-              {ethPerp.maxLeverage}x
-            </span>
-          </div>
-
-          <div className="flex items-baseline gap-2 font-mono tabular-nums text-xs sm:text-sm">
-            {liveMark !== null ? (
-              <>
-                <span className={`font-bold ${isUp ? "text-up" : "text-down"}`}>
-                  ${fmtPrice(liveMark, ethPerp.priceDecimals)}
+          <div className="text-right">
+            <div className="font-mono text-[11px] uppercase tracking-wider text-slate-500 dark:text-[#6B7487]">
+              24h Change
+            </div>
+            <div className="mt-1.5">
+              {ethPerp.change24h !== null ? (
+                <span
+                  className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono tabular-nums text-xs font-semibold ${
+                    isUp
+                      ? "border-emerald-500/25 bg-emerald-500/10 text-up"
+                      : "border-rose-500/25 bg-rose-500/10 text-down"
+                  }`}
+                >
+                  {isUp ? "+" : ""}
+                  {ethPerp.change24h.toFixed(2)}%
                 </span>
-                {ethPerp.change24h !== null && (
-                  <span className={`text-xs font-semibold ${isUp ? "text-up" : "text-down"}`}>
-                    {isUp ? "+" : ""}
-                    {ethPerp.change24h.toFixed(2)}%
+              ) : isLoading ? (
+                <span className="inline-block h-5 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#1A1F2B]" />
+              ) : (
+                <span className="font-mono text-xs text-slate-400 dark:text-[#6B7487]">—</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Hairline 3-column Live Telemetry Matrix */}
+        <div className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-3 dark:border-[#202532] dark:bg-[#202532]">
+          <TelemetryCell
+            label="24h Volume"
+            value={fmtCompactUsd(ethPerp.volume24hUsd)}
+            loading={isLoading && ethPerp.volume24hUsd === null}
+          />
+          <TelemetryCell
+            label="Open Interest"
+            value={fmtCompactUsd(ethPerp.openInterestUsd)}
+            loading={isLoading && ethPerp.openInterestUsd === null}
+          />
+          <TelemetryCell
+            label="8h Funding"
+            value={
+              ethPerp.fundingRate8h !== null
+                ? `${ethPerp.fundingRate8h >= 0 ? "+" : ""}${ethPerp.fundingRate8h.toFixed(4)}%`
+                : "—"
+            }
+            tone={
+              ethPerp.fundingRate8h === null
+                ? undefined
+                : ethPerp.fundingRate8h >= 0
+                  ? "up"
+                  : "down"
+            }
+            loading={isLoading && ethPerp.fundingRate8h === null}
+          />
+          <TelemetryCell
+            label="24h High"
+            value={
+              ethPerp.high24h !== null ? `$${fmtPrice(ethPerp.high24h, ethPerp.priceDecimals)}` : "—"
+            }
+            loading={isLoading && ethPerp.high24h === null}
+          />
+          <TelemetryCell
+            label="24h Low"
+            value={
+              ethPerp.low24h !== null ? `$${fmtPrice(ethPerp.low24h, ethPerp.priceDecimals)}` : "—"
+            }
+            loading={isLoading && ethPerp.low24h === null}
+          />
+          <TelemetryCell label="Execution" value="Hyperliquid L1" />
+        </div>
+      </div>
+
+      {/* Bottom Mini Ticker Strip: BTC-USDC · SOL-USDC · HYPE-USDC */}
+      <div className="grid grid-cols-1 divide-y divide-slate-200 border-t border-slate-200 bg-slate-50/80 sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-[#202532] dark:border-[#202532] dark:bg-[#0D1016]">
+        {miniTickers.map((m) => {
+          const up = (m.change24h ?? 0) >= 0;
+          return (
+            <Link
+              key={m.id}
+              href={`/perp?market=${encodeURIComponent(m.pair)}`}
+              className="flex items-center justify-between gap-2 px-4 py-3 transition-colors hover:bg-slate-100 sm:flex-col sm:items-start sm:gap-1 dark:hover:bg-[#141822]"
+            >
+              <div className="flex items-center gap-2">
+                <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={18} />
+                <span className="font-mono text-xs font-semibold text-slate-800 dark:text-[#E2E7F0]">
+                  {m.pair}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2 font-mono tabular-nums">
+                <span className="text-xs font-bold text-slate-900 dark:text-[#F4F6FA]">
+                  {m.markPrice !== null ? `$${fmtPrice(m.markPrice, m.priceDecimals)}` : "—"}
+                </span>
+                {m.change24h !== null && (
+                  <span className={`text-[11px] font-semibold ${up ? "text-up" : "text-down"}`}>
+                    {up ? "+" : ""}
+                    {m.change24h.toFixed(2)}%
                   </span>
                 )}
-              </>
-            ) : isLoading ? (
-              <span className="inline-block h-4 w-24 animate-pulse rounded bg-panel-2" />
-            ) : (
-              <span className="text-fg-subtle">—</span>
-            )}
-          </div>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
-          <div className="hidden items-center gap-4 font-mono text-[11px] text-fg-subtle md:flex">
-            <span>
-              24h Vol <strong className="font-medium text-fg">{fmtCompactUsd(ethPerp.volume24hUsd)}</strong>
-            </span>
-            <span>
-              OI <strong className="font-medium text-fg">{fmtCompactUsd(ethPerp.openInterestUsd)}</strong>
-            </span>
-            <span>
-              Funding{" "}
-              <strong
-                className={`font-medium ${
-                  ethPerp.fundingRate8h === null
-                    ? "text-fg-subtle"
-                    : ethPerp.fundingRate8h >= 0
+function TelemetryCell({
+  label,
+  value,
+  tone,
+  loading = false,
+}: {
+  label: string;
+  value: string;
+  tone?: "up" | "down";
+  loading?: boolean;
+}) {
+  return (
+    <div className="bg-white px-3.5 py-2.5 dark:bg-[#0D1016]">
+      <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-[#6B7487]">
+        {label}
+      </div>
+      <div
+        className={`mt-1 font-mono tabular-nums text-xs font-semibold ${
+          tone === "up"
+            ? "text-up"
+            : tone === "down"
+              ? "text-down"
+              : "text-slate-900 dark:text-[#E2E7F0]"
+        }`}
+      >
+        {loading ? (
+          <span className="inline-block h-3.5 w-14 animate-pulse rounded bg-slate-200 dark:bg-[#1A1F2B]" />
+        ) : (
+          value
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PerpScannerTable({
+  markets,
+  ticks,
+  isLoading,
+}: {
+  markets: PerpMarket[];
+  ticks: Record<string, { direction: "up" | "down" | "flat" }>;
+  isLoading: boolean;
+}) {
+  return (
+    <table className="w-full min-w-[600px] text-left text-sm">
+      <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-[#202532] dark:bg-[#0D1016] dark:text-[#6B7487]">
+        <tr>
+          <th className="px-5 py-3">Market</th>
+          <th className="px-4 py-3 text-right">Price</th>
+          <th className="px-4 py-3 text-right">24h Change</th>
+          <th className="hidden px-4 py-3 text-right sm:table-cell">24h Volume</th>
+          <th className="px-5 py-3 text-right">Trade</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-200 font-mono tabular-nums dark:divide-[#1D222E]">
+        {markets.map((m) => {
+          const up = (m.change24h ?? 0) >= 0;
+          const dir = ticks[m.id]?.direction ?? "flat";
+          const perpHref = `/perp?market=${encodeURIComponent(m.pair)}`;
+          const spotId = PERP_TO_SPOT_ID[m.id];
+
+          return (
+            <tr
+              key={m.id}
+              className="transition-colors hover:bg-slate-50 dark:hover:bg-[#151923]"
+            >
+              <td className="px-5 py-3.5 font-sans">
+                <Link href={perpHref} className="flex items-center gap-3">
+                  <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={28} />
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
+                        {m.pair}
+                      </span>
+                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600 dark:border-[#242936] dark:bg-[#0B0D11] dark:text-[#9AA3B5]">
+                        {m.maxLeverage}x
+                      </span>
+                      {m.category === "xStocks" && (
+                        <span className="hidden rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 sm:inline dark:border-[#242936] dark:text-[#8A94A6]">
+                          xStocks
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-[#6B7487]">{m.name}</div>
+                  </div>
+                </Link>
+              </td>
+              <td
+                className={`px-4 py-3.5 text-right font-semibold transition-colors duration-300 ${
+                  dir === "up"
+                    ? "text-up"
+                    : dir === "down"
+                      ? "text-down"
+                      : "text-slate-900 dark:text-[#F4F6FA]"
+                }`}
+              >
+                {m.markPrice !== null ? (
+                  `$${fmtPrice(m.markPrice, m.priceDecimals)}`
+                ) : isLoading ? (
+                  <span className="inline-block h-4 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#1A1F2B]" />
+                ) : (
+                  <span className="text-slate-400 dark:text-[#6B7487]">—</span>
+                )}
+              </td>
+              <td
+                className={`px-4 py-3.5 text-right font-semibold ${
+                  m.change24h === null
+                    ? "text-slate-400 dark:text-[#6B7487]"
+                    : up
                       ? "text-up"
                       : "text-down"
                 }`}
               >
-                {ethPerp.fundingRate8h !== null
-                  ? `${ethPerp.fundingRate8h >= 0 ? "+" : ""}${ethPerp.fundingRate8h.toFixed(4)}%`
-                  : "—"}
-              </strong>
-            </span>
-          </div>
-        </div>
-
-        <span className="inline-flex items-center gap-1 rounded-full border border-line bg-panel px-2.5 py-1 text-[11px] font-medium text-fg-muted transition-colors group-hover:border-slate-300 group-hover:text-fg dark:bg-white/[0.03] dark:group-hover:border-white/[0.2] dark:group-hover:text-white">
-          Open terminal
-          <span aria-hidden="true">↗</span>
-        </span>
-      </div>
-
-      {/* Main 3-Pane Terminal Body */}
-      <div className="grid grid-cols-1 lg:grid-cols-12">
-        {/* Pane 1: ETH-USDC Candlestick Chart */}
-        <div className="border-b border-line p-3.5 sm:p-4 lg:col-span-7 lg:border-b-0 lg:border-r">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-1 font-mono">
-              {(["5m", "15m", "1H", "4H", "1D"] as const).map((tf) => (
-                <span
-                  key={tf}
-                  className={`rounded px-2 py-0.5 font-medium ${
-                    tf === "15m"
-                      ? "bg-slate-900/[0.08] text-fg dark:bg-white/[0.1] dark:text-white"
-                      : "text-fg-subtle"
-                  }`}
-                >
-                  {tf}
-                </span>
-              ))}
-            </div>
-            {last && (
-              <div className="hidden items-center gap-2.5 font-mono text-[11px] text-fg-subtle sm:flex">
-                <span>
-                  O <strong className="text-fg">{fmtPrice(last.open, 2)}</strong>
-                </span>
-                <span>
-                  H <strong className="text-up">{fmtPrice(last.high, 2)}</strong>
-                </span>
-                <span>
-                  L <strong className="text-down">{fmtPrice(last.low, 2)}</strong>
-                </span>
-                <span>
-                  C <strong className="text-fg">{fmtPrice(last.close, 2)}</strong>
-                </span>
-              </div>
-            )}
-          </div>
-
-          {n === 0 || liveMark === null ? (
-            <div className="grid h-[215px] sm:h-[265px] w-full place-items-center rounded-xl border border-dashed border-line/70 bg-panel-2/40 text-xs text-fg-subtle">
-              {status === "offline"
-                ? "Live market feed offline — click to open terminal"
-                : `Syncing live ${ethPerp.pair} price…`}
-            </div>
-          ) : (
-            <svg
-              viewBox={`0 0 ${W} ${H}`}
-              className="h-[215px] sm:h-[265px] w-full select-none"
-              role="img"
-              aria-label={`${ethPerp.pair} 15 minute candlestick chart preview`}
-            >
-              {/* Horizontal gridlines + price axis */}
-              {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
-                const p = minPrice + (maxPrice - minPrice) * frac;
-                const y = yPrice(p);
-                return (
-                  <g key={frac}>
-                    <line
-                      x1={PAD_L}
-                      x2={W - PAD_R}
-                      y1={y}
-                      y2={y}
-                      className="stroke-line"
-                      strokeWidth="1"
-                    />
-                    <text
-                      x={W - PAD_R + 6}
-                      y={y + 3.5}
-                      className="fill-fg-subtle font-mono text-[9.5px]"
+                {m.change24h !== null ? (
+                  `${up ? "+" : ""}${m.change24h.toFixed(2)}%`
+                ) : isLoading ? (
+                  <span className="inline-block h-4 w-12 animate-pulse rounded bg-slate-200 dark:bg-[#1A1F2B]" />
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td className="hidden px-4 py-3.5 text-right text-slate-600 sm:table-cell dark:text-[#9AA3B5]">
+                {m.volume24hUsd !== null ? (
+                  fmtCompactUsd(m.volume24hUsd)
+                ) : isLoading ? (
+                  <span className="inline-block h-4 w-14 animate-pulse rounded bg-slate-200 dark:bg-[#1A1F2B]" />
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td className="px-5 py-3.5 text-right font-sans">
+                <div className="inline-flex items-center justify-end gap-1.5">
+                  {spotId && (
+                    <Link
+                      href={`/spot?market=${encodeURIComponent(spotId)}`}
+                      className="inline-flex items-center justify-center rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 dark:border-[#242936] dark:bg-[#0B0D11] dark:text-[#9AA3B5] dark:hover:border-[#3A4254] dark:hover:text-[#F4F6FA]"
                     >
-                      {fmtPrice(p, 2)}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Volume separator */}
-              <line
-                x1={PAD_L}
-                x2={W - PAD_R}
-                y1={volTopY}
-                y2={volTopY}
-                className="stroke-line"
-                strokeWidth="1"
-              />
-
-              {/* Volume bars */}
-              {candles.map((c, i) => {
-                const up = c.close >= c.open;
-                const vh = (c.volume / maxVol) * (VOL_H - 3);
-                return (
-                  <rect
-                    key={`pv-${c.index}`}
-                    x={xAt(i) - candleW / 2}
-                    y={volTopY + VOL_H - vh}
-                    width={candleW}
-                    height={Math.max(1.5, vh)}
-                    rx="1"
-                    fill={up ? "#10b981" : "#f43f5e"}
-                    opacity="0.24"
-                  />
-                );
-              })}
-
-              {/* Candlesticks */}
-              {candles.map((c, i) => {
-                const up = c.close >= c.open;
-                const color = up ? "#10b981" : "#f43f5e";
-                const x = xAt(i);
-                const yHigh = yPrice(c.high);
-                const yLow = yPrice(c.low);
-                const yOpen = yPrice(c.open);
-                const yClose = yPrice(c.close);
-                const bodyTop = Math.min(yOpen, yClose);
-                const bodyH = Math.max(2, Math.abs(yClose - yOpen));
-                return (
-                  <g key={`pc-${c.index}`}>
-                    <line x1={x} x2={x} y1={yHigh} y2={yLow} stroke={color} strokeWidth="1.2" />
-                    <rect
-                      x={x - candleW / 2}
-                      y={bodyTop}
-                      width={candleW}
-                      height={bodyH}
-                      rx="1"
-                      fill={color}
-                    />
-                  </g>
-                );
-              })}
-
-              {/* Mark price dashed line + crisp right label */}
-              <g>
-                <line
-                  x1={PAD_L}
-                  x2={W - PAD_R}
-                  y1={yPrice(liveMark)}
-                  y2={yPrice(liveMark)}
-                  stroke="rgba(16,185,129,0.55)"
-                  strokeWidth="1"
-                  strokeDasharray="3 3"
-                />
-                <rect
-                  x={W - PAD_R + 2}
-                  y={yPrice(liveMark) - 8.5}
-                  width={PAD_R - 4}
-                  height={17}
-                  rx="4"
-                  fill="#059669"
-                />
-                <text
-                  x={W - PAD_R + 6}
-                  y={yPrice(liveMark) + 3}
-                  className="fill-white font-mono text-[9.5px] font-bold"
-                >
-                  {fmtPrice(liveMark, 2)}
-                </text>
-              </g>
-
-              {/* Minimal X labels */}
-              {[0, 15, 30, n - 1].map((idx) => (
-                <text
-                  key={`px-${idx}`}
-                  x={xAt(idx)}
-                  y={H - 6}
-                  textAnchor={idx === 0 ? "start" : idx === n - 1 ? "end" : "middle"}
-                  className="fill-fg-subtle font-mono text-[9.5px]"
-                >
-                  {candles[idx]?.label ?? ""}
-                </text>
-              ))}
-            </svg>
-          )}
-        </div>
-
-        {/* Pane 2: Compact Orderbook Ladder (desktop) */}
-        <div className="hidden flex-col justify-between border-r border-line p-3 font-mono tabular-nums text-[11px] lg:col-span-2 lg:flex">
-          <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
-            <span>Price</span>
-            <span>Size</span>
-          </div>
-
-          {book.asks.length === 0 ? (
-            <div className="my-auto py-8 text-center font-sans text-xs text-fg-subtle">
-              {isLoading ? "Loading book…" : "—"}
-            </div>
-          ) : (
-            <>
-              <div className="space-y-0.5">
-                {book.asks.map((lvl, i) => (
-                  <div key={`pa-${i}`} className="relative flex items-center justify-between px-1 py-0.5">
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 right-0 bg-rose-500/[0.1]"
-                      style={{ width: `${lvl.depthPct}%` }}
-                    />
-                    <span className="relative z-10 text-down">{fmtPrice(lvl.price, 2)}</span>
-                    <span className="relative z-10 text-fg-muted">{lvl.size.toFixed(2)}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="my-1.5 flex items-center justify-between rounded bg-panel-2 px-1.5 py-1">
-                <span className={`font-bold ${isUp ? "text-up" : "text-down"}`}>
-                  {liveMark !== null ? `$${fmtPrice(liveMark, 2)}` : "—"}
-                </span>
-                <span className="text-[10px] text-fg-subtle">Mark</span>
-              </div>
-
-              <div className="space-y-0.5">
-                {book.bids.map((lvl, i) => (
-                  <div key={`pb-${i}`} className="relative flex items-center justify-between px-1 py-0.5">
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 right-0 bg-emerald-500/[0.1]"
-                      style={{ width: `${lvl.depthPct}%` }}
-                    />
-                    <span className="relative z-10 text-up">{fmtPrice(lvl.price, 2)}</span>
-                    <span className="relative z-10 text-fg-muted">{lvl.size.toFixed(2)}</span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Pane 3: Live Long / Short Ticket Preview */}
-        <div className="flex flex-col justify-between bg-panel-2/40 p-4 dark:bg-[#0E0E14] lg:col-span-3">
-          <div className="space-y-3">
-            {/* Long / Short segmented preview */}
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-panel p-1 text-center text-xs font-semibold">
-              <span className="rounded-md bg-emerald-600 py-1.5 font-bold text-white dark:bg-emerald-500 dark:text-[#07060A]">
-                Long
-              </span>
-              <span className="rounded-md py-1.5 text-fg-muted">Short</span>
-            </div>
-
-            {/* Mode + Leverage bar */}
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="rounded border border-line bg-panel px-2 py-0.5 font-medium text-fg-muted">
-                Cross · Market
-              </span>
-              <span className="font-mono font-semibold text-fg">10x</span>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="relative h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/[0.08]">
-                <div className="h-full w-[22%] rounded-full bg-slate-900 dark:bg-white/80" />
-                <span className="absolute left-[22%] top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-panel bg-slate-900 dark:bg-white" />
-              </div>
-              <div className="flex justify-between font-mono text-[10px] text-fg-subtle">
-                <span>1x</span>
-                <span className="font-semibold text-fg">10x</span>
-                <span>25x</span>
-                <span>50x</span>
-              </div>
-            </div>
-
-            {/* Margin & Size readouts */}
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-lg border border-line bg-panel px-2.5 py-2">
-                <div className="text-[10px] text-fg-subtle">Margin (USDC)</div>
-                <div className="mt-0.5 font-mono text-xs font-semibold text-fg">
-                  {fmtPrice(previewMargin, 2)}
+                      Spot
+                    </Link>
+                  )}
+                  <Link
+                    href={perpHref}
+                    className="inline-flex items-center justify-center rounded-full border border-slate-300 bg-slate-900 px-3.5 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 dark:border-[#343C4E] dark:bg-[#F4F6FA] dark:text-[#0B0D11] dark:hover:bg-white"
+                  >
+                    Trade
+                  </Link>
                 </div>
-              </div>
-              <div className="rounded-lg border border-line bg-panel px-2.5 py-2">
-                <div className="text-[10px] text-fg-subtle">Size (USD)</div>
-                <div className="mt-0.5 font-mono text-xs font-semibold text-fg">
-                  {fmtPrice(previewNotional, 0)}
-                </div>
-              </div>
-            </div>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
 
-            {/* Compact risk breakdown derived live from ETH mark */}
-            <div className="space-y-1 rounded-lg border border-line bg-panel/80 p-2.5 font-mono text-[11px]">
-              <div className="flex justify-between">
-                <span className="font-sans text-fg-subtle">Size</span>
-                <span className="text-fg">
-                  {previewSizeEth !== null ? `${previewSizeEth.toFixed(3)} ETH` : "—"}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="font-sans text-fg-subtle">Est. Liq.</span>
-                <span className="text-amber-600 dark:text-amber-300">
-                  {previewEstLiq !== null ? `$${fmtPrice(previewEstLiq, 2)}` : "—"}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="font-sans text-fg-subtle">Fee (0.035%)</span>
-                <span className="text-fg-muted">$3.50</span>
-              </div>
-            </div>
-          </div>
+function SpotScannerTable({
+  markets,
+  ticks,
+  isLoading,
+}: {
+  markets: SpotMarket[];
+  ticks: Record<string, { direction: "up" | "down" | "flat" }>;
+  isLoading: boolean;
+}) {
+  return (
+    <table className="w-full min-w-[600px] text-left text-sm">
+      <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-[#202532] dark:bg-[#0D1016] dark:text-[#6B7487]">
+        <tr>
+          <th className="px-5 py-3">Market</th>
+          <th className="px-4 py-3 text-right">Price</th>
+          <th className="px-4 py-3 text-right">24h Change</th>
+          <th className="hidden px-4 py-3 text-right sm:table-cell">24h Volume</th>
+          <th className="px-5 py-3 text-right">Trade</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-200 font-mono tabular-nums dark:divide-[#1D222E]">
+        {markets.map((m) => {
+          const up = (m.change24h ?? 0) >= 0;
+          const dir = ticks[m.id]?.direction ?? "flat";
+          const spotHref = `/spot?market=${encodeURIComponent(m.id)}`;
 
-          <div className="mt-3 rounded-lg bg-emerald-600 py-2 text-center text-xs font-bold text-white transition group-hover:bg-emerald-500 dark:bg-emerald-500 dark:text-[#07060A] dark:group-hover:bg-emerald-400">
-            Open Long {ethPerp.pair}
-          </div>
-        </div>
-      </div>
+          return (
+            <tr
+              key={m.id}
+              className="transition-colors hover:bg-slate-50 dark:hover:bg-[#151923]"
+            >
+              <td className="px-5 py-3.5 font-sans">
+                <Link href={spotHref} className="flex items-center gap-3">
+                  <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={28} />
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
+                        {m.pair}
+                      </span>
+                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:border-[#242936] dark:bg-[#0B0D11] dark:text-[#9AA3B5]">
+                        {m.category}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-[#6B7487]">{m.name}</div>
+                  </div>
+                </Link>
+              </td>
+              <td
+                className={`px-4 py-3.5 text-right font-semibold transition-colors duration-300 ${
+                  dir === "up"
+                    ? "text-up"
+                    : dir === "down"
+                      ? "text-down"
+                      : "text-slate-900 dark:text-[#F4F6FA]"
+                }`}
+              >
+                {m.price !== null ? (
+                  `$${fmtPrice(m.price, m.priceDecimals)}`
+                ) : isLoading ? (
+                  <span className="inline-block h-4 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#1A1F2B]" />
+                ) : (
+                  <span className="text-slate-400 dark:text-[#6B7487]">—</span>
+                )}
+              </td>
+              <td
+                className={`px-4 py-3.5 text-right font-semibold ${
+                  m.change24h === null
+                    ? "text-slate-400 dark:text-[#6B7487]"
+                    : up
+                      ? "text-up"
+                      : "text-down"
+                }`}
+              >
+                {m.change24h !== null ? (
+                  `${up ? "+" : ""}${m.change24h.toFixed(2)}%`
+                ) : isLoading ? (
+                  <span className="inline-block h-4 w-12 animate-pulse rounded bg-slate-200 dark:bg-[#1A1F2B]" />
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td className="hidden px-4 py-3.5 text-right text-slate-600 sm:table-cell dark:text-[#9AA3B5]">
+                {m.volume24hUsd !== null ? (
+                  fmtCompactUsd(m.volume24hUsd)
+                ) : isLoading ? (
+                  <span className="inline-block h-4 w-14 animate-pulse rounded bg-slate-200 dark:bg-[#1A1F2B]" />
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td className="px-5 py-3.5 text-right font-sans">
+                <Link
+                  href={spotHref}
+                  className="inline-flex items-center justify-center rounded-full border border-slate-300 bg-slate-900 px-3.5 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 dark:border-[#343C4E] dark:bg-[#F4F6FA] dark:text-[#0B0D11] dark:hover:bg-white"
+                >
+                  Trade
+                </Link>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
 
-      {/* Bottom Compact Position Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-panel-2/70 px-4 py-2 font-mono tabular-nums text-[11px] text-fg-muted dark:bg-[#0D0D12]">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="font-sans font-semibold text-fg">Live Preview</span>
-          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-up">
-            {ethPerp.pair} LONG 10x
-          </span>
-          <span className="hidden sm:inline">
-            Entry {livePosEntry !== null ? `$${fmtPrice(livePosEntry, 2)}` : "—"}
-          </span>
-          <span className="hidden md:inline">
-            Mark {liveMark !== null ? `$${fmtPrice(liveMark, 2)}` : "—"}
-          </span>
-        </div>
-        <span
-          className={`font-semibold ${
-            livePosPnl === null ? "text-fg-subtle" : livePosPnl >= 0 ? "text-up" : "text-down"
-          }`}
-        >
-          {livePosPnl !== null && livePosRoe !== null
-            ? `Est. PnL ${livePosPnl >= 0 ? "+" : "-"}$${fmtPrice(Math.abs(livePosPnl), 2)} (${livePosRoe >= 0 ? "+" : ""}${livePosRoe.toFixed(1)}%)`
-            : "—"}
-        </span>
-      </div>
-    </Link>
+function KeyShieldIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
   );
 }
