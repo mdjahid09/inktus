@@ -6,9 +6,13 @@ import { formatUnits, getAddress, isAddress, parseAbi, type Address } from "viem
 import { PairLogo } from "@/components/PairLogo";
 import { inkMainnet } from "@/lib/chains";
 import {
+  HOOKIT_TOKEN_ADDRESS,
+  KRAKT_TOKEN_ADDRESS,
   lookupInkTokenByAddress,
+  SENTRY_TOKEN_ADDRESS,
   type DexFeedSource,
   type DexTokenSourceTag,
+  type DexTokenVenueTag,
   type ExtendedSpotMarket,
   type TokenLookupResult,
 } from "@/lib/dexTokens";
@@ -66,6 +70,35 @@ function formatWalletBal(raw: bigint | undefined, decimals: number): string {
   return formatSmall(n, 4);
 }
 
+function marketHaystack(m: ExtendedSpotMarket): string {
+  return [
+    m.base,
+    m.name,
+    m.sourceTag ?? "",
+    m.venueTag ?? "",
+    m.dexPair?.dexName ?? "",
+    m.dexPair?.baseName ?? "",
+    m.dexPair?.dexUrl ?? "",
+    m.dexPair?.sourceTag ?? "",
+    m.dexPair?.venueTag ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+}
+
+function matchesSourceTab(m: ExtendedSpotMarket, target: "Sentry" | "Hookit" | "Krakt"): boolean {
+  const tag = m.sourceTag ?? m.dexPair?.sourceTag;
+  if (tag === target) return true;
+  const baseAddr = m.dexPair?.baseAddress?.toLowerCase();
+  if (target === "Sentry" && baseAddr === SENTRY_TOKEN_ADDRESS.toLowerCase()) return true;
+  if (target === "Hookit" && baseAddr === HOOKIT_TOKEN_ADDRESS.toLowerCase()) return true;
+  if (target === "Krakt" && baseAddr === KRAKT_TOKEN_ADDRESS.toLowerCase()) return true;
+  const hay = marketHaystack(m);
+  if (target === "Sentry") return /\bsentry\b|sentrylauncher|calamari/.test(hay);
+  if (target === "Hookit") return /\bhookit\b|hookitfun/.test(hay);
+  return /\bkrakt\b/.test(hay);
+}
+
 export function SpotSourceBadge({ tag }: { tag?: DexTokenSourceTag | "xStocks" }) {
   if (!tag) return null;
   const tone =
@@ -81,6 +114,15 @@ export function SpotSourceBadge({ tag }: { tag?: DexTokenSourceTag | "xStocks" }
       className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none ${tone}`}
     >
       {tag}
+    </span>
+  );
+}
+
+export function SpotVenueBadge({ venue }: { venue?: DexTokenVenueTag }) {
+  if (!venue) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[9.5px] font-medium leading-none text-fg-subtle">
+      {venue}
     </span>
   );
 }
@@ -218,11 +260,11 @@ export function SpotMarketExplorerModal({
         case "GRADUATED":
           return Boolean(m.isExternalDex && m.hasDexPool !== false);
         case "SENTRY":
-          return m.sourceTag === "Sentry" || m.dexPair?.sourceTag === "Sentry";
+          return matchesSourceTab(m, "Sentry");
         case "HOOKIT":
-          return m.sourceTag === "Hookit" || m.dexPair?.sourceTag === "Hookit";
+          return matchesSourceTab(m, "Hookit");
         case "KRAKT":
-          return m.sourceTag === "Krakt" || m.dexPair?.sourceTag === "Krakt";
+          return matchesSourceTab(m, "Krakt");
         case "XSTOCKS":
           return m.category === "xStocks";
         case "EQUITIES":
@@ -266,8 +308,10 @@ export function SpotMarketExplorerModal({
         m.name.toLowerCase().includes(q) ||
         m.category.toLowerCase().includes(q) ||
         (m.sourceTag?.toLowerCase().includes(q) ?? false) ||
+        (m.venueTag?.toLowerCase().includes(q) ?? false) ||
         (coreAddressByMarketId[m.id]?.toLowerCase().includes(q) ?? false) ||
         (m.dexPair?.dexName.toLowerCase().includes(q) ?? false) ||
+        (m.dexPair?.venueTag?.toLowerCase().includes(q) ?? false) ||
         (m.dexPair?.baseName.toLowerCase().includes(q) ?? false) ||
         (m.dexPair?.baseAddress.toLowerCase().includes(q) ?? false) ||
         (m.dexPair?.pairAddress.toLowerCase().includes(q) ?? false),
@@ -403,6 +447,7 @@ export function SpotMarketExplorerModal({
                             {lookupResult.quoteSymbol ? ` / ${lookupResult.quoteSymbol}` : ""}
                           </span>
                           <SpotSourceBadge tag={lookupResult.sourceTag} />
+                          <SpotVenueBadge venue={lookupResult.venueTag} />
                           {!lookupResult.hasDexPool && (
                             <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                               Ungraduated
@@ -540,6 +585,7 @@ export function SpotMarketExplorerModal({
                     : m.category === "xStocks"
                       ? "xStocks"
                       : undefined;
+                  const venueTag = m.venueTag ?? m.dexPair?.venueTag;
                   const subtitle = m.isExternalDex && m.dexPair
                     ? `${m.dexPair.baseName} · ${m.dexPair.dexName}`
                     : m.name;
@@ -567,6 +613,7 @@ export function SpotMarketExplorerModal({
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate font-bold text-fg">{m.pair}</span>
                               {badgeTag && <SpotSourceBadge tag={badgeTag} />}
+                              {venueTag && <SpotVenueBadge venue={venueTag} />}
                               {m.hasDexPool === false && (
                                 <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                                   No pool
@@ -638,7 +685,7 @@ export function SpotMarketExplorerModal({
 
         {/* Footer Bar */}
         <div className="flex items-center justify-between gap-2 border-t border-line bg-panel-2/50 px-4 py-2 text-[11px] text-fg-subtle sm:px-6">
-          <span>Graduated Ink Mainnet pools · Sentry · Hookit · Krakt · Ink DEX</span>
+          <span>Graduated Ink Mainnet pools · Sentry · Hookit · Krakt · InkyPump · Uniswap</span>
           <span className="hidden font-mono sm:inline">Press Esc to close</span>
         </div>
       </div>

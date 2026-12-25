@@ -3,9 +3,64 @@ import type { SpotMarket } from "./showcaseMarkets";
 
 export type DexFeedSource = "geckoterminal" | "dexscreener" | "fallback";
 export type DexTokenSourceTag = "Sentry" | "Hookit" | "Krakt" | "Ink DEX";
+export type DexTokenVenueTag = "Uniswap" | "InkyPump";
 
 /** Official Sentry Launchpad token ($SENTRY) on Ink Mainnet (57073). */
 export const SENTRY_TOKEN_ADDRESS = "0x33Fff28D963ecD1aF7BFcfFD271B688a137D46B8";
+/** Canonical Hookit ecosystem token ($HKT) on Ink Mainnet (57073). */
+export const HOOKIT_TOKEN_ADDRESS = "0xcf010BA185Fd6ee6027b141e2C32614D673f8258";
+/** Canonical Krakt ecosystem token ($KRAKT) on Ink Mainnet (57073). */
+export const KRAKT_TOKEN_ADDRESS = "0xeBAdB0eC09651afc67dB9038393fC7d3FCbA9668";
+/** Canonical Ink ecosystem token ($ANITA) on Ink Mainnet (57073). */
+export const ANITA_TOKEN_ADDRESS = "0x0606fc632ee812ba970af72f8489baaa443c4b98";
+
+export interface CuratedInkSeed {
+  symbol: string;
+  address?: string;
+  queryHint?: string;
+  sourceTagHint?: DexTokenSourceTag;
+  venueTagHint?: DexTokenVenueTag;
+}
+
+/**
+ * Curated server-side Ink Mainnet (57073) graduated ecosystem seed list.
+ * Every seed is hydrated dynamically with live price/liquidity/volume from DexScreener/GeckoTerminal/RPC
+ * (zero fabricated prices; dead or ungraduated pools are never forced into the default list).
+ */
+export const CURATED_INK_ECOSYSTEM_SEEDS: readonly CuratedInkSeed[] = [
+  {
+    symbol: "SENTRY",
+    address: SENTRY_TOKEN_ADDRESS,
+    queryHint: "sentry",
+    sourceTagHint: "Sentry",
+    venueTagHint: "Uniswap",
+  },
+  {
+    symbol: "HKT",
+    address: HOOKIT_TOKEN_ADDRESS,
+    queryHint: "hookit",
+    sourceTagHint: "Hookit",
+    venueTagHint: "Uniswap",
+  },
+  {
+    symbol: "KRAKT",
+    address: KRAKT_TOKEN_ADDRESS,
+    queryHint: "krakt",
+    sourceTagHint: "Krakt",
+    venueTagHint: "Uniswap",
+  },
+  {
+    symbol: "ANITA",
+    address: ANITA_TOKEN_ADDRESS,
+    queryHint: "anita",
+    sourceTagHint: "Ink DEX",
+    venueTagHint: "InkyPump",
+  },
+  { symbol: "INKYPUMP", queryHint: "inkypump", venueTagHint: "InkyPump" },
+  { symbol: "INKYSWAP", queryHint: "inkyswap", venueTagHint: "InkyPump" },
+  { symbol: "PURPLE", queryHint: "purple" },
+  { symbol: "SHROOMY", queryHint: "shroomy" },
+] as const;
 
 export interface DexTokenPair {
   id: string;
@@ -17,8 +72,10 @@ export interface DexTokenPair {
   quoteAddress: string;
   pairAddress: string;
   dexName: string;
-  /** Optional launchpad / venue origin tag when reliably identifiable (defaults to "Ink DEX"). */
+  /** Optional launchpad / origin tag when reliably identifiable (defaults to "Ink DEX"). */
   sourceTag?: DexTokenSourceTag;
+  /** Optional settlement / graduation venue tag ("Uniswap" or "InkyPump") preserved alongside sourceTag. */
+  venueTag?: DexTokenVenueTag;
   /** On-chain base token decimals when known. */
   baseDecimals?: number;
   /** True when discovered via Ink newly created/graduated pool feeds. */
@@ -57,6 +114,7 @@ export interface TokenLookupResult {
   logo?: string;
   logoPadded?: boolean;
   sourceTag: DexTokenSourceTag;
+  venueTag?: DexTokenVenueTag;
   hasDexPool: boolean;
   graduated: boolean;
   priceUsd: number | null;
@@ -80,6 +138,7 @@ export interface ExtendedSpotMarket extends SpotMarket {
   /** False for pasted tokens that exist on-chain but have no graduated DEX liquidity pool yet. */
   hasDexPool?: boolean;
   sourceTag?: DexTokenSourceTag;
+  venueTag?: DexTokenVenueTag;
   isNewPool?: boolean;
 }
 
@@ -132,9 +191,13 @@ export function formatDexName(raw: string): string {
   if (lower.includes("uniswap-v3") || lower.includes("uniswap_v3") || lower.includes("uniswap v3")) {
     return "Uniswap v3";
   }
+  if (lower.includes("uniswap-v2") || lower.includes("uniswap_v2") || lower.includes("uniswap v2")) {
+    return "Uniswap v2";
+  }
   if (lower.includes("uniswap")) return "Uniswap";
   if (lower.includes("calamari")) return "Calamari";
   if (lower.includes("reservoir")) return "Reservoir";
+  if (lower.includes("inkypump")) return "InkyPump";
   if (lower.includes("inkyswap")) return "InkySwap";
   if (lower.includes("dyorswap")) return "DyorSwap";
   if (lower.includes("squid")) return "Squid";
@@ -145,27 +208,35 @@ export function formatDexName(raw: string): string {
     .trim();
 }
 
-/**
- * Classifies an Ink Mainnet token's origin tag (`Sentry`, `Hookit`, `Krakt`, or `Ink DEX`)
- * strictly from verified DEX/launchpad metadata and canonical addresses (never guesses).
- */
-export function detectDexSourceTag(hints: {
+export interface DexTagHints {
   dexId?: string;
   dexName?: string;
   labels?: string[];
   websites?: string[];
+  socials?: string[];
   dexUrl?: string;
   baseAddress?: string;
   quoteAddress?: string;
   baseSymbol?: string;
   baseName?: string;
-}): DexTokenSourceTag {
-  const sentryLower = SENTRY_TOKEN_ADDRESS.toLowerCase();
-  if (
-    hints.baseAddress?.toLowerCase() === sentryLower ||
-    hints.quoteAddress?.toLowerCase() === sentryLower
-  ) {
+}
+
+/**
+ * Classifies an Ink Mainnet token's origin tag (`Sentry`, `Hookit`, `Krakt`, or `Ink DEX`)
+ * strictly from verified DEX/launchpad metadata, socials/websites, and canonical addresses.
+ */
+export function detectDexSourceTag(hints: DexTagHints): DexTokenSourceTag {
+  const baseLower = hints.baseAddress?.toLowerCase();
+  const quoteLower = hints.quoteAddress?.toLowerCase();
+
+  if (baseLower === SENTRY_TOKEN_ADDRESS.toLowerCase() || quoteLower === SENTRY_TOKEN_ADDRESS.toLowerCase()) {
     return "Sentry";
+  }
+  if (baseLower === HOOKIT_TOKEN_ADDRESS.toLowerCase() || quoteLower === HOOKIT_TOKEN_ADDRESS.toLowerCase()) {
+    return "Hookit";
+  }
+  if (baseLower === KRAKT_TOKEN_ADDRESS.toLowerCase() || quoteLower === KRAKT_TOKEN_ADDRESS.toLowerCase()) {
+    return "Krakt";
   }
 
   const haystack = [
@@ -173,15 +244,44 @@ export function detectDexSourceTag(hints: {
     hints.dexName ?? "",
     ...(hints.labels ?? []),
     ...(hints.websites ?? []),
+    ...(hints.socials ?? []),
     hints.dexUrl ?? "",
+    hints.baseName ?? "",
+    hints.baseSymbol ?? "",
   ]
     .join(" ")
     .toLowerCase();
 
   if (/\bsentry\b|sentrylauncher|sentry\.|calamari/.test(haystack)) return "Sentry";
-  if (/\bhookit\b|hookit\./.test(haystack)) return "Hookit";
+  if (/\bhookit\b|hookit\.|hookitfun/.test(haystack)) return "Hookit";
   if (/\bkrakt\b|krakt\./.test(haystack)) return "Krakt";
   return "Ink DEX";
+}
+
+/**
+ * Classifies an Ink Mainnet graduated pool's secondary settlement/graduation venue tag
+ * (`"Uniswap"` or `"InkyPump"`) without overwriting its launchpad `sourceTag`.
+ */
+export function detectDexVenueTag(hints: DexTagHints): DexTokenVenueTag | undefined {
+  const baseLower = hints.baseAddress?.toLowerCase();
+  const haystack = [
+    hints.dexId ?? "",
+    hints.dexName ?? "",
+    ...(hints.labels ?? []),
+    ...(hints.websites ?? []),
+    ...(hints.socials ?? []),
+    hints.dexUrl ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  if (/inkypump|inkyswap/.test(haystack) || baseLower === ANITA_TOKEN_ADDRESS.toLowerCase()) {
+    return "InkyPump";
+  }
+  if (/uniswap|calamari/.test(haystack)) {
+    return "Uniswap";
+  }
+  return undefined;
 }
 
 /**
@@ -381,6 +481,7 @@ export function dexPairToSpotMarket(p: DexTokenPair): ExtendedSpotMarket {
     dexPair: p,
     hasDexPool: true,
     sourceTag: p.sourceTag ?? "Ink DEX",
+    venueTag: p.venueTag,
     isNewPool: p.isNewPool,
   };
 }
@@ -417,6 +518,7 @@ export function lookupToSpotMarket(lookup: TokenLookupResult): ExtendedSpotMarke
     isExternalDex: true,
     hasDexPool: lookup.hasDexPool,
     sourceTag: lookup.sourceTag,
+    venueTag: lookup.venueTag,
     dexPair: {
       id: `custom-${lookup.address.toLowerCase()}`,
       pair: `${lookup.symbol} / ${quoteSym}`,
@@ -428,6 +530,7 @@ export function lookupToSpotMarket(lookup: TokenLookupResult): ExtendedSpotMarke
       pairAddress: lookup.pairAddress || lookup.address,
       dexName: lookup.dexName || lookup.sourceTag,
       sourceTag: lookup.sourceTag,
+      venueTag: lookup.venueTag,
       baseDecimals: lookup.decimals,
       priceUsd: lookup.priceUsd ?? 0,
       change24h: lookup.change24h ?? 0,

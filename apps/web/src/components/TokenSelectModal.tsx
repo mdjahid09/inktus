@@ -8,6 +8,7 @@ import { inkMainnet } from "@/lib/chains";
 import {
   lookupInkTokenByAddress,
   type DexTokenSourceTag,
+  type DexTokenVenueTag,
   type TokenLookupResult,
 } from "@/lib/dexTokens";
 import {
@@ -39,8 +40,10 @@ export interface SwapAsset {
   image?: string;
   /** Underlying v4 token record when `kind === "token"`. */
   tokenInfo?: V4TokenInfo;
-  /** Origin tag for external Ink Mainnet DEX tokens (`Hookit`, `Krakt`, `Ink DEX`). */
+  /** Origin tag for external Ink Mainnet DEX tokens (`Sentry`, `Hookit`, `Krakt`, `Ink DEX`). */
   sourceTag?: DexTokenSourceTag;
+  /** Optional settlement/graduation venue tag (`Uniswap`, `InkyPump`). */
+  venueTag?: DexTokenVenueTag;
   /** Live USD price when known from DEX discovery. */
   priceUsd?: number | null;
   /** Pool liquidity USD when known from DEX discovery. */
@@ -174,6 +177,7 @@ export function TokenSelectModal({
         opt.asset.name.toLowerCase().includes(q) ||
         opt.asset.address.toLowerCase().includes(q) ||
         (opt.asset.sourceTag?.toLowerCase().includes(q) ?? false) ||
+        (opt.asset.venueTag?.toLowerCase().includes(q) ?? false) ||
         (opt.asset.dexName?.toLowerCase().includes(q) ?? false) ||
         (opt.asset.tokenInfo?.quoteSymbol.toLowerCase().includes(q) ?? false)
       );
@@ -219,6 +223,7 @@ export function TokenSelectModal({
       logo: res.logo,
       logoPadded: res.logoPadded,
       sourceTag: res.sourceTag,
+      venueTag: res.venueTag,
       priceUsd: res.priceUsd,
       liquidityUsd: res.liquidityUsd,
       dexName: res.dexName,
@@ -312,6 +317,7 @@ export function TokenSelectModal({
                             {lookupResult.symbol}
                           </span>
                           <SourceTagBadge tag={lookupResult.sourceTag} />
+                          <VenueTagBadge venue={lookupResult.venueTag} />
                         </div>
                         <div className="flex items-center gap-1.5 truncate text-xs text-fg-muted">
                           <span className="truncate">{lookupResult.name}</span>
@@ -450,6 +456,15 @@ function SourceTagBadge({ tag }: { tag?: DexTokenSourceTag }) {
   );
 }
 
+function VenueTagBadge({ venue }: { venue?: DexTokenVenueTag }) {
+  if (!venue) return null;
+  return (
+    <span className="shrink-0 rounded border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[9px] font-medium text-fg-subtle">
+      {venue}
+    </span>
+  );
+}
+
 function AssetRow({
   opt,
   selected,
@@ -492,7 +507,12 @@ function AssetRow({
             <span className="truncate text-sm font-bold text-fg">
               {asset.kind === "token" ? `$${asset.symbol}` : asset.symbol}
             </span>
-            {asset.kind === "external" && <SourceTagBadge tag={asset.sourceTag ?? "Ink DEX"} />}
+            {asset.kind === "external" && (
+              <>
+                <SourceTagBadge tag={asset.sourceTag ?? "Ink DEX"} />
+                <VenueTagBadge venue={asset.venueTag} />
+              </>
+            )}
             {asset.tokenInfo && (
               <span className="rounded-full border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fg-subtle">
                 {asset.tokenInfo.quoteSymbol}

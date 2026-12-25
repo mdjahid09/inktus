@@ -247,6 +247,7 @@ function SwapContent() {
           logo: p.logo,
           logoPadded: p.logoPadded,
           sourceTag: p.sourceTag ?? "Ink DEX",
+          venueTag: p.venueTag,
           priceUsd: p.priceUsd > 0 ? p.priceUsd : null,
           liquidityUsd: p.liquidityUsd > 0 ? p.liquidityUsd : null,
           dexName: p.dexName,
