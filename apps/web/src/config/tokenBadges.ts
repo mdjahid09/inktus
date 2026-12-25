@@ -28,14 +28,18 @@ export function getTokenBadgeStatus(address: string | undefined | null): TokenBa
 
 /**
  * Returns true if a token should be hidden from discovery UIs:
- * matches explicit `HIDDEN_TOKENS` addresses OR any token named "Inktus" / symbol "$INKTUS".
+ * matches explicit `HIDDEN_TOKENS` addresses OR any non-official impersonator named "Inktus" / "$INKTUS".
+ * Official contract addresses in `OFFICIAL_TOKENS` are always allowed.
  */
 export function isHiddenToken(input: string | TokenVisibilityCandidate | undefined | null): boolean {
   if (!input) return false;
   if (typeof input === "string") {
-    return HIDDEN_TOKENS.has(normalizeAddress(input));
+    const addr = normalizeAddress(input);
+    if (isOfficialToken(addr)) return false;
+    return HIDDEN_TOKENS.has(addr);
   }
   const addr = normalizeAddress(input.token ?? input.address);
+  if (addr && isOfficialToken(addr)) return false;
   if (addr && HIDDEN_TOKENS.has(addr)) return true;
 
   const normName = (input.name ?? "").trim().replace(/^\$/, "").toLowerCase();

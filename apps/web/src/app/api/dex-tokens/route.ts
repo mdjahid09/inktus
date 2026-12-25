@@ -9,7 +9,7 @@ import {
   parseAbi,
   type Address,
 } from "viem";
-import { isHiddenToken } from "@/config/tokenBadges";
+import { isHiddenToken, isOfficialToken } from "@/config/tokenBadges";
 import { inkMainnet } from "@/lib/chains";
 import {
   CURATED_INK_ECOSYSTEM_SEEDS,
@@ -353,7 +353,9 @@ function extractDsSocials(item?: DexScreenerPair): string[] {
 }
 
 function isActiveGraduatedPool(p: DexTokenPair): boolean {
-  if (p.priceUsd <= 0 || p.liquidityUsd < MIN_LIQUIDITY_USD) return false;
+  if (p.priceUsd <= 0) return false;
+  if (isOfficialToken(p.baseAddress)) return p.liquidityUsd > 0;
+  if (p.liquidityUsd < MIN_LIQUIDITY_USD) return false;
   return (
     p.volume24hUsd >= MIN_VOLUME_24H_USD ||
     (p.txns24h ?? 0) >= MIN_ACTIVE_TXNS_24H ||
@@ -686,7 +688,6 @@ async function fetchFromGeckoTerminal(): Promise<CandidateDexPair[]> {
     const priceUsd = toNum(attrs.base_token_price_usd);
     const liquidityUsd = toNum(attrs.reserve_in_usd);
     const volume24hUsd = toNum(attrs.volume_usd?.h24);
-    if (priceUsd <= 0 || liquidityUsd < MIN_LIQUIDITY_USD) continue;
 
     const baseId = pool.relationships?.base_token?.data?.id ?? "";
     const quoteId = pool.relationships?.quote_token?.data?.id ?? "";
@@ -703,6 +704,10 @@ async function fetchFromGeckoTerminal(): Promise<CandidateDexPair[]> {
     if (!baseSymbol || !quoteSymbol) continue;
 
     const baseAddress = normalizeEvmAddress(baseMeta?.address || baseId.replace(/^ink_/i, ""));
+    const isOfficial = isOfficialToken(baseAddress);
+    if (priceUsd <= 0 || (!isOfficial && liquidityUsd < MIN_LIQUIDITY_USD) || (isOfficial && liquidityUsd <= 0)) {
+      continue;
+    }
     const quoteAddress = normalizeEvmAddress(quoteMeta?.address || quoteId.replace(/^ink_/i, ""));
     const rawDexName = dexById.get(dexId) || dexId;
     const dexName = cleanText(formatDexName(rawDexName), 32);
@@ -721,7 +726,7 @@ async function fetchFromGeckoTerminal(): Promise<CandidateDexPair[]> {
     const sourceTag =
       detectedSource !== "Ink DEX" ? detectedSource : (seedHint?.sourceTagHint ?? detectedSource);
     const venueTag = detectDexVenueTag(tagHints) ?? seedHint?.venueTagHint;
-    const logoMeta = resolveDexSymbolLogo(baseSymbol, baseMeta?.image_url);
+    const logoMeta = resolveDexSymbolLogo(baseSymbol, baseMeta?.image_url, baseAddress);
     const rawBuys = toOptNum(attrs.transactions?.h24?.buys);
     const rawSells = toOptNum(attrs.transactions?.h24?.sells);
     const buys = rawBuys !== undefined ? Math.max(0, Math.floor(rawBuys)) : undefined;
@@ -798,11 +803,18 @@ function normalizeDexScreenerPairs(payload: DexScreenerPair[] | null | undefined
     const volume24hUsd = toNum(item.volume?.h24);
     const baseSymbol = normalizeDisplaySymbol(item.baseToken?.symbol || "");
     const quoteSymbol = normalizeDisplaySymbol(item.quoteToken?.symbol || "");
-    if (priceUsd <= 0 || !baseSymbol || !quoteSymbol || liquidityUsd < MIN_LIQUIDITY_USD) {
+    const baseAddress = normalizeEvmAddress(item.baseToken?.address);
+    const isOfficial = isOfficialToken(baseAddress);
+    if (
+      priceUsd <= 0 ||
+      !baseSymbol ||
+      !quoteSymbol ||
+      (!isOfficial && liquidityUsd < MIN_LIQUIDITY_USD) ||
+      (isOfficial && liquidityUsd <= 0)
+    ) {
       continue;
     }
 
-    const baseAddress = normalizeEvmAddress(item.baseToken?.address);
     const quoteAddress = normalizeEvmAddress(item.quoteToken?.address);
     const dexName = cleanText(formatDexName(item.dexId || "Ink DEX"), 32);
     const dexUrl = safeHttpsUrl(item.url);
@@ -823,7 +835,7 @@ function normalizeDexScreenerPairs(payload: DexScreenerPair[] | null | undefined
     const sourceTag =
       detectedSource !== "Ink DEX" ? detectedSource : (seedHint?.sourceTagHint ?? detectedSource);
     const venueTag = detectDexVenueTag(tagHints) ?? seedHint?.venueTagHint;
-    const logoMeta = resolveDexSymbolLogo(baseSymbol, item.info?.imageUrl);
+    const logoMeta = resolveDexSymbolLogo(baseSymbol, item.info?.imageUrl, baseAddress);
     const rawBuys = toOptNum(item.txns?.h24?.buys);
     const rawSells = toOptNum(item.txns?.h24?.sells);
     const buys = rawBuys !== undefined ? Math.max(0, Math.floor(rawBuys)) : undefined;
@@ -1124,7 +1136,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const sourceTag =
       detectedSource !== "Ink DEX" ? detectedSource : (seedHint?.sourceTagHint ?? detectedSource);
     const venueTag = detectDexVenueTag(dsTagHints) ?? seedHint?.venueTagHint;
-    const logoMeta = resolveDexSymbolLogo(symbol, bestDs.info?.imageUrl);
+    const logoMeta = resolveDexSymbolLogo(symbol, bestDs.info?.imageUrl, checksumAddr);
     const decimals = rpcMeta?.decimals ?? 18;
     const explorerUrl = `https://explorer.inkonchain.com/address/${checksumAddr}`;
 
@@ -1293,7 +1305,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const sourceTag =
       detectedSource !== "Ink DEX" ? detectedSource : (seedHint?.sourceTagHint ?? detectedSource);
     const venueTag = detectDexVenueTag(gtTagHints) ?? seedHint?.venueTagHint;
-    const logoMeta = resolveDexSymbolLogo(symbol, gtTokenAttrs.image_url);
+    const logoMeta = resolveDexSymbolLogo(symbol, gtTokenAttrs.image_url, checksumAddr);
     const rawParts = cleanText(bestPool?.attributes?.name, 96)
       .split("/")
       .map((s) => s.trim());
@@ -1396,7 +1408,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const sourceTag =
       detectedSource !== "Ink DEX" ? detectedSource : (seedHint?.sourceTagHint ?? detectedSource);
     const venueTag = detectDexVenueTag(rpcTagHints) ?? seedHint?.venueTagHint;
-    const logoMeta = resolveDexSymbolLogo(rpcMeta.symbol, ungradDs?.info?.imageUrl);
+    const logoMeta = resolveDexSymbolLogo(rpcMeta.symbol, ungradDs?.info?.imageUrl, checksumAddr);
 
     const result: TokenLookupResult = {
       chain: "ink",

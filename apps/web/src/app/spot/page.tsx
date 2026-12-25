@@ -27,7 +27,7 @@ import {
 import { PairLogo } from "@/components/PairLogo";
 import { useLiveMarkets } from "@/components/LiveMarketProvider";
 import { InkDexChart } from "@/components/InkDexChart";
-import { InkDiscoverView } from "@/components/InkDiscoverView";
+import { InkDiscoverView, VerifiedCheckBadge } from "@/components/InkDiscoverView";
 import {
   SpotMarketExplorerModal,
   SpotSourceBadge,
@@ -60,6 +60,7 @@ import {
   type ExternalSwapQuote,
 } from "@/lib/externalSwap";
 import { formatSmall, shortAddress } from "@/lib/format";
+import { isOfficialToken } from "@/lib/officialTokens";
 import { fmtCompactUsd, fmtPrice } from "@/lib/showcaseMarkets";
 
 const SPOT_CHAIN_ID = inkMainnet.id; // Ink Mainnet (57073)
@@ -1256,6 +1257,7 @@ export default function SpotPage() {
                     <span className="font-display text-sm sm:text-base font-extrabold text-fg">
                       {deepLinkLookupPending ? "Loading…" : market.pair}
                     </span>
+                    {isOfficialToken(baseToken?.address) && <VerifiedCheckBadge size={16} />}
                     {isUngraduatedMarket ? (
                       <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                         Ungraduated

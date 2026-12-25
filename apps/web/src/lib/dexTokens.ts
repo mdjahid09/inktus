@@ -1,5 +1,8 @@
 import { isHiddenToken } from "@/config/tokenBadges";
+import { isOfficialToken, OFFICIAL_INKTUS_TOKEN_ADDRESS } from "@/lib/officialTokens";
 import type { SpotMarket } from "./showcaseMarkets";
+
+export { OFFICIAL_INKTUS_TOKEN_ADDRESS };
 
 export type DexFeedSource = "geckoterminal" | "dexscreener" | "fallback";
 export type DexTokenSourceTag = "Sentry" | "Hookit" | "Krakt" | "Ink DEX";
@@ -236,6 +239,11 @@ export interface CuratedInkSeed {
  */
 export const CURATED_INK_ECOSYSTEM_SEEDS: readonly CuratedInkSeed[] = [
   {
+    symbol: "INKTUS",
+    address: OFFICIAL_INKTUS_TOKEN_ADDRESS,
+    venueTagHint: "Uniswap",
+  },
+  {
     symbol: "SENTRY",
     address: SENTRY_TOKEN_ADDRESS,
     queryHint: "sentry",
@@ -396,7 +404,18 @@ const KNOWN_SYMBOL_LOGOS: Record<string, { logo: string; padded?: boolean }> = {
 export function resolveDexSymbolLogo(
   symbol: string,
   remoteUrl?: string | null,
+  tokenAddress?: string | null,
 ): { logo?: string; padded?: boolean } {
+  if (isOfficialToken(tokenAddress)) {
+    if (
+      remoteUrl &&
+      /^https:\/\//i.test(remoteUrl) &&
+      !/missing\.png|default[-_]token|placeholder/i.test(remoteUrl)
+    ) {
+      return { logo: remoteUrl };
+    }
+    return { logo: "/favicon-dark.png" };
+  }
   const normalized = symbol.trim().replace(/₮/g, "T").toUpperCase();
   const known = KNOWN_SYMBOL_LOGOS[normalized];
   if (known) return known;

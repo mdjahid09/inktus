@@ -1,3 +1,6 @@
+/** Official Inktus token ($INKTUS) on Ink Mainnet (57073). */
+export const OFFICIAL_INKTUS_TOKEN_ADDRESS = "0xe1d7d1e022195Bd2A12607845530D16F2Ac3A618";
+
 /**
  * Address-keyed official token registry.
  *
@@ -5,8 +8,7 @@
  * Never match by token name or symbol.
  */
 export const OFFICIAL_TOKENS = new Set<string>([
-  // Official $INKTUS on Ink Mainnet (57073): 0x8d71dC88f9766552AcED6f41bB9b81b84c2c011E
-  "0x8d71dc88f9766552aced6f41bb9b81b84c2c011e",
+  OFFICIAL_INKTUS_TOKEN_ADDRESS.toLowerCase(),
 ]);
 
 /** Returns true strictly when `address.toLowerCase()` is present in `OFFICIAL_TOKENS`. */

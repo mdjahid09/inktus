@@ -17,6 +17,7 @@ import {
   type TokenLookupResult,
 } from "@/lib/dexTokens";
 import { formatSmall, shortAddress } from "@/lib/format";
+import { isOfficialToken } from "@/lib/officialTokens";
 import { fmtCompactUsd } from "@/lib/showcaseMarkets";
 
 type DiscoverPreset = "mcap" | "trending" | "new" | "gainers" | "volume";
@@ -447,6 +448,11 @@ export function InkDiscoverView({
     const dir = sortDir === "desc" ? -1 : 1;
 
     return [...list].sort((a, b) => {
+      // Pin the official verified Inktus token strictly at the top of Discover
+      const aOfficial = isOfficialToken(a.dexPair?.baseAddress) ? 1 : 0;
+      const bOfficial = isOfficialToken(b.dexPair?.baseAddress) ? 1 : 0;
+      if (aOfficial !== bOfficial) return bOfficial - aOfficial;
+
       if (sortCol === "mcap") {
         // Prioritize launchpad & meme pools ahead of general wrappers/other tokens,
         // keeping live MCAP ordered within each tier (rows missing MCAP stay at the bottom of their tier).
@@ -773,6 +779,7 @@ export function InkDiscoverView({
                 </tr>
               ) : (
                 visibleMarkets.map((m) => {
+                  const isOfficial = isOfficialToken(m.dexPair?.baseAddress);
                   const mcap = getMcapValue(m);
                   const vol = getVolumeValue(m);
                   const liq = getLiquidityValue(m);
@@ -784,7 +791,11 @@ export function InkDiscoverView({
                     <tr
                       key={m.id}
                       onClick={() => onSelectToken(m)}
-                      className="group transition-colors hover:bg-panel-2/60 cursor-pointer"
+                      className={`group transition-colors cursor-pointer ${
+                        isOfficial
+                          ? "bg-[#3B82F6]/[0.04] hover:bg-[#3B82F6]/[0.075] dark:bg-[#3B82F6]/[0.05] dark:hover:bg-[#3B82F6]/[0.09]"
+                          : "hover:bg-panel-2/60"
+                      }`}
                     >
                       {/* 1. TOKEN */}
                       <td className="py-3 pl-4 pr-3 sm:pl-5">
@@ -798,6 +809,15 @@ export function InkDiscoverView({
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate font-bold text-fg">{m.base}</span>
+                              {isOfficial && (
+                                <>
+                                  <VerifiedCheckBadge />
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-[#3B82F6]/30 bg-[#3B82F6]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#2563EB] dark:border-[#60A5FA]/30 dark:bg-[#3B82F6]/12 dark:text-[#60A5FA]">
+                                    <PinIcon />
+                                    Pinned
+                                  </span>
+                                </>
+                              )}
                             </div>
                             <div className="flex items-center gap-1.5 truncate text-xs text-fg-subtle">
                               <span className="truncate">{subtitle}</span>
@@ -930,6 +950,52 @@ function SearchIcon({ className }: { className?: string }) {
     >
       <circle cx="11" cy="11" r="8" />
       <path d="m21 21-4.3-4.3" />
+    </svg>
+  );
+}
+
+export function VerifiedCheckBadge({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      role="img"
+      aria-label="Official verified token"
+      className="shrink-0 text-[#3B82F6]"
+    >
+      <title>Official verified Inktus token</title>
+      <path
+        fill="currentColor"
+        d="M22.25 12c0-1.43-.88-2.67-2.19-3.34.46-1.39.2-2.9-.81-3.91s-2.52-1.27-3.91-.81c-.66-1.31-1.91-2.19-3.34-2.19s-2.67.88-3.33 2.19c-1.4-.46-2.91-.2-3.92.81s-1.26 2.52-.8 3.91c-1.31.67-2.2 1.91-2.2 3.34s.89 2.67 2.2 3.34c-.46 1.39-.21 2.9.8 3.91s2.52 1.26 3.91.81c.67 1.31 1.91 2.19 3.34 2.19s2.68-.88 3.34-2.19c1.39.45 2.9.2 3.91-.81s1.27-2.52.81-3.91c1.31-.67 2.19-1.91 2.19-3.34Z"
+      />
+      <path
+        d="M9.2 12.4 11.1 14.3 15.2 9.9"
+        stroke="#FFFFFF"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function PinIcon() {
+  return (
+    <svg
+      width="10"
+      height="10"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
     </svg>
   );
 }
