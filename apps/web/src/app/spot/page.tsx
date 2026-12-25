@@ -38,7 +38,13 @@ import { useTokens } from "@/hooks/useTokens";
 import { useTxToast } from "@/hooks/useTxToast";
 import { useV4Quote } from "@/hooks/useV4Quote";
 import { explorerTx, inkMainnet } from "@/lib/chains";
-import { dexPairToSpotMarket, type ExtendedSpotMarket } from "@/lib/dexTokens";
+import {
+  dexPairToSpotMarket,
+  lookupInkTokenByAddress,
+  lookupToSpotMarket,
+  type ExtendedSpotMarket,
+  type TokenLookupResult,
+} from "@/lib/dexTokens";
 import {
   buildUniswapSwapUrl,
   ExternalSwapFetchError,
@@ -181,6 +187,10 @@ export default function SpotPage() {
   const [slippageBps, setSlippageBps] = useState<number>(100); // 1.0%
   const [stepLabel, setStepLabel] = useState<string | null>(null);
   const [history, setHistory] = useState<SpotFillRecord[]>([]);
+  const [customSpotMarkets, setCustomSpotMarkets] = useState<ExtendedSpotMarket[]>([]);
+  const [pastedLookupLoading, setPastedLookupLoading] = useState(false);
+  const [pastedLookupResult, setPastedLookupResult] = useState<TokenLookupResult | null>(null);
+  const [pastedLookupError, setPastedLookupError] = useState<string | null>(null);
 
   const pairMenuRef = useRef<HTMLDivElement>(null);
   const appliedQueryRef = useRef(false);
@@ -227,10 +237,21 @@ export default function SpotPage() {
     [dexPairs, getLivePrice],
   );
 
-  const allMarkets = useMemo<ExtendedSpotMarket[]>(
-    () => [...spots, ...dexSpotMarkets],
-    [spots, dexSpotMarkets],
-  );
+  const allMarkets = useMemo<ExtendedSpotMarket[]>(() => {
+    const seenIds = new Set<string>();
+    const seenBaseAddrs = new Set<string>();
+    const out: ExtendedSpotMarket[] = [];
+    const combined: ExtendedSpotMarket[] = [...spots, ...dexSpotMarkets, ...customSpotMarkets];
+    for (const m of combined) {
+      const baseAddr = m.dexPair?.baseAddress?.toLowerCase();
+      if (seenIds.has(m.id)) continue;
+      if (m.id.startsWith("custom-") && baseAddr && seenBaseAddrs.has(baseAddr)) continue;
+      seenIds.add(m.id);
+      if (baseAddr) seenBaseAddrs.add(baseAddr);
+      out.push(m);
+    }
+    return out;
+  }, [spots, dexSpotMarkets, customSpotMarkets]);
 
   // Honor `?market=<id|pair|base>` deep-links once without fighting manual market selection
   useEffect(() => {
@@ -280,6 +301,80 @@ export default function SpotPage() {
       window.removeEventListener("keydown", onKey);
     };
   }, [pairMenuOpen]);
+
+  const trimmedPairSearch = pairSearch.trim();
+  const pastedLookupAddress = useMemo<Address | null>(() => {
+    if (!pairMenuOpen || !isAddress(trimmedPairSearch)) return null;
+    const low = trimmedPairSearch.toLowerCase();
+    const alreadyExists = allMarkets.some(
+      (m) =>
+        m.dexPair?.baseAddress.toLowerCase() === low ||
+        m.dexPair?.pairAddress.toLowerCase() === low ||
+        CORE_SPOT_BASE_ADDRESS[m.id]?.toLowerCase() === low,
+    );
+    if (alreadyExists) return null;
+    try {
+      return getAddress(trimmedPairSearch);
+    } catch {
+      return null;
+    }
+  }, [pairMenuOpen, trimmedPairSearch, allMarkets]);
+
+  useEffect(() => {
+    if (!pastedLookupAddress) {
+      setPastedLookupLoading(false);
+      setPastedLookupResult(null);
+      setPastedLookupError(null);
+      return;
+    }
+    const controller = new AbortController();
+    setPastedLookupLoading(true);
+    setPastedLookupError(null);
+    setPastedLookupResult(null);
+
+    const timer = setTimeout(() => {
+      void lookupInkTokenByAddress(pastedLookupAddress, controller.signal).then((res) => {
+        if (controller.signal.aborted) return;
+        setPastedLookupLoading(false);
+        if (res.token) {
+          setPastedLookupResult(res.token);
+          setPastedLookupError(null);
+        } else if (res.error) {
+          setPastedLookupResult(null);
+          setPastedLookupError(res.error);
+        }
+      });
+    }, 220);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [pastedLookupAddress]);
+
+  const { data: pastedLookupBalance } = useReadContract({
+    address: pastedLookupResult && isAddress(pastedLookupResult.address)
+      ? getAddress(pastedLookupResult.address)
+      : undefined,
+    abi: erc20Abi,
+    functionName: "balanceOf",
+    args: address ? [address] : undefined,
+    chainId: SPOT_CHAIN_ID,
+    query: {
+      enabled: !!address && !!pastedLookupResult && isAddress(pastedLookupResult.address),
+      staleTime: 10_000,
+    },
+  });
+
+  const handleImportSpotLookup = useCallback((lookup: TokenLookupResult) => {
+    const imported = lookupToSpotMarket(lookup);
+    setCustomSpotMarkets((prev) =>
+      prev.some((m) => m.id === imported.id) ? prev : [imported, ...prev],
+    );
+    setMarketId(imported.id);
+    setPairMenuOpen(false);
+    setPairSearch("");
+  }, []);
 
   // Resolve raw base & quote contract addresses on Ink Mainnet (57073) for the active market
   const marketAddresses = useMemo<{ baseAddress: Address | null; quoteAddress: Address | null }>(() => {
@@ -346,6 +441,11 @@ export default function SpotPage() {
     for (const [k, v] of Object.entries(KNOWN_DECIMALS_BY_ADDRESS)) {
       map.set(k, v);
     }
+    for (const m of customSpotMarkets) {
+      if (m.dexPair?.baseAddress && typeof m.dexPair.baseDecimals === "number") {
+        map.set(m.dexPair.baseAddress.toLowerCase(), m.dexPair.baseDecimals);
+      }
+    }
     erc20AddressesToRead.forEach((addr, idx) => {
       const res = decimalResults?.[idx];
       if (res?.status === "success" && typeof res.result === "number" && Number.isInteger(res.result)) {
@@ -353,7 +453,7 @@ export default function SpotPage() {
       }
     });
     return map;
-  }, [erc20AddressesToRead, decimalResults]);
+  }, [customSpotMarkets, erc20AddressesToRead, decimalResults]);
 
   const balanceByAddr = useMemo(() => {
     const map = new Map<string, bigint>();
@@ -412,6 +512,7 @@ export default function SpotPage() {
   }, [v4MainnetConfig, activeChain.chainId, v4Tokens, baseToken, quoteToken]);
 
   const isV4Route = Boolean(matchedV4Token && v4MainnetConfig);
+  const isUngraduatedMarket = market.hasDexPool === false;
   const activeSpender: Address | undefined = isV4Route ? v4MainnetConfig?.swapRouter : LIFI_DIAMOND_INK;
   const quoteScope: "quote" | "dex" = market.isExternalDex ? "dex" : "quote";
 
@@ -450,7 +551,8 @@ export default function SpotPage() {
     poolKey: matchedV4Token?.poolKey,
     zeroForOne: v4ZeroForOne,
     amountIn: debouncedIn,
-    enabled: orderType === "market" && isV4Route && decimalsReady && debouncedIn > 0n,
+    enabled:
+      orderType === "market" && !isUngraduatedMarket && isV4Route && decimalsReady && debouncedIn > 0n,
   });
 
   const lifiQuoteQuery = useQuery<ExternalSwapQuote, ExternalSwapFetchError>({
@@ -466,6 +568,7 @@ export default function SpotPage() {
     ],
     enabled:
       orderType === "market" &&
+      !isUngraduatedMarket &&
       !isV4Route &&
       !!payToken &&
       !!receiveToken &&
@@ -567,7 +670,15 @@ export default function SpotPage() {
   });
 
   const filteredMarkets = useMemo<ExtendedSpotMarket[]>(() => {
-    const sortedDex = [...dexSpotMarkets].sort((a, b) => {
+    const mergedDex: ExtendedSpotMarket[] = [...dexSpotMarkets];
+    const seenDex = new Set(mergedDex.map((m) => m.id));
+    for (const c of customSpotMarkets) {
+      if (!seenDex.has(c.id)) {
+        mergedDex.unshift(c);
+        seenDex.add(c.id);
+      }
+    }
+    const sortedDex = [...mergedDex].sort((a, b) => {
       if (dexSort === "liquidity") {
         return (b.dexPair?.liquidityUsd ?? 0) - (a.dexPair?.liquidityUsd ?? 0);
       }
@@ -590,11 +701,13 @@ export default function SpotPage() {
         m.base.toLowerCase().includes(q) ||
         m.name.toLowerCase().includes(q) ||
         m.category.toLowerCase().includes(q) ||
+        (m.sourceTag?.toLowerCase().includes(q) ?? false) ||
+        (CORE_SPOT_BASE_ADDRESS[m.id]?.toLowerCase().includes(q) ?? false) ||
         (m.dexPair?.dexName.toLowerCase().includes(q) ?? false) ||
         (m.dexPair?.baseAddress.toLowerCase().includes(q) ?? false) ||
         (m.dexPair?.pairAddress.toLowerCase().includes(q) ?? false),
     );
-  }, [dexSort, dexSpotMarkets, pairFilter, pairSearch, spots]);
+  }, [customSpotMarkets, dexSort, dexSpotMarkets, pairFilter, pairSearch, spots]);
 
   const availableDisplay = !isConnected
     ? "Connect wallet"
@@ -624,6 +737,11 @@ export default function SpotPage() {
 
     // Limit orders are informational / coming soon — never mutate local fake state
     if (orderType === "limit") return;
+
+    if (isUngraduatedMarket) {
+      toast.error("No DEX pool yet (bonding curve / ungraduated).");
+      return;
+    }
 
     if (!isConnected || !address) {
       openConnectModal?.();
@@ -990,7 +1108,10 @@ export default function SpotPage() {
   let marketCtaDisabled = false;
   let marketCtaVariant: "buy" | "sell" | "connect" | "switch" = side;
 
-  if (!isConnected) {
+  if (isUngraduatedMarket) {
+    marketCtaLabel = "No DEX pool yet";
+    marketCtaDisabled = true;
+  } else if (!isConnected) {
     marketCtaLabel = "Connect Wallet";
     marketCtaVariant = "connect";
     marketCtaDisabled = false;
@@ -1044,9 +1165,20 @@ export default function SpotPage() {
                 <div>
                   <div className="flex items-center gap-1.5">
                     <span className="font-display text-base font-extrabold text-fg">{market.pair}</span>
-                    <span className="rounded-md border border-line bg-panel px-1.5 py-0.5 text-[10px] font-semibold text-fg-muted">
-                      {market.isExternalDex && market.dexPair ? market.dexPair.dexName : "Spot"}
-                    </span>
+                    {isUngraduatedMarket ? (
+                      <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        Ungraduated
+                      </span>
+                    ) : (
+                      <span className="rounded-md border border-line bg-panel px-1.5 py-0.5 text-[10px] font-semibold text-fg-muted">
+                        {market.isExternalDex && market.dexPair ? market.dexPair.dexName : "Spot"}
+                      </span>
+                    )}
+                    {market.sourceTag && market.sourceTag !== "Ink DEX" && (
+                      <span className="rounded-md border border-line bg-panel-2 px-1.5 py-0.5 text-[10px] font-semibold text-fg-subtle">
+                        {market.sourceTag}
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-fg-subtle">{market.name}</div>
                 </div>
@@ -1058,7 +1190,7 @@ export default function SpotPage() {
                   <div className="space-y-2 border-b border-line p-2.5">
                     <input
                       className="input h-9 rounded-xl px-3 text-xs"
-                      placeholder="Search symbol, DEX, or contract address..."
+                      placeholder="Search symbol, DEX, or paste 0x address..."
                       value={pairSearch}
                       onChange={(e) => setPairSearch(e.target.value)}
                     />
@@ -1117,6 +1249,90 @@ export default function SpotPage() {
                     <span className="text-right">Price / 24h</span>
                   </div>
                   <div className="max-h-96 overflow-y-auto p-1.5">
+                    {/* Paste-Address On-Chain / DEX Lookup */}
+                    {pastedLookupAddress && (
+                      <div className="mb-2 border-b border-line/70 pb-2">
+                        <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                          Ink Mainnet Contract Lookup
+                        </div>
+                        {pastedLookupLoading ? (
+                          <div className="flex items-center gap-2.5 rounded-xl border border-line bg-panel-2/60 px-3 py-2.5 text-xs text-fg-muted">
+                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-fg-subtle border-t-transparent" />
+                            <span>
+                              Looking up{" "}
+                              <span className="font-mono">{shortAddress(pastedLookupAddress, 4)}</span>…
+                            </span>
+                          </div>
+                        ) : pastedLookupResult ? (
+                          <button
+                            type="button"
+                            onClick={() => handleImportSpotLookup(pastedLookupResult)}
+                            className="w-full rounded-xl border border-line bg-panel-2/60 px-3 py-2.5 text-left transition hover:border-slate-300 hover:bg-panel-2 dark:hover:border-white/[0.18] cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2.5">
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <PairLogo
+                                  logo={pastedLookupResult.logo}
+                                  symbol={pastedLookupResult.symbol}
+                                  padded={pastedLookupResult.logoPadded}
+                                  size={24}
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate text-sm font-bold text-fg">
+                                      {pastedLookupResult.symbol}
+                                      {pastedLookupResult.quoteSymbol
+                                        ? ` / ${pastedLookupResult.quoteSymbol}`
+                                        : ""}
+                                    </span>
+                                    <span className="shrink-0 rounded border border-line bg-panel px-1 py-0.5 text-[9px] font-semibold text-fg-muted">
+                                      {pastedLookupResult.sourceTag}
+                                    </span>
+                                  </div>
+                                  <div className="truncate text-[11px] text-fg-subtle">
+                                    {pastedLookupResult.name} ·{" "}
+                                    <span className="font-mono">
+                                      {shortAddress(pastedLookupResult.address, 4)}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="shrink-0 text-right font-mono tabular-nums text-xs">
+                                {pastedLookupResult.hasDexPool && pastedLookupResult.priceUsd ? (
+                                  <>
+                                    <div className="font-bold text-fg">
+                                      ${fmtPrice(pastedLookupResult.priceUsd, pastedLookupResult.priceUsd < 0.01 ? 6 : 4)}
+                                    </div>
+                                    <div className="text-[10px] text-fg-subtle">
+                                      Liq {fmtCompactUsd(pastedLookupResult.liquidityUsd)}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="text-[10px] font-semibold text-amber-600 dark:text-amber-300">
+                                    No pool
+                                  </div>
+                                )}
+                                {address && pastedLookupBalance !== undefined && (
+                                  <div className="text-[10px] text-fg-muted">
+                                    Bal: {formatTokenBalance(pastedLookupBalance, pastedLookupResult.decimals)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            {!pastedLookupResult.hasDexPool && (
+                              <div className="mt-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                No DEX pool yet (bonding curve / ungraduated)
+                              </div>
+                            )}
+                          </button>
+                        ) : pastedLookupError ? (
+                          <div className="rounded-xl border border-line bg-panel-2/40 px-3 py-2 text-xs text-fg-muted">
+                            {pastedLookupError}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+
                     {dexLoading && pairFilter === "dex" ? (
                       <div className="space-y-1.5 p-2">
                         {Array.from({ length: 6 }).map((_, idx) => (
@@ -1124,9 +1340,11 @@ export default function SpotPage() {
                         ))}
                       </div>
                     ) : filteredMarkets.length === 0 ? (
-                      <div className="px-3 py-6 text-center text-xs text-fg-subtle">
-                        No matching pairs found.
-                      </div>
+                      !pastedLookupAddress ? (
+                        <div className="px-3 py-6 text-center text-xs text-fg-subtle">
+                          No matching pairs found. Paste any Ink Mainnet 0x token address to look it up.
+                        </div>
+                      ) : null
                     ) : (
                       filteredMarkets.map((m) => {
                         const active = m.id === market.id;
@@ -1150,9 +1368,18 @@ export default function SpotPage() {
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5">
                                   <span className="truncate text-sm font-bold text-fg">{m.pair}</span>
-                                  {m.isExternalDex && m.dexPair && (
+                                  {m.hasDexPool === false ? (
+                                    <span className="shrink-0 rounded border border-amber-500/35 bg-amber-500/10 px-1 py-0.5 text-[9px] font-semibold text-amber-700 dark:text-amber-300">
+                                      No pool
+                                    </span>
+                                  ) : m.isExternalDex && m.dexPair ? (
                                     <span className="shrink-0 rounded border border-line bg-panel-2 px-1 py-0.5 text-[9px] font-semibold text-fg-muted">
                                       {m.dexPair.dexName}
+                                    </span>
+                                  ) : null}
+                                  {m.sourceTag && m.sourceTag !== "Ink DEX" && (
+                                    <span className="shrink-0 rounded border border-line bg-panel px-1 py-0.5 text-[9px] font-semibold text-fg-subtle">
+                                      {m.sourceTag}
                                     </span>
                                   )}
                                 </div>
@@ -1554,8 +1781,19 @@ export default function SpotPage() {
               </span>
             </div>
 
+            {/* Ungraduated / No DEX Pool Notice */}
+            {isUngraduatedMarket && orderType === "market" && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-[11px] text-amber-800 dark:text-amber-200">
+                <div className="font-semibold">No DEX pool yet (bonding curve / ungraduated)</div>
+                <p className="mt-0.5 opacity-90">
+                  <span className="font-mono font-semibold">{market.base}</span> exists on Ink Mainnet
+                  but does not have active graduated DEX liquidity yet.
+                </p>
+              </div>
+            )}
+
             {/* Wrong Network Prompt Banner */}
-            {wrongSpotNetwork && orderType === "market" && (
+            {wrongSpotNetwork && orderType === "market" && !isUngraduatedMarket && (
               <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
                 Connected to chain #{walletChainId}. Switch to <b>Ink Mainnet (57073)</b> to execute Spot trades.
               </div>

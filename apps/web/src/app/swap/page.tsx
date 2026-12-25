@@ -18,10 +18,14 @@ import { useConnectModal } from "@rainbow-me/rainbowkit";
 import {
   formatEther,
   formatUnits,
+  getAddress,
+  isAddress,
+  parseAbi,
   parseEther,
   parseEventLogs,
   parseUnits,
   zeroAddress,
+  type Address,
 } from "viem";
 import { inktusSwapRouterAbi } from "@/contracts/v4/InktusSwapRouterAbi";
 import { inktusTaxHookAbi } from "@/contracts/v4/InktusTaxHookAbi";
@@ -30,6 +34,7 @@ import { mockXStockAbi } from "@/contracts/v4/MockXStockAbi";
 import { poolManagerAbi } from "@/contracts/v4/UniswapV4Abis";
 import { useActiveChain } from "@/hooks/useActiveChain";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useDexTokens } from "@/hooks/useDexTokens";
 import { useLiveEthPrice } from "@/hooks/useEthPrice";
 import { useTokens, type V4TokenInfo } from "@/hooks/useTokens";
 import { useTxToast } from "@/hooks/useTxToast";
@@ -48,6 +53,7 @@ import {
   formatTaxBps,
   formatTokenAmount,
   formatUsd,
+  shortAddress,
 } from "@/lib/format";
 import { getChain } from "@/lib/chains";
 import {
@@ -65,13 +71,15 @@ import { isStableQuoteSymbol, previewHookTax } from "@/lib/v4";
 const SLIPPAGE_PRESETS = [50, 100, 300] as const; // bps: 0.5%, 1%, 3%
 const BPS = 10_000n;
 const ETH_GAS_BUFFER = parseEther("0.0002");
+const ERC20_DECIMALS_ABI = parseAbi(["function decimals() view returns (uint8)"]);
 
 type SwapRoute =
   | { kind: "direct-buy"; token: V4TokenInfo; quote: SwapAsset }
   | { kind: "direct-sell"; token: V4TokenInfo; quote: SwapAsset }
   | { kind: "two-hop"; sellToken: V4TokenInfo; buyToken: V4TokenInfo; viaQuote: SwapAsset }
-  | { kind: "external-aggregator"; from: SwapAsset; to: SwapAsset }
-  | { kind: "external-fallback"; from: SwapAsset; to: SwapAsset };
+  | { kind: "external-aggregator"; from: SwapAsset; to: SwapAsset; scope: "quote" | "dex" }
+  | { kind: "external-fallback"; from: SwapAsset; to: SwapAsset }
+  | { kind: "ungraduated"; asset: SwapAsset };
 
 function resolveRoute(
   pay: SwapAsset | undefined,
@@ -81,9 +89,16 @@ function resolveRoute(
 ): SwapRoute | null {
   if (!pay || !receive || pay.id === receive.id) return null;
 
-  if (pay.kind === "quote" && receive.kind === "quote") {
+  if (pay.hasDexPool === false) return { kind: "ungraduated", asset: pay };
+  if (receive.hasDexPool === false) return { kind: "ungraduated", asset: receive };
+
+  if (
+    (pay.kind === "quote" || pay.kind === "external") &&
+    (receive.kind === "quote" || receive.kind === "external")
+  ) {
     if (chainId === EXTERNAL_SWAP_CHAIN_ID) {
-      return { kind: "external-aggregator", from: pay, to: receive };
+      const scope = pay.kind === "external" || receive.kind === "external" ? "dex" : "quote";
+      return { kind: "external-aggregator", from: pay, to: receive, scope };
     }
     return { kind: "external-fallback", from: pay, to: receive };
   }
@@ -130,6 +145,7 @@ function SwapContent() {
   const { address, isConnected, chainId: walletChainId } = useAccount();
   const { chainId, v4, wrongNetwork } = useActiveChain();
   const { tokens, isLoading: tokensLoading, refetch: refetchTokens } = useTokens();
+  const { pairs: dexPairs } = useDexTokens();
   const liveEthUsd = useLiveEthPrice();
   const { openConnectModal } = useConnectModal();
   const { switchChainAsync } = useSwitchChain();
@@ -137,7 +153,48 @@ function SwapContent() {
   const { sendTransactionAsync } = useSendTransaction();
   const runTx = useTxToast(chainId);
 
-  // Build unified SwapAsset catalog: native ETH + allowlisted quotes + all launched Inktus tokens
+  const [importedAssets, setImportedAssets] = useState<SwapAsset[]>([]);
+
+  // Read exact on-chain ERC-20 decimals for graduated Ink Mainnet DEX tokens whose decimals aren't static
+  const externalDexAddresses = useMemo<Address[]>(() => {
+    if (chainId !== EXTERNAL_SWAP_CHAIN_ID) return [];
+    const seen = new Set<string>(
+      (v4?.quoteCurrencies ?? []).map((q) => q.address.toLowerCase()),
+    );
+    const out: Address[] = [];
+    for (const p of dexPairs) {
+      if (!isAddress(p.baseAddress)) continue;
+      const checksum = getAddress(p.baseAddress);
+      const low = checksum.toLowerCase();
+      if (low === zeroAddress || seen.has(low)) continue;
+      seen.add(low);
+      out.push(checksum);
+    }
+    return out;
+  }, [chainId, v4, dexPairs]);
+
+  const { data: extDecimalsResults } = useReadContracts({
+    contracts: externalDexAddresses.map((addr) => ({
+      address: addr,
+      abi: ERC20_DECIMALS_ABI,
+      functionName: "decimals" as const,
+      chainId: EXTERNAL_SWAP_CHAIN_ID,
+    })),
+    query: { enabled: externalDexAddresses.length > 0, staleTime: Infinity },
+  });
+
+  const extDecimalsByAddr = useMemo(() => {
+    const map = new Map<string, number>();
+    externalDexAddresses.forEach((addr, idx) => {
+      const res = extDecimalsResults?.[idx];
+      if (res?.status === "success" && typeof res.result === "number" && Number.isInteger(res.result)) {
+        map.set(addr.toLowerCase(), res.result);
+      }
+    });
+    return map;
+  }, [externalDexAddresses, extDecimalsResults]);
+
+  // Build unified SwapAsset catalog: native ETH + allowlisted quotes + graduated Ink DEX tokens + imported tokens + Inktus v4 pools
   const allAssets = useMemo<SwapAsset[]>(() => {
     const quotes: SwapAsset[] = (v4?.quoteCurrencies ?? []).map((q) => ({
       id: q.address.toLowerCase(),
@@ -149,6 +206,7 @@ function SwapContent() {
       isNative: q.isNative,
       logo: q.logo,
       logoPadded: q.logoPadded,
+      hasDexPool: true,
     }));
 
     const launched: SwapAsset[] = tokens.map((t) => {
@@ -163,11 +221,48 @@ function SwapContent() {
         isNative: false,
         image: meta?.image,
         tokenInfo: t,
+        hasDexPool: true,
       };
     });
 
-    return [...quotes, ...launched];
-  }, [v4, tokens]);
+    const seenIds = new Set<string>([...quotes.map((q) => q.id), ...launched.map((l) => l.id)]);
+    const externals: SwapAsset[] = [];
+
+    if (chainId === EXTERNAL_SWAP_CHAIN_ID) {
+      for (const p of dexPairs) {
+        if (!isAddress(p.baseAddress)) continue;
+        const checksum = getAddress(p.baseAddress);
+        const low = checksum.toLowerCase();
+        if (low === zeroAddress || seenIds.has(low)) continue;
+        seenIds.add(low);
+        const resolvedDecimals = extDecimalsByAddr.get(low) ?? p.baseDecimals ?? 18;
+        externals.push({
+          id: low,
+          address: checksum,
+          symbol: p.baseSymbol,
+          name: p.baseName,
+          decimals: resolvedDecimals,
+          kind: "external",
+          isNative: false,
+          logo: p.logo,
+          logoPadded: p.logoPadded,
+          sourceTag: p.sourceTag ?? "Ink DEX",
+          priceUsd: p.priceUsd > 0 ? p.priceUsd : null,
+          liquidityUsd: p.liquidityUsd > 0 ? p.liquidityUsd : null,
+          dexName: p.dexName,
+          hasDexPool: true,
+        });
+      }
+
+      for (const imp of importedAssets) {
+        if (seenIds.has(imp.id)) continue;
+        seenIds.add(imp.id);
+        externals.push(imp);
+      }
+    }
+
+    return [...quotes, ...externals, ...launched];
+  }, [v4, tokens, chainId, dexPairs, extDecimalsByAddr, importedAssets]);
 
   const assetById = useMemo(() => {
     const m = new Map<string, SwapAsset>();
@@ -270,6 +365,8 @@ function SwapContent() {
 
   const isExternalRoute = route?.kind === "external-aggregator";
   const isExternalFallback = route?.kind === "external-fallback";
+  const isUngraduatedRoute = route?.kind === "ungraduated";
+  const externalScope = route?.kind === "external-aggregator" ? route.scope : "quote";
   const isV4Route =
     route?.kind === "direct-buy" || route?.kind === "direct-sell" || route?.kind === "two-hop";
 
@@ -385,6 +482,7 @@ function SwapContent() {
       debouncedIn.toString(),
       slippageBps,
       address?.toLowerCase() ?? "preview",
+      externalScope,
     ],
     enabled:
       isExternalRoute &&
@@ -401,6 +499,7 @@ function SwapContent() {
           fromAmount: debouncedIn,
           slippageBps,
           fromAddress: address,
+          scope: externalScope,
         },
         signal,
       ),
@@ -462,6 +561,7 @@ function SwapContent() {
     if (
       !route ||
       route.kind === "external-fallback" ||
+      route.kind === "ungraduated" ||
       !payAsset ||
       !receiveAsset ||
       finalAmountOut === undefined ||
@@ -536,15 +636,25 @@ function SwapContent() {
 
     if (selectorSide === "pay") {
       return allAssets.map((asset) => {
+        if (asset.hasDexPool === false) {
+          return {
+            asset,
+            balance: balanceById.get(asset.id),
+            routeHint: "No DEX pool yet",
+          };
+        }
         const hasV4Pool =
           asset.kind === "token" ||
           tokens.some((t) => t.quoteCurrency.toLowerCase() === asset.id);
-        const canRouteExternally = asset.kind === "quote" && quoteCount >= 2;
+        const canRouteExternally =
+          (asset.kind === "quote" || asset.kind === "external") && quoteCount >= 2;
         const enabled = hasV4Pool || canRouteExternally;
 
         let routeHint: string;
         if (asset.tokenInfo) {
           routeHint = `${asset.tokenInfo.quoteSymbol} pool`;
+        } else if (asset.kind === "external") {
+          routeHint = asset.dexName || "via LI.FI";
         } else if (chainId === EXTERNAL_SWAP_CHAIN_ID) {
           routeHint = hasV4Pool ? "Direct v4 / LI.FI" : "via LI.FI";
         } else {
@@ -561,10 +671,17 @@ function SwapContent() {
       });
     }
 
-    // "You receive": enable all assets routable from current `payAsset` (LI.FI for quotes on Ink Mainnet, Direct v4 / 2-step for Inktus tokens)
+    // "You receive": enable all assets routable from current `payAsset` (LI.FI for quotes & graduated DEX tokens on Ink Mainnet, Direct v4 / 2-step for Inktus tokens)
     return allAssets.map((asset) => {
       if (payAsset && asset.id === payAsset.id) {
         return { asset, balance: balanceById.get(asset.id), disabled: true, disabledReason: "Selected" };
+      }
+      if (asset.hasDexPool === false) {
+        return {
+          asset,
+          balance: balanceById.get(asset.id),
+          routeHint: "No DEX pool yet",
+        };
       }
       const r = resolveRoute(payAsset, asset, assetById, chainId);
       if (!r) {
@@ -577,13 +694,15 @@ function SwapContent() {
         return { asset, balance: balanceById.get(asset.id), disabled: true, disabledReason: reqPair };
       }
       const routeHint =
-        r.kind === "external-aggregator"
-          ? "via LI.FI"
-          : r.kind === "external-fallback"
-            ? "Uniswap ↗"
-            : r.kind === "two-hop"
-              ? `via ${r.viaQuote.symbol}`
-              : "Direct v4";
+        r.kind === "ungraduated"
+          ? "No DEX pool yet"
+          : r.kind === "external-aggregator"
+            ? "via LI.FI"
+            : r.kind === "external-fallback"
+              ? "Uniswap ↗"
+              : r.kind === "two-hop"
+                ? `via ${r.viaQuote.symbol}`
+                : "Direct v4";
       return {
         asset,
         balance: balanceById.get(asset.id),
@@ -669,6 +788,7 @@ function SwapContent() {
       !v4 ||
       !route ||
       route.kind === "external-fallback" ||
+      route.kind === "ungraduated" ||
       !payAsset ||
       !receiveAsset ||
       !parsedIn ||
@@ -723,6 +843,7 @@ function SwapContent() {
             slippageBps,
             fromAddress: address,
             fresh: true,
+            scope: route.scope,
           });
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Failed to refresh swap quote.";
@@ -957,7 +1078,10 @@ function SwapContent() {
   let ctaLabel = "Swap";
   let ctaDisabled = pending;
 
-  if (isExternalFallback) {
+  if (isUngraduatedRoute) {
+    ctaLabel = "No DEX pool yet";
+    ctaDisabled = true;
+  } else if (isExternalFallback) {
     ctaLabel = "Available on Ink Mainnet / Uniswap";
     ctaDisabled = true;
   } else if (!isConnected) {
@@ -1012,7 +1136,9 @@ function SwapContent() {
           ? formatUsd(parsedIn, liveEthUsd)
           : payAsset && isStableQuoteSymbol(payAsset.symbol)
             ? formatUsd(parsedIn, 1, payAsset.decimals)
-            : null
+            : payAsset?.kind === "external" && payAsset.priceUsd && payAsset.priceUsd > 0
+              ? formatUsd(parsedIn, payAsset.priceUsd, payAsset.decimals)
+              : null
       : null;
 
   const receiveUsdNote =
@@ -1023,7 +1149,9 @@ function SwapContent() {
           ? formatUsd(finalAmountOut, liveEthUsd)
           : receiveAsset && isStableQuoteSymbol(receiveAsset.symbol)
             ? formatUsd(finalAmountOut, 1, receiveAsset.decimals)
-            : null
+            : receiveAsset?.kind === "external" && receiveAsset.priceUsd && receiveAsset.priceUsd > 0
+              ? formatUsd(finalAmountOut, receiveAsset.priceUsd, receiveAsset.decimals)
+              : null
       : null;
 
   const uniswapFallbackUrl =
@@ -1153,7 +1281,7 @@ function SwapContent() {
               Balance:{" "}
               <span className="font-mono font-medium text-fg-muted">
                 {payBalance !== undefined && payAsset
-                  ? payAsset.kind === "quote"
+                  ? payAsset.kind !== "token"
                     ? `${formatQuoteUnits(payBalance, payAsset.decimals, 4)} ${payAsset.symbol}`
                     : `${formatTokenAmount(payBalance, payAsset.decimals)} ${payAsset.symbol}`
                   : "–"}
@@ -1206,7 +1334,7 @@ function SwapContent() {
               Balance:{" "}
               <span className="font-mono font-medium text-fg-muted">
                 {receiveBalance !== undefined && receiveAsset
-                  ? receiveAsset.kind === "quote"
+                  ? receiveAsset.kind !== "token"
                     ? `${formatQuoteUnits(receiveBalance, receiveAsset.decimals, 4)} ${receiveAsset.symbol}`
                     : `${formatTokenAmount(receiveBalance, receiveAsset.decimals)} ${receiveAsset.symbol}`
                   : "–"}
@@ -1216,6 +1344,17 @@ function SwapContent() {
         </div>
 
         {/* Compact Route & Breakdown Row */}
+        {route && route.kind === "ungraduated" && (
+          <div className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 text-xs text-amber-800 dark:text-amber-200">
+            <div className="font-semibold">No DEX pool yet (bonding curve / ungraduated)</div>
+            <p className="mt-1 opacity-90">
+              <span className="font-mono font-semibold">{route.asset.symbol}</span> exists on Ink
+              Mainnet (<span className="font-mono">{shortAddress(route.asset.address, 4)}</span>)
+              but does not have active graduated DEX liquidity yet.
+            </p>
+          </div>
+        )}
+
         {route && route.kind === "external-fallback" && payAsset && receiveAsset && uniswapFallbackUrl && (
           <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-line/70 bg-panel-2/45 px-3.5 py-3 text-xs">
             <p className="text-fg-muted">
@@ -1237,7 +1376,7 @@ function SwapContent() {
           </div>
         )}
 
-        {route && route.kind !== "external-fallback" && payAsset && receiveAsset && (
+        {route && route.kind !== "external-fallback" && route.kind !== "ungraduated" && payAsset && receiveAsset && (
           <div className="mt-3 space-y-1.5 rounded-xl border border-line/70 bg-panel-2/45 px-3.5 py-3 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-fg-muted">Rate</span>
@@ -1314,7 +1453,7 @@ function SwapContent() {
               <div className="flex items-center justify-between gap-2 border-t border-line/60 pt-1.5">
                 <span className="text-fg-muted">Min. received</span>
                 <span className="font-mono font-bold text-fg">
-                  {receiveAsset.kind === "quote"
+                  {receiveAsset.kind !== "token"
                     ? `${formatQuoteUnits(minFinalOut, receiveAsset.decimals, 6)} ${receiveAsset.symbol}`
                     : `${formatTokenAmount(minFinalOut, receiveAsset.decimals)} ${receiveAsset.symbol}`}
                 </span>
@@ -1397,6 +1536,13 @@ function SwapContent() {
         title={selectorSide === "pay" ? "Select token to pay" : "Select token to receive"}
         selectedId={selectorSide === "pay" ? payAsset?.id : receiveAsset?.id}
         options={selectorOptions}
+        walletAddress={address}
+        chainId={chainId}
+        onImportAsset={(asset) => {
+          setImportedAssets((prev) =>
+            prev.some((a) => a.id === asset.id) ? prev : [...prev, asset],
+          );
+        }}
         onSelect={(asset) => {
           if (selectorSide === "pay") handleSelectPay(asset);
           else handleSelectReceive(asset);
@@ -1416,7 +1562,7 @@ function TokenPill({ asset, onClick }: { asset?: SwapAsset; onClick: () => void 
     >
       {asset ? (
         <>
-          {asset.kind === "quote" ? (
+          {asset.kind !== "token" ? (
             <PairLogo logo={asset.logo} symbol={asset.symbol} padded={asset.logoPadded} size={24} />
           ) : (
             <TokenAvatar image={asset.image} symbol={asset.symbol} size={24} />

@@ -1,11 +1,27 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Address } from "viem";
+import { getAddress, isAddress, parseAbi, type Address } from "viem";
+import { useReadContract } from "wagmi";
 import type { V4TokenInfo } from "@/hooks/useTokens";
-import { formatQuoteUnits, formatTaxBps, formatTokenAmount, shortAddress } from "@/lib/format";
+import { inkMainnet } from "@/lib/chains";
+import {
+  lookupInkTokenByAddress,
+  type DexTokenSourceTag,
+  type TokenLookupResult,
+} from "@/lib/dexTokens";
+import {
+  formatQuoteUnits,
+  formatSmall,
+  formatTaxBps,
+  formatTokenAmount,
+  shortAddress,
+} from "@/lib/format";
+import { fmtCompactUsd } from "@/lib/showcaseMarkets";
 import { PairLogo } from "./PairLogo";
 import { TokenAvatar } from "./TokenAvatar";
+
+const ERC20_BAL_ABI = parseAbi(["function balanceOf(address owner) view returns (uint256)"]);
 
 export interface SwapAsset {
   /** Lowercased address (`zeroAddress` for native ETH). */
@@ -14,15 +30,25 @@ export interface SwapAsset {
   symbol: string;
   name: string;
   decimals: number;
-  kind: "quote" | "token";
+  kind: "quote" | "external" | "token";
   isNative: boolean;
-  /** Local pair logo path (for quote assets). */
+  /** Local pair logo path or verified remote logo URL. */
   logo?: string;
   logoPadded?: boolean;
   /** Metadata image URL (for launched Inktus tokens). */
   image?: string;
   /** Underlying v4 token record when `kind === "token"`. */
   tokenInfo?: V4TokenInfo;
+  /** Origin tag for external Ink Mainnet DEX tokens (`Hookit`, `Krakt`, `Ink DEX`). */
+  sourceTag?: DexTokenSourceTag;
+  /** Live USD price when known from DEX discovery. */
+  priceUsd?: number | null;
+  /** Pool liquidity USD when known from DEX discovery. */
+  liquidityUsd?: number | null;
+  /** Active DEX name (e.g. `Uniswap v4`, `Aero Slipstream`). */
+  dexName?: string;
+  /** False when a pasted ERC-20 token has no graduated DEX liquidity pool yet. */
+  hasDexPool?: boolean;
 }
 
 export interface TokenSelectOption {
@@ -38,17 +64,36 @@ interface Props {
   title: string;
   selectedId?: string;
   options: TokenSelectOption[];
+  walletAddress?: Address;
+  chainId?: number;
+  onImportAsset?: (asset: SwapAsset) => void;
   onSelect: (asset: SwapAsset) => void;
   onClose: () => void;
 }
 
-export function TokenSelectModal({ open, title, selectedId, options, onSelect, onClose }: Props) {
+export function TokenSelectModal({
+  open,
+  title,
+  selectedId,
+  options,
+  walletAddress,
+  chainId = inkMainnet.id,
+  onImportAsset,
+  onSelect,
+  onClose,
+}: Props) {
   const [query, setQuery] = useState("");
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupResult, setLookupResult] = useState<TokenLookupResult | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) {
       setQuery("");
+      setLookupLoading(false);
+      setLookupResult(null);
+      setLookupError(null);
       return;
     }
     const timer = setTimeout(() => inputRef.current?.focus(), 40);
@@ -62,14 +107,74 @@ export function TokenSelectModal({ open, title, selectedId, options, onSelect, o
     };
   }, [open, onClose]);
 
-  const { quotes, tokens } = useMemo(() => {
-    const q = query.trim().toLowerCase();
+  const trimmedQuery = query.trim();
+  const isPastedAddress = isAddress(trimmedQuery);
+  const pastedLower = isPastedAddress ? trimmedQuery.toLowerCase() : "";
+
+  const alreadyInOptions = useMemo(
+    () => (isPastedAddress ? options.some((o) => o.asset.id === pastedLower) : false),
+    [isPastedAddress, pastedLower, options],
+  );
+
+  // Automatic paste-address lookup on Ink Mainnet (57073) when pasted address isn't already listed
+  useEffect(() => {
+    if (!open || !isPastedAddress || alreadyInOptions || chainId !== inkMainnet.id) {
+      setLookupLoading(false);
+      setLookupResult(null);
+      setLookupError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLookupLoading(true);
+    setLookupResult(null);
+    setLookupError(null);
+
+    const timer = window.setTimeout(() => {
+      void lookupInkTokenByAddress(trimmedQuery, controller.signal).then(({ token, error }) => {
+        if (controller.signal.aborted) return;
+        setLookupLoading(false);
+        if (token) {
+          setLookupResult(token);
+          setLookupError(null);
+        } else {
+          setLookupResult(null);
+          setLookupError(error ?? "Token not found on Ink Mainnet (57073).");
+        }
+      });
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, isPastedAddress, alreadyInOptions, chainId, trimmedQuery]);
+
+  // Read live connected wallet balance for a pasted token lookup result
+  const { data: pastedBalance } = useReadContract({
+    address:
+      lookupResult && isAddress(lookupResult.address)
+        ? getAddress(lookupResult.address)
+        : undefined,
+    abi: ERC20_BAL_ABI,
+    functionName: "balanceOf",
+    args: walletAddress ? [walletAddress] : undefined,
+    chainId: inkMainnet.id,
+    query: {
+      enabled: Boolean(open && walletAddress && lookupResult && isAddress(lookupResult.address)),
+    },
+  });
+
+  const { quotes, externals, tokens } = useMemo(() => {
+    const q = trimmedQuery.toLowerCase();
     const matched = options.filter((opt) => {
       if (!q) return true;
       return (
         opt.asset.symbol.toLowerCase().includes(q) ||
         opt.asset.name.toLowerCase().includes(q) ||
         opt.asset.address.toLowerCase().includes(q) ||
+        (opt.asset.sourceTag?.toLowerCase().includes(q) ?? false) ||
+        (opt.asset.dexName?.toLowerCase().includes(q) ?? false) ||
         (opt.asset.tokenInfo?.quoteSymbol.toLowerCase().includes(q) ?? false)
       );
     });
@@ -94,11 +199,37 @@ export function TokenSelectModal({ open, title, selectedId, options, onSelect, o
 
     return {
       quotes: sortOptions(matched.filter((o) => o.asset.kind === "quote"), true),
+      externals: sortOptions(matched.filter((o) => o.asset.kind === "external"), true),
       tokens: sortOptions(matched.filter((o) => o.asset.kind === "token"), false),
     };
-  }, [options, query]);
+  }, [options, trimmedQuery]);
 
   if (!open) return null;
+
+  const handleSelectLookup = (res: TokenLookupResult) => {
+    const checksum = getAddress(res.address);
+    const imported: SwapAsset = {
+      id: checksum.toLowerCase(),
+      address: checksum,
+      symbol: res.symbol,
+      name: res.name,
+      decimals: res.decimals,
+      kind: "external",
+      isNative: false,
+      logo: res.logo,
+      logoPadded: res.logoPadded,
+      sourceTag: res.sourceTag,
+      priceUsd: res.priceUsd,
+      liquidityUsd: res.liquidityUsd,
+      dexName: res.dexName,
+      hasDexPool: res.hasDexPool,
+    };
+    onImportAsset?.(imported);
+    onSelect(imported);
+    onClose();
+  };
+
+  const hasAnyListItems = quotes.length > 0 || externals.length > 0 || tokens.length > 0;
 
   return (
     <div
@@ -125,13 +256,13 @@ export function TokenSelectModal({ open, title, selectedId, options, onSelect, o
           </button>
         </div>
 
-        {/* Search */}
+        {/* Search / Paste Contract Address */}
         <div className="border-b border-line/70 px-4 py-3">
           <div className="relative">
             <input
               ref={inputRef}
               className="input h-10 rounded-xl pl-10 pr-3 text-sm"
-              placeholder="Search name, ticker, or address…"
+              placeholder="Search name, ticker, or paste 0x address…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -150,16 +281,92 @@ export function TokenSelectModal({ open, title, selectedId, options, onSelect, o
 
         {/* Token list */}
         <div className="flex-1 overflow-y-auto px-2 py-2">
-          {quotes.length === 0 && tokens.length === 0 ? (
+          {/* Pasted 0x Address Lookup Result */}
+          {isPastedAddress && !alreadyInOptions && chainId === inkMainnet.id && (
+            <div className="mb-3 px-1">
+              <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                Ink Mainnet Contract Lookup
+              </div>
+              {lookupLoading ? (
+                <div className="flex items-center gap-3 rounded-xl border border-line bg-panel-2/60 px-3 py-3 text-xs text-fg-muted">
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-fg" />
+                  <span>Looking up {shortAddress(trimmedQuery, 4)} on Ink Mainnet…</span>
+                </div>
+              ) : lookupResult ? (
+                <div className="rounded-xl border border-line bg-panel-2/70 p-3">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectLookup(lookupResult)}
+                    className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <PairLogo
+                        logo={lookupResult.logo}
+                        symbol={lookupResult.symbol}
+                        padded={lookupResult.logoPadded}
+                        size={36}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-bold text-fg">
+                            {lookupResult.symbol}
+                          </span>
+                          <SourceTagBadge tag={lookupResult.sourceTag} />
+                        </div>
+                        <div className="flex items-center gap-1.5 truncate text-xs text-fg-muted">
+                          <span className="truncate">{lookupResult.name}</span>
+                          <span className="font-mono text-[11px] text-fg-subtle">
+                            · {shortAddress(lookupResult.address, 4)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-right font-mono tabular-nums">
+                      {pastedBalance !== undefined && (
+                        <div className="text-xs font-semibold text-fg">
+                          {formatQuoteUnits(pastedBalance, lookupResult.decimals, 4)}
+                        </div>
+                      )}
+                      {lookupResult.hasDexPool && lookupResult.priceUsd ? (
+                        <div className="text-[11px] text-fg-muted">
+                          ${formatSmall(lookupResult.priceUsd, 4)}
+                          {lookupResult.liquidityUsd
+                            ? ` · Liq ${fmtCompactUsd(lookupResult.liquidityUsd)}`
+                            : ""}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] font-sans text-fg-subtle">
+                          {lookupResult.decimals} dec
+                        </div>
+                      )}
+                    </div>
+                  </button>
+
+                  {!lookupResult.hasDexPool && (
+                    <div className="mt-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                      No DEX pool yet (bonding curve / ungraduated)
+                    </div>
+                  )}
+                </div>
+              ) : lookupError ? (
+                <div className="rounded-xl border border-line bg-panel-2/60 px-3 py-3 text-xs text-fg-muted">
+                  {lookupError}
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {!hasAnyListItems && !(isPastedAddress && !alreadyInOptions && chainId === inkMainnet.id) ? (
             <div className="px-4 py-12 text-center text-sm text-fg-subtle">
-              No matching tokens found.
+              No matching tokens found. Paste any Ink Mainnet <span className="font-mono">0x…</span> token address to look it up.
             </div>
           ) : (
             <div className="space-y-3">
               {quotes.length > 0 && (
                 <div>
                   <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                    Quote &amp; Stock Assets
+                    Core Ink &amp; xStocks
                   </div>
                   <div className="space-y-0.5">
                     {quotes.map((opt) => (
@@ -177,10 +384,31 @@ export function TokenSelectModal({ open, title, selectedId, options, onSelect, o
                 </div>
               )}
 
+              {externals.length > 0 && (
+                <div>
+                  <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                    Graduated Ink DEX Tokens
+                  </div>
+                  <div className="space-y-0.5">
+                    {externals.map((opt) => (
+                      <AssetRow
+                        key={opt.asset.id}
+                        opt={opt}
+                        selected={selectedId === opt.asset.id}
+                        onPick={() => {
+                          onSelect(opt.asset);
+                          onClose();
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {tokens.length > 0 && (
                 <div>
                   <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                    Inktus Tokens
+                    Inktus v4 Pools
                   </div>
                   <div className="space-y-0.5">
                     {tokens.map((opt) => (
@@ -205,6 +433,15 @@ export function TokenSelectModal({ open, title, selectedId, options, onSelect, o
   );
 }
 
+function SourceTagBadge({ tag }: { tag?: DexTokenSourceTag }) {
+  if (!tag) return null;
+  return (
+    <span className="shrink-0 rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-fg-muted">
+      {tag}
+    </span>
+  );
+}
+
 function AssetRow({
   opt,
   selected,
@@ -219,9 +456,9 @@ function AssetRow({
   const formattedBal =
     balance === undefined
       ? null
-      : asset.kind === "quote"
-        ? formatQuoteUnits(balance, asset.decimals, 4)
-        : formatTokenAmount(balance, asset.decimals);
+      : asset.kind === "token"
+        ? formatTokenAmount(balance, asset.decimals)
+        : formatQuoteUnits(balance, asset.decimals, 4);
 
   return (
     <button
@@ -232,21 +469,22 @@ function AssetRow({
         disabled
           ? "cursor-not-allowed opacity-45"
           : selected
-            ? "bg-ink-500/12 dark:bg-ink-400/15 cursor-pointer"
+            ? "bg-slate-900/[0.08] dark:bg-white/[0.08] cursor-pointer"
             : "hover:bg-panel-2 cursor-pointer"
       }`}
     >
       <div className="flex min-w-0 items-center gap-3">
-        {asset.kind === "quote" ? (
-          <PairLogo logo={asset.logo} symbol={asset.symbol} padded={asset.logoPadded} size={36} />
-        ) : (
+        {asset.kind === "token" ? (
           <TokenAvatar image={asset.image} symbol={asset.symbol} size={36} />
+        ) : (
+          <PairLogo logo={asset.logo} symbol={asset.symbol} padded={asset.logoPadded} size={36} />
         )}
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="truncate text-sm font-bold text-fg">
               {asset.kind === "token" ? `$${asset.symbol}` : asset.symbol}
             </span>
+            {asset.kind === "external" && <SourceTagBadge tag={asset.sourceTag ?? "Ink DEX"} />}
             {asset.tokenInfo && (
               <span className="rounded-full border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fg-subtle">
                 {asset.tokenInfo.quoteSymbol}
@@ -257,14 +495,21 @@ function AssetRow({
                 {formatTaxBps(asset.tokenInfo.taxBps)}
               </span>
             )}
-            {selected && <span className="text-xs font-bold text-ink-600 dark:text-ink-300">✓</span>}
+            {selected && <span className="text-xs font-bold text-[#6D5CE7] dark:text-[#9B8CFF]">✓</span>}
           </div>
           <div className="flex items-center gap-1.5 truncate text-xs text-fg-muted">
             <span className="truncate">{asset.name}</span>
-            {asset.kind === "token" && (
-              <span className="font-mono text-[11px] text-fg-subtle">· {shortAddress(asset.address, 3)}</span>
+            {!asset.isNative && (
+              <span className="font-mono text-[11px] text-fg-subtle">
+                · {shortAddress(asset.address, 3)}
+              </span>
             )}
           </div>
+          {asset.hasDexPool === false && (
+            <div className="mt-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+              No DEX pool yet (bonding curve / ungraduated)
+            </div>
+          )}
         </div>
       </div>
 
@@ -276,9 +521,20 @@ function AssetRow({
         ) : (
           <>
             {formattedBal !== null && (
-              <div className="font-mono text-xs sm:text-sm font-semibold text-fg">{formattedBal}</div>
+              <div className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-fg">
+                {formattedBal}
+              </div>
             )}
-            {routeHint && <div className="text-[11px] text-fg-subtle">{routeHint}</div>}
+            {asset.kind === "external" && asset.priceUsd && asset.priceUsd > 0 ? (
+              <div className="font-mono tabular-nums text-[11px] text-fg-subtle">
+                ${formatSmall(asset.priceUsd, 4)}
+                {asset.liquidityUsd && asset.liquidityUsd > 0
+                  ? ` · ${fmtCompactUsd(asset.liquidityUsd)}`
+                  : ""}
+              </div>
+            ) : (
+              routeHint && <div className="text-[11px] text-fg-subtle">{routeHint}</div>
+            )}
           </>
         )}
       </div>

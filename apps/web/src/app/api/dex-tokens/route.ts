@@ -1,23 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAddress, isAddress } from "viem";
+import { createPublicClient, fallback, getAddress, http, isAddress, parseAbi, type Address } from "viem";
+import { isHiddenToken } from "@/config/tokenBadges";
+import { inkMainnet } from "@/lib/chains";
 import {
+  detectDexSourceTag,
   FALLBACK_INK_DEX_PAIRS,
   filterHiddenDexPairs,
   formatDexName,
   resolveDexSymbolLogo,
   type DexTokenPair,
   type DexTokensResponse,
+  type TokenLookupResult,
 } from "@/lib/dexTokens";
 
 export const dynamic = "force-dynamic";
 
 const CACHE_TTL_MS = 45_000;
+const ADDRESS_CACHE_TTL_MS = 45_000;
+const MAX_ADDRESS_CACHE_ENTRIES = 200;
 const MIN_REFRESH_COOLDOWN_MS = 10_000;
 const STALE_MAX_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 8_000;
-const MAX_PAIRS = 30;
+const MAX_PAIRS = 35;
 const MIN_LIQUIDITY_USD = 2_500;
 const MIN_VOLUME_24H_USD = 250;
+const MIN_GRADUATED_LOOKUP_LIQ_USD = 100;
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const WETH_INK_ADDRESS = "0x4200000000000000000000000000000000000006";
@@ -40,10 +47,40 @@ const GECKO_POOL_ENDPOINTS = [
   "https://api.geckoterminal.com/api/v2/networks/ink/trending_pools?include=base_token,quote_token,dex&page=1",
   "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=1",
   "https://api.geckoterminal.com/api/v2/networks/ink/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=2",
+  "https://api.geckoterminal.com/api/v2/networks/ink/new_pools?include=base_token,quote_token,dex&page=1",
 ] as const;
+
+const ERC20_META_ABI = parseAbi([
+  "function name() view returns (string)",
+  "function symbol() view returns (string)",
+  "function decimals() view returns (uint8)",
+]);
+
+const inkPublicClient = createPublicClient({
+  chain: inkMainnet,
+  transport: fallback([
+    http("https://rpc-gel.inkonchain.com", { timeout: 6_000 }),
+    http("https://rpc-qnd.inkonchain.com", { timeout: 6_000 }),
+  ]),
+});
 
 let cachedResponse: DexTokensResponse | null = null;
 let cachedAt = 0;
+
+const addressCache = new Map<string, { data: TokenLookupResult; at: number }>();
+
+function pruneAddressCache() {
+  if (addressCache.size <= MAX_ADDRESS_CACHE_ENTRIES) return;
+  const now = Date.now();
+  for (const [k, v] of addressCache) {
+    if (now - v.at >= ADDRESS_CACHE_TTL_MS) addressCache.delete(k);
+  }
+  while (addressCache.size > MAX_ADDRESS_CACHE_ENTRIES) {
+    const oldest = addressCache.keys().next().value;
+    if (oldest) addressCache.delete(oldest);
+    else break;
+  }
+}
 
 async function fetchJsonWithTimeout<T>(url: string, headers?: Record<string, string>): Promise<T | null> {
   try {
@@ -66,7 +103,21 @@ interface GeckoIncludedItem {
     name?: string;
     symbol?: string;
     address?: string;
+    decimals?: number;
     image_url?: string | null;
+    price_usd?: string | null;
+    fdv_usd?: string | null;
+    total_reserve_in_usd?: string | null;
+    volume_usd?: { h24?: string | null };
+    base_token_price_usd?: string | null;
+    reserve_in_usd?: string | null;
+    price_change_percentage?: { h24?: string | null };
+    transactions?: { h24?: { buys?: number; sells?: number } };
+  };
+  relationships?: {
+    base_token?: { data?: { id?: string } };
+    quote_token?: { data?: { id?: string } };
+    dex?: { data?: { id?: string } };
   };
 }
 
@@ -92,6 +143,31 @@ interface GeckoPoolItem {
 interface GeckoPoolsPayload {
   data?: GeckoPoolItem[];
   included?: GeckoIncludedItem[];
+}
+
+interface GeckoTokenDetailPayload {
+  data?: GeckoIncludedItem;
+  included?: GeckoIncludedItem[];
+}
+
+interface DexScreenerPair {
+  chainId?: string;
+  dexId?: string;
+  labels?: string[];
+  url?: string;
+  pairAddress?: string;
+  baseToken?: { address?: string; name?: string; symbol?: string };
+  quoteToken?: { address?: string; name?: string; symbol?: string };
+  priceUsd?: string;
+  txns?: { h24?: { buys?: number; sells?: number } };
+  volume?: { h24?: number };
+  priceChange?: { h24?: number };
+  liquidity?: { usd?: number };
+  fdv?: number;
+  info?: {
+    imageUrl?: string;
+    websites?: Array<{ url?: string; label?: string }>;
+  };
 }
 
 function toNum(v: unknown): number {
@@ -159,6 +235,11 @@ function canonicalBaseKey(baseAddress: string, baseSymbol: string): string {
   }
   if (lower) return lower;
   return `sym:${baseSymbol.toLowerCase()}`;
+}
+
+function isBondingCurveVenue(dexId?: string, labels?: string[]): boolean {
+  const combined = `${dexId ?? ""} ${(labels ?? []).join(" ")}`.toLowerCase();
+  return /bonding|curve|pre[-_ ]?grad/i.test(combined);
 }
 
 /** Filters dead/dust pools, sorts by 24h USD volume, and deduplicates by pool ID and canonical base token. */
@@ -252,7 +333,10 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
 
     const baseAddress = normalizeEvmAddress(baseMeta?.address || baseId.replace(/^ink_/i, ""));
     const quoteAddress = normalizeEvmAddress(quoteMeta?.address || quoteId.replace(/^ink_/i, ""));
-    const dexName = cleanText(formatDexName(dexById.get(dexId) || dexId), 32);
+    const rawDexName = dexById.get(dexId) || dexId;
+    const dexName = cleanText(formatDexName(rawDexName), 32);
+    const dexUrl = `https://www.geckoterminal.com/ink/pools/${pairKey}`;
+    const sourceTag = detectDexSourceTag({ dexId, dexName: rawDexName, dexUrl });
     const logoMeta = resolveDexSymbolLogo(baseSymbol, baseMeta?.image_url);
     const buys = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.buys)));
     const sells = Math.max(0, Math.floor(toNum(attrs.transactions?.h24?.sells)));
@@ -268,6 +352,8 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       quoteAddress,
       pairAddress,
       dexName,
+      sourceTag,
+      baseDecimals: typeof baseMeta?.decimals === "number" ? baseMeta.decimals : undefined,
       priceUsd,
       change24h: toNum(attrs.price_change_percentage?.h24),
       volume24hUsd,
@@ -277,28 +363,12 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
       explorerUrl: buildExplorerUrl(pairAddress, poolIdent.isPoolId, baseAddress, quoteAddress),
-      dexUrl: `https://www.geckoterminal.com/ink/pools/${pairKey}`,
+      dexUrl,
       source: "geckoterminal",
     });
   }
 
   return rankAndDeduplicatePools(candidates);
-}
-
-interface DexScreenerPair {
-  chainId?: string;
-  dexId?: string;
-  url?: string;
-  pairAddress?: string;
-  baseToken?: { address?: string; name?: string; symbol?: string };
-  quoteToken?: { address?: string; name?: string; symbol?: string };
-  priceUsd?: string;
-  txns?: { h24?: { buys?: number; sells?: number } };
-  volume?: { h24?: number };
-  priceChange?: { h24?: number };
-  liquidity?: { usd?: number };
-  fdv?: number;
-  info?: { imageUrl?: string };
 }
 
 async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
@@ -314,6 +384,7 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
 
   for (const item of payload) {
     if (item.chainId?.toLowerCase() !== "ink") continue;
+    if (isBondingCurveVenue(item.dexId, item.labels)) continue;
     const poolIdent = normalizePoolIdOrAddress(item.pairAddress);
     if (!poolIdent) continue;
     const pairAddress = poolIdent.id;
@@ -331,6 +402,15 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
 
     const baseAddress = normalizeEvmAddress(item.baseToken?.address);
     const quoteAddress = normalizeEvmAddress(item.quoteToken?.address);
+    const dexName = cleanText(formatDexName(item.dexId || "Ink DEX"), 32);
+    const dexUrl = safeHttpsUrl(item.url);
+    const sourceTag = detectDexSourceTag({
+      dexId: item.dexId,
+      dexName,
+      labels: item.labels,
+      websites: (item.info?.websites ?? []).map((w) => `${w.label ?? ""} ${w.url ?? ""}`),
+      dexUrl,
+    });
     const logoMeta = resolveDexSymbolLogo(baseSymbol, item.info?.imageUrl);
     const buys = Math.max(0, Math.floor(toNum(item.txns?.h24?.buys)));
     const sells = Math.max(0, Math.floor(toNum(item.txns?.h24?.sells)));
@@ -345,7 +425,8 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
       baseAddress,
       quoteAddress,
       pairAddress,
-      dexName: cleanText(formatDexName(item.dexId || "Ink DEX"), 32),
+      dexName,
+      sourceTag,
       priceUsd,
       change24h: toNum(item.priceChange?.h24),
       volume24hUsd,
@@ -355,7 +436,7 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
       explorerUrl: buildExplorerUrl(pairAddress, poolIdent.isPoolId, baseAddress, quoteAddress),
-      dexUrl: safeHttpsUrl(item.url),
+      dexUrl,
       source: "dexscreener",
     });
   }
@@ -363,7 +444,373 @@ async function fetchFromDexScreener(): Promise<DexTokenPair[]> {
   return rankAndDeduplicatePools(candidates);
 }
 
+/** Reads on-chain ERC-20 metadata (`name`, `symbol`, `decimals`) directly from Ink Mainnet (57073) RPC. */
+async function readOnChainErc20Metadata(
+  address: Address,
+): Promise<{ name: string; symbol: string; decimals: number } | null> {
+  try {
+    const code = await inkPublicClient.getCode({ address });
+    if (!code || code === "0x") return null;
+
+    const [nameRes, symbolRes, decRes] = await inkPublicClient.multicall({
+      allowFailure: true,
+      contracts: [
+        { address, abi: ERC20_META_ABI, functionName: "name" },
+        { address, abi: ERC20_META_ABI, functionName: "symbol" },
+        { address, abi: ERC20_META_ABI, functionName: "decimals" },
+      ],
+    });
+
+    const decimals =
+      decRes.status === "success" && typeof decRes.result === "number" && Number.isInteger(decRes.result)
+        ? decRes.result
+        : null;
+    const symbol =
+      symbolRes.status === "success" && typeof symbolRes.result === "string"
+        ? normalizeDisplaySymbol(symbolRes.result)
+        : "";
+    const name =
+      nameRes.status === "success" && typeof nameRes.result === "string"
+        ? cleanText(nameRes.result, 64)
+        : "";
+
+    if (decimals === null || (!symbol && !name)) return null;
+
+    return {
+      name: name || symbol,
+      symbol: symbol || name.slice(0, 12).toUpperCase(),
+      decimals,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Looks up any specific Ink Mainnet (57073) ERC-20 contract address:
+ * 1. DexScreener + GeckoTerminal for live price, 24h change, volume, liquidity, logo, & DEX pool.
+ * 2. On-chain Ink Mainnet RPC ERC-20 metadata (`name`, `symbol`, `decimals`) for exact decimals or unindexed fallback.
+ */
+async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
+  if (!isAddress(rawAddr)) {
+    return NextResponse.json(
+      { error: "Enter a valid 0x EVM token contract address." },
+      { status: 400 },
+    );
+  }
+
+  const checksumAddr = getAddress(rawAddr);
+  const addrLower = checksumAddr.toLowerCase();
+
+  if (addrLower === ZERO_ADDRESS) {
+    return NextResponse.json(
+      { error: "Native ETH is already available in the core token list." },
+      { status: 400 },
+    );
+  }
+
+  if (isHiddenToken(addrLower)) {
+    return NextResponse.json(
+      { error: "This token is not available on Inktus." },
+      { status: 404 },
+    );
+  }
+
+  const hit = addressCache.get(addrLower);
+  if (hit && Date.now() - hit.at < ADDRESS_CACHE_TTL_MS) {
+    return NextResponse.json(hit.data, {
+      headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" },
+    });
+  }
+
+  const [dsRes, gtRes, rpcMeta] = await Promise.all([
+    fetchJsonWithTimeout<DexScreenerPair[]>(
+      `https://api.dexscreener.com/tokens/v1/ink/${checksumAddr}`,
+      { Accept: "application/json", "User-Agent": "InktusTerminal/1.0" },
+    ),
+    fetchJsonWithTimeout<GeckoTokenDetailPayload>(
+      `https://api.geckoterminal.com/api/v2/networks/ink/tokens/${checksumAddr}?include=top_pools`,
+      { Accept: "application/json;version=20230203", "User-Agent": "InktusTerminal/1.0" },
+    ),
+    readOnChainErc20Metadata(checksumAddr),
+  ]);
+
+  // 1. Check DexScreener Ink pairs (strictly chainId === "ink")
+  const inkDsPairs = Array.isArray(dsRes)
+    ? dsRes.filter(
+        (p) =>
+          p.chainId?.toLowerCase() === "ink" &&
+          (p.baseToken?.address?.toLowerCase() === addrLower ||
+            p.quoteToken?.address?.toLowerCase() === addrLower),
+      )
+    : [];
+
+  // Rank graduated pools where queried token is baseToken first, then highest liquidity
+  const graduatedDsPairs = inkDsPairs
+    .filter(
+      (p) =>
+        !isBondingCurveVenue(p.dexId, p.labels) &&
+        toNum(p.liquidity?.usd) >= MIN_GRADUATED_LOOKUP_LIQ_USD &&
+        toNum(p.priceUsd) > 0,
+    )
+    .sort((a, b) => {
+      const aIsBase = a.baseToken?.address?.toLowerCase() === addrLower ? 1 : 0;
+      const bIsBase = b.baseToken?.address?.toLowerCase() === addrLower ? 1 : 0;
+      if (aIsBase !== bIsBase) return bIsBase - aIsBase;
+      return toNum(b.liquidity?.usd) - toNum(a.liquidity?.usd) || toNum(b.volume?.h24) - toNum(a.volume?.h24);
+    });
+
+  const bestDs = graduatedDsPairs[0];
+  if (bestDs) {
+    const isBase = bestDs.baseToken?.address?.toLowerCase() === addrLower;
+    const tokenSide = isBase ? bestDs.baseToken : bestDs.quoteToken;
+    const counterSide = isBase ? bestDs.quoteToken : bestDs.baseToken;
+    const poolIdent = normalizePoolIdOrAddress(bestDs.pairAddress);
+    const pairAddress = poolIdent?.id ?? checksumAddr;
+    const symbol = normalizeDisplaySymbol(tokenSide?.symbol || rpcMeta?.symbol || "TOKEN");
+    const name = cleanText(tokenSide?.name, 64) || rpcMeta?.name || symbol;
+    const quoteSymbol = normalizeDisplaySymbol(counterSide?.symbol || "USDC");
+    const quoteAddress = normalizeEvmAddress(counterSide?.address) || "0x2D270e6886d130D724215A266106e6832161EAEd";
+
+    if (isHiddenToken({ address: checksumAddr, name, symbol })) {
+      return NextResponse.json({ error: "This token is not available on Inktus." }, { status: 404 });
+    }
+
+    const priceUsd = isBase ? toNum(bestDs.priceUsd) : null;
+    const liquidityUsd = toNum(bestDs.liquidity?.usd);
+    const volume24hUsd = toNum(bestDs.volume?.h24);
+    const change24h = isBase ? toNum(bestDs.priceChange?.h24) : null;
+    const dexName = cleanText(formatDexName(bestDs.dexId || "Ink DEX"), 32);
+    const dexUrl = safeHttpsUrl(bestDs.url);
+    const sourceTag = detectDexSourceTag({
+      dexId: bestDs.dexId,
+      dexName,
+      labels: bestDs.labels,
+      websites: (bestDs.info?.websites ?? []).map((w) => `${w.label ?? ""} ${w.url ?? ""}`),
+      dexUrl,
+    });
+    const logoMeta = resolveDexSymbolLogo(symbol, bestDs.info?.imageUrl);
+    const decimals = rpcMeta?.decimals ?? 18;
+    const explorerUrl = `https://explorer.inkonchain.com/address/${checksumAddr}`;
+
+    const pair: DexTokenPair = {
+      id: `dex-${pairAddress.toLowerCase()}`,
+      pair: `${symbol} / ${quoteSymbol}`,
+      baseSymbol: symbol,
+      quoteSymbol,
+      baseName: name,
+      baseAddress: checksumAddr,
+      quoteAddress,
+      pairAddress,
+      dexName,
+      sourceTag,
+      baseDecimals: decimals,
+      priceUsd: priceUsd ?? 0,
+      change24h: change24h ?? 0,
+      volume24hUsd,
+      liquidityUsd,
+      fdvUsd: toNum(bestDs.fdv) || undefined,
+      logo: logoMeta.logo,
+      logoPadded: logoMeta.padded,
+      explorerUrl: buildExplorerUrl(pairAddress, poolIdent?.isPoolId ?? false, checksumAddr, quoteAddress),
+      dexUrl,
+      source: "dexscreener",
+    };
+
+    const result: TokenLookupResult = {
+      chain: "ink",
+      chainId: 57073,
+      address: checksumAddr,
+      name,
+      symbol,
+      decimals,
+      logo: logoMeta.logo,
+      logoPadded: logoMeta.padded,
+      sourceTag,
+      hasDexPool: true,
+      graduated: true,
+      priceUsd,
+      change24h,
+      volume24hUsd,
+      liquidityUsd,
+      fdvUsd: toNum(bestDs.fdv) || undefined,
+      dexName,
+      pairAddress,
+      quoteAddress,
+      quoteSymbol,
+      explorerUrl,
+      dexUrl,
+      pair,
+      source: "dexscreener",
+    };
+
+    pruneAddressCache();
+    addressCache.set(addrLower, { data: result, at: Date.now() });
+    return NextResponse.json(result, {
+      headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" },
+    });
+  }
+
+  // 2. Check GeckoTerminal token detail + top_pools
+  const gtTokenAttrs = gtRes?.data?.attributes;
+  if (gtTokenAttrs) {
+    const symbol = normalizeDisplaySymbol(gtTokenAttrs.symbol || rpcMeta?.symbol || "TOKEN");
+    const name = cleanText(gtTokenAttrs.name, 64) || rpcMeta?.name || symbol;
+
+    if (isHiddenToken({ address: checksumAddr, name, symbol })) {
+      return NextResponse.json({ error: "This token is not available on Inktus." }, { status: 404 });
+    }
+
+    const decimals =
+      rpcMeta?.decimals ??
+      (typeof gtTokenAttrs.decimals === "number" ? gtTokenAttrs.decimals : 18);
+    const topPools = (gtRes?.included ?? []).filter((item) => item.type === "pool");
+    const bestPool = topPools
+      .filter((p) => toNum(p.attributes?.reserve_in_usd) >= MIN_GRADUATED_LOOKUP_LIQ_USD)
+      .sort((a, b) => toNum(b.attributes?.reserve_in_usd) - toNum(a.attributes?.reserve_in_usd))[0];
+
+    const liquidityUsd = bestPool
+      ? toNum(bestPool.attributes?.reserve_in_usd)
+      : toNum(gtTokenAttrs.total_reserve_in_usd);
+    const priceUsd = toNum(bestPool?.attributes?.base_token_price_usd) || toNum(gtTokenAttrs.price_usd);
+    const volume24hUsd = toNum(bestPool?.attributes?.volume_usd?.h24) || toNum(gtTokenAttrs.volume_usd?.h24);
+    const change24h = toNum(bestPool?.attributes?.price_change_percentage?.h24);
+    const hasDexPool = Boolean(bestPool && liquidityUsd >= MIN_GRADUATED_LOOKUP_LIQ_USD && priceUsd > 0);
+    const poolIdent = normalizePoolIdOrAddress(bestPool?.attributes?.address);
+    const pairAddress = poolIdent?.id ?? checksumAddr;
+    const rawDexId = bestPool?.relationships?.dex?.data?.id ?? "";
+    const dexName = cleanText(formatDexName(rawDexId || "Ink DEX"), 32);
+    const dexUrl = hasDexPool
+      ? `https://www.geckoterminal.com/ink/pools/${pairAddress.toLowerCase()}`
+      : `https://www.geckoterminal.com/ink/tokens/${addrLower}`;
+    const sourceTag = detectDexSourceTag({ dexId: rawDexId, dexName, dexUrl });
+    const logoMeta = resolveDexSymbolLogo(symbol, gtTokenAttrs.image_url);
+    const rawParts = cleanText(bestPool?.attributes?.name, 96)
+      .split("/")
+      .map((s) => s.trim());
+    const quoteSymbol = normalizeDisplaySymbol(rawParts[1] || "USDC");
+    const rawQuoteId = bestPool?.relationships?.quote_token?.data?.id ?? "";
+    const quoteAddress =
+      normalizeEvmAddress(rawQuoteId.replace(/^ink_/i, "")) ||
+      "0x2D270e6886d130D724215A266106e6832161EAEd";
+
+    const pair: DexTokenPair | undefined = hasDexPool
+      ? {
+          id: `dex-${pairAddress.toLowerCase()}`,
+          pair: `${symbol} / ${quoteSymbol}`,
+          baseSymbol: symbol,
+          quoteSymbol,
+          baseName: name,
+          baseAddress: checksumAddr,
+          quoteAddress,
+          pairAddress,
+          dexName,
+          sourceTag,
+          baseDecimals: decimals,
+          priceUsd,
+          change24h,
+          volume24hUsd,
+          liquidityUsd,
+          fdvUsd: toNum(gtTokenAttrs.fdv_usd) || undefined,
+          logo: logoMeta.logo,
+          logoPadded: logoMeta.padded,
+          explorerUrl: buildExplorerUrl(pairAddress, poolIdent?.isPoolId ?? false, checksumAddr, quoteAddress),
+          dexUrl,
+          source: "geckoterminal",
+        }
+      : undefined;
+
+    const result: TokenLookupResult = {
+      chain: "ink",
+      chainId: 57073,
+      address: checksumAddr,
+      name,
+      symbol,
+      decimals,
+      logo: logoMeta.logo,
+      logoPadded: logoMeta.padded,
+      sourceTag,
+      hasDexPool,
+      graduated: hasDexPool,
+      priceUsd: priceUsd > 0 ? priceUsd : null,
+      change24h: hasDexPool ? change24h : null,
+      volume24hUsd: volume24hUsd > 0 ? volume24hUsd : null,
+      liquidityUsd: liquidityUsd > 0 ? liquidityUsd : null,
+      fdvUsd: toNum(gtTokenAttrs.fdv_usd) || undefined,
+      dexName: hasDexPool ? dexName : undefined,
+      pairAddress: hasDexPool ? pairAddress : undefined,
+      quoteAddress: hasDexPool ? quoteAddress : undefined,
+      quoteSymbol: hasDexPool ? quoteSymbol : undefined,
+      explorerUrl: `https://explorer.inkonchain.com/address/${checksumAddr}`,
+      dexUrl,
+      pair,
+      source: "geckoterminal",
+    };
+
+    pruneAddressCache();
+    addressCache.set(addrLower, { data: result, at: Date.now() });
+    return NextResponse.json(result, {
+      headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" },
+    });
+  }
+
+  // 3. Fallback: Direct Ink Mainnet (57073) RPC ERC-20 metadata (handles ungraduated / bonding-curve tokens)
+  if (rpcMeta) {
+    if (isHiddenToken({ address: checksumAddr, name: rpcMeta.name, symbol: rpcMeta.symbol })) {
+      return NextResponse.json({ error: "This token is not available on Inktus." }, { status: 404 });
+    }
+
+    // Check if an ungraduated DexScreener entry exists solely to detect origin tag (e.g. Hookit/Krakt)
+    const ungradDs = inkDsPairs[0];
+    const sourceTag = ungradDs
+      ? detectDexSourceTag({
+          dexId: ungradDs.dexId,
+          labels: ungradDs.labels,
+          websites: (ungradDs.info?.websites ?? []).map((w) => `${w.label ?? ""} ${w.url ?? ""}`),
+          dexUrl: safeHttpsUrl(ungradDs.url),
+        })
+      : "Ink DEX";
+    const logoMeta = resolveDexSymbolLogo(rpcMeta.symbol, ungradDs?.info?.imageUrl);
+
+    const result: TokenLookupResult = {
+      chain: "ink",
+      chainId: 57073,
+      address: checksumAddr,
+      name: rpcMeta.name,
+      symbol: rpcMeta.symbol,
+      decimals: rpcMeta.decimals,
+      logo: logoMeta.logo,
+      logoPadded: logoMeta.padded,
+      sourceTag,
+      hasDexPool: false,
+      graduated: false,
+      priceUsd: null,
+      change24h: null,
+      volume24hUsd: null,
+      liquidityUsd: null,
+      explorerUrl: `https://explorer.inkonchain.com/address/${checksumAddr}`,
+      source: "rpc",
+    };
+
+    pruneAddressCache();
+    addressCache.set(addrLower, { data: result, at: Date.now() });
+    return NextResponse.json(result, {
+      headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" },
+    });
+  }
+
+  return NextResponse.json(
+    { error: "No ERC-20 token contract found at this address on Ink Mainnet (57073)." },
+    { status: 404 },
+  );
+}
+
 export async function GET(req: NextRequest) {
+  const rawAddress = req.nextUrl.searchParams.get("address")?.trim();
+  if (rawAddress) {
+    return handleAddressLookup(rawAddress);
+  }
+
   const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
   const now = Date.now();
   const cacheAge = now - cachedAt;
@@ -378,7 +825,7 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Primary: GeckoTerminal Ink trending + top-volume pools
+  // Primary: GeckoTerminal Ink trending + top-volume + newly graduated pools
   let pairs = await fetchFromGeckoTerminal();
   let source: DexTokensResponse["source"] = "geckoterminal";
 

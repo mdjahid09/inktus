@@ -2,6 +2,7 @@ import { isHiddenToken } from "@/config/tokenBadges";
 import type { SpotMarket } from "./showcaseMarkets";
 
 export type DexFeedSource = "geckoterminal" | "dexscreener" | "fallback";
+export type DexTokenSourceTag = "Hookit" | "Krakt" | "Ink DEX";
 
 export interface DexTokenPair {
   id: string;
@@ -13,6 +14,10 @@ export interface DexTokenPair {
   quoteAddress: string;
   pairAddress: string;
   dexName: string;
+  /** Optional launchpad / venue origin tag when reliably identifiable (defaults to "Ink DEX"). */
+  sourceTag?: DexTokenSourceTag;
+  /** On-chain base token decimals when known. */
+  baseDecimals?: number;
   priceUsd: number;
   change24h: number;
   volume24hUsd: number;
@@ -35,9 +40,39 @@ export interface DexTokensResponse {
   pairs: DexTokenPair[];
 }
 
+export interface TokenLookupResult {
+  chain: "ink";
+  chainId: 57073;
+  address: string;
+  name: string;
+  symbol: string;
+  decimals: number;
+  logo?: string;
+  logoPadded?: boolean;
+  sourceTag: DexTokenSourceTag;
+  hasDexPool: boolean;
+  graduated: boolean;
+  priceUsd: number | null;
+  change24h: number | null;
+  volume24hUsd: number | null;
+  liquidityUsd: number | null;
+  fdvUsd?: number;
+  dexName?: string;
+  pairAddress?: string;
+  quoteAddress?: string;
+  quoteSymbol?: string;
+  explorerUrl: string;
+  dexUrl?: string;
+  pair?: DexTokenPair;
+  source: "dexscreener" | "geckoterminal" | "rpc";
+}
+
 export interface ExtendedSpotMarket extends SpotMarket {
   isExternalDex?: boolean;
   dexPair?: DexTokenPair;
+  /** False for pasted tokens that exist on-chain but have no graduated DEX liquidity pool yet. */
+  hasDexPool?: boolean;
+  sourceTag?: DexTokenSourceTag;
 }
 
 const KNOWN_SYMBOL_LOGOS: Record<string, { logo: string; padded?: boolean }> = {
@@ -78,6 +113,8 @@ export function formatDexName(raw: string): string {
   const clean = raw.trim();
   if (!clean) return "Ink DEX";
   const lower = clean.toLowerCase();
+  if (lower.includes("hookit")) return "Hookit";
+  if (lower.includes("krakt")) return "Krakt";
   if (lower.includes("aero") && lower.includes("slipstream")) return "Aero Slipstream";
   if (lower.includes("velodrome") || lower.includes("slipstream")) return "Velodrome";
   if (lower.includes("uniswap-v4") || lower.includes("uniswap_v4") || lower.includes("uniswap v4")) {
@@ -97,6 +134,32 @@ export function formatDexName(raw: string): string {
     .replace(/[-_]+/g, " ")
     .replace(/\b\w/g, (ch) => ch.toUpperCase())
     .trim();
+}
+
+/**
+ * Classifies an Ink Mainnet token's origin tag (`Hookit`, `Krakt`, or `Ink DEX`) strictly from
+ * verified DEX/launchpad metadata fields (never guesses or fabricates).
+ */
+export function detectDexSourceTag(hints: {
+  dexId?: string;
+  dexName?: string;
+  labels?: string[];
+  websites?: string[];
+  dexUrl?: string;
+}): DexTokenSourceTag {
+  const haystack = [
+    hints.dexId ?? "",
+    hints.dexName ?? "",
+    ...(hints.labels ?? []),
+    ...(hints.websites ?? []),
+    hints.dexUrl ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  if (/\bhookit\b|hookit\./.test(haystack)) return "Hookit";
+  if (/\bkrakt\b|krakt\./.test(haystack)) return "Krakt";
+  return "Ink DEX";
 }
 
 /**
@@ -294,7 +357,95 @@ export function dexPairToSpotMarket(p: DexTokenPair): ExtendedSpotMarket {
     seed: hashSeed(p.pairAddress || p.id),
     isExternalDex: true,
     dexPair: p,
+    hasDexPool: true,
+    sourceTag: p.sourceTag ?? "Ink DEX",
   };
+}
+
+/** Converts an ungraduated/on-chain-only pasted Ink token into a read-only SpotMarket entry. */
+export function lookupToSpotMarket(lookup: TokenLookupResult): ExtendedSpotMarket {
+  if (lookup.pair && lookup.hasDexPool) {
+    return dexPairToSpotMarket(lookup.pair);
+  }
+  const hasPrice = lookup.priceUsd !== null && Number.isFinite(lookup.priceUsd) && lookup.priceUsd > 0;
+  const { priceDecimals, tickSize, sizeDecimals } = computePricePrecision(hasPrice ? lookup.priceUsd! : 1);
+  const quoteSym = lookup.quoteSymbol || "USDC";
+  const quoteAddr = lookup.quoteAddress || "0x2D270e6886d130D724215A266106e6832161EAEd";
+
+  return {
+    id: `custom-${lookup.address.toLowerCase()}`,
+    pair: `${lookup.symbol} / ${quoteSym}`,
+    base: lookup.symbol,
+    quote: quoteSym,
+    priceKey: lookup.symbol.toUpperCase(),
+    name: `${lookup.name} · ${lookup.sourceTag}`,
+    category: "Crypto",
+    logo: lookup.logo ?? "",
+    logoPadded: lookup.logoPadded,
+    price: hasPrice ? lookup.priceUsd : null,
+    change24h: lookup.change24h,
+    high24h: null,
+    low24h: null,
+    volume24hUsd: lookup.volume24hUsd,
+    tickSize,
+    priceDecimals,
+    sizeDecimals,
+    seed: hashSeed(lookup.address.toLowerCase()),
+    isExternalDex: true,
+    hasDexPool: lookup.hasDexPool,
+    sourceTag: lookup.sourceTag,
+    dexPair: {
+      id: `custom-${lookup.address.toLowerCase()}`,
+      pair: `${lookup.symbol} / ${quoteSym}`,
+      baseSymbol: lookup.symbol,
+      quoteSymbol: quoteSym,
+      baseName: lookup.name,
+      baseAddress: lookup.address,
+      quoteAddress: quoteAddr,
+      pairAddress: lookup.pairAddress || lookup.address,
+      dexName: lookup.dexName || lookup.sourceTag,
+      sourceTag: lookup.sourceTag,
+      baseDecimals: lookup.decimals,
+      priceUsd: lookup.priceUsd ?? 0,
+      change24h: lookup.change24h ?? 0,
+      volume24hUsd: lookup.volume24hUsd ?? 0,
+      liquidityUsd: lookup.liquidityUsd ?? 0,
+      logo: lookup.logo,
+      logoPadded: lookup.logoPadded,
+      explorerUrl: lookup.explorerUrl,
+      dexUrl: lookup.dexUrl,
+      source: lookup.source === "rpc" ? "fallback" : lookup.source,
+    },
+  };
+}
+
+/** Looks up any Ink Mainnet (57073) ERC-20 token by contract address via `/api/dex-tokens?address=0x...`. */
+export async function lookupInkTokenByAddress(
+  address: string,
+  signal?: AbortSignal,
+): Promise<{ token: TokenLookupResult | null; error?: string }> {
+  try {
+    const res = await fetch(
+      `/api/dex-tokens?address=${encodeURIComponent(address.trim())}`,
+      { cache: "no-store", signal },
+    );
+    const body = (await res.json().catch(() => null)) as
+      | (TokenLookupResult & { error?: undefined })
+      | { error?: string }
+      | null;
+    if (!res.ok || !body || ("error" in body && body.error)) {
+      return {
+        token: null,
+        error: (body && "error" in body && body.error) || "Token not found on Ink Mainnet (57073).",
+      };
+    }
+    return { token: body as TokenLookupResult };
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return { token: null };
+    }
+    return { token: null, error: "Unable to look up token right now." };
+  }
 }
 
 export function filterHiddenDexPairs(pairs: DexTokenPair[]): DexTokenPair[] {
