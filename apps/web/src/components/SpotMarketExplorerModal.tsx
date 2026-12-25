@@ -22,43 +22,25 @@ import { fmtCompactUsd, fmtPrice } from "@/lib/showcaseMarkets";
 type ExplorerTab =
   | "ALL"
   | "NEW"
-  | "GRADUATED"
   | "SENTRY"
   | "HOOKIT"
   | "KRAKT"
-  | "XSTOCKS"
-  | "EQUITIES"
-  | "INDICES";
+  | "INKYPUMP"
+  | "UNISWAP";
 
 const EXPLORER_TABS: readonly { id: ExplorerTab; label: string }[] = [
   { id: "ALL", label: "ALL" },
   { id: "NEW", label: "NEW" },
-  { id: "GRADUATED", label: "GRADUATED (DEX)" },
   { id: "SENTRY", label: "SENTRY" },
   { id: "HOOKIT", label: "HOOKIT" },
   { id: "KRAKT", label: "KRAKT" },
-  { id: "XSTOCKS", label: "XSTOCKS" },
-  { id: "EQUITIES", label: "EQUITIES" },
-  { id: "INDICES", label: "INDICES" },
+  { id: "INKYPUMP", label: "INKYPUMP" },
+  { id: "UNISWAP", label: "UNISWAP" },
 ] as const;
 
 const ERC20_BALANCE_ABI = parseAbi([
   "function balanceOf(address owner) view returns (uint256)",
 ]);
-
-const INDEX_SYMBOL_RE = /^(W?SPYX?|SP500|W?QQQX?|W?DIAX?|W?IWMX?)$/i;
-
-function isIndexMarket(m: ExtendedSpotMarket): boolean {
-  return (
-    INDEX_SYMBOL_RE.test(m.base.trim()) ||
-    INDEX_SYMBOL_RE.test(m.priceKey.trim()) ||
-    /\b(s&p\s*500|nasdaq|index|etf)\b/i.test(m.name)
-  );
-}
-
-function isEquityMarket(m: ExtendedSpotMarket): boolean {
-  return m.category === "xStocks" && !isIndexMarket(m);
-}
 
 function formatWalletBal(raw: bigint | undefined, decimals: number): string {
   if (raw === undefined) return "—";
@@ -257,20 +239,24 @@ export function SpotMarketExplorerModal({
           return true;
         case "NEW":
           return Boolean(m.isNewPool || m.dexPair?.isNewPool);
-        case "GRADUATED":
-          return Boolean(m.isExternalDex && m.hasDexPool !== false);
         case "SENTRY":
           return matchesSourceTab(m, "Sentry");
         case "HOOKIT":
           return matchesSourceTab(m, "Hookit");
         case "KRAKT":
           return matchesSourceTab(m, "Krakt");
-        case "XSTOCKS":
-          return m.category === "xStocks";
-        case "EQUITIES":
-          return isEquityMarket(m);
-        case "INDICES":
-          return isIndexMarket(m);
+        case "INKYPUMP":
+          return (
+            m.venueTag === "InkyPump" ||
+            m.dexPair?.venueTag === "InkyPump" ||
+            /inkypump|inkyswap/.test(marketHaystack(m))
+          );
+        case "UNISWAP":
+          return (
+            m.venueTag === "Uniswap" ||
+            m.dexPair?.venueTag === "Uniswap" ||
+            /uniswap|calamari/.test(marketHaystack(m))
+          );
       }
     });
 
@@ -284,17 +270,17 @@ export function SpotMarketExplorerModal({
           (a.dexPair?.volume24hUsd ?? a.volume24hUsd ?? 0)
         );
       });
-    } else if (
-      activeTab === "GRADUATED" ||
-      activeTab === "SENTRY" ||
-      activeTab === "HOOKIT" ||
-      activeTab === "KRAKT"
-    ) {
-      list = [...list].sort(
-        (a, b) =>
+    } else {
+      list = [...list].sort((a, b) => {
+        const aMcap = a.marketCapUsd ?? a.fdvUsd ?? a.dexPair?.marketCapUsd ?? a.dexPair?.fdvUsd ?? 0;
+        const bMcap = b.marketCapUsd ?? b.fdvUsd ?? b.dexPair?.marketCapUsd ?? b.dexPair?.fdvUsd ?? 0;
+        if (aMcap > 0 !== bMcap > 0) return bMcap > 0 ? 1 : -1;
+        if (bMcap !== aMcap) return bMcap - aMcap;
+        return (
           (b.dexPair?.volume24hUsd ?? b.volume24hUsd ?? 0) -
-          (a.dexPair?.volume24hUsd ?? a.volume24hUsd ?? 0),
-      );
+          (a.dexPair?.volume24hUsd ?? a.volume24hUsd ?? 0)
+        );
+      });
     }
 
     const q = trimmedSearch.toLowerCase();
@@ -552,7 +538,7 @@ export function SpotMarketExplorerModal({
               </tr>
             </thead>
             <tbody className="divide-y divide-line/60 text-sm">
-              {dexLoading && (activeTab === "GRADUATED" || activeTab === "NEW" || activeTab === "SENTRY" || activeTab === "HOOKIT" || activeTab === "KRAKT") ? (
+              {dexLoading ? (
                 Array.from({ length: 6 }).map((_, idx) => (
                   <tr key={`skel-${idx}`}>
                     <td colSpan={5} className="px-4 py-3 sm:px-6">

@@ -86,8 +86,14 @@ export interface DexTokenPair {
   change24h: number;
   volume24hUsd: number;
   liquidityUsd: number;
+  /** Circulating market cap USD when reported by GeckoTerminal / DexScreener. */
+  marketCapUsd?: number;
   fdvUsd?: number;
   txns24h?: number;
+  /** True when returned by GeckoTerminal Ink trending_pools feed. */
+  isTrending?: boolean;
+  /** True for curated pinned Ink ecosystem coins. */
+  isPinned?: boolean;
   logo?: string;
   logoPadded?: boolean;
   explorerUrl: string;
@@ -121,6 +127,7 @@ export interface TokenLookupResult {
   change24h: number | null;
   volume24hUsd: number | null;
   liquidityUsd: number | null;
+  marketCapUsd?: number;
   fdvUsd?: number;
   dexName?: string;
   pairAddress?: string;
@@ -140,6 +147,11 @@ export interface ExtendedSpotMarket extends SpotMarket {
   sourceTag?: DexTokenSourceTag;
   venueTag?: DexTokenVenueTag;
   isNewPool?: boolean;
+  isTrending?: boolean;
+  isPinned?: boolean;
+  marketCapUsd?: number | null;
+  fdvUsd?: number | null;
+  poolCreatedAt?: string;
 }
 
 const KNOWN_SYMBOL_LOGOS: Record<string, { logo: string; padded?: boolean }> = {
@@ -483,6 +495,11 @@ export function dexPairToSpotMarket(p: DexTokenPair): ExtendedSpotMarket {
     sourceTag: p.sourceTag ?? "Ink DEX",
     venueTag: p.venueTag,
     isNewPool: p.isNewPool,
+    isTrending: p.isTrending,
+    isPinned: p.isPinned,
+    marketCapUsd: p.marketCapUsd ?? null,
+    fdvUsd: p.fdvUsd ?? null,
+    poolCreatedAt: p.poolCreatedAt,
   };
 }
 
@@ -519,6 +536,8 @@ export function lookupToSpotMarket(lookup: TokenLookupResult): ExtendedSpotMarke
     hasDexPool: lookup.hasDexPool,
     sourceTag: lookup.sourceTag,
     venueTag: lookup.venueTag,
+    marketCapUsd: lookup.marketCapUsd ?? null,
+    fdvUsd: lookup.fdvUsd ?? null,
     dexPair: {
       id: `custom-${lookup.address.toLowerCase()}`,
       pair: `${lookup.symbol} / ${quoteSym}`,

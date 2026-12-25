@@ -134,6 +134,7 @@ interface GeckoIncludedItem {
     decimals?: number;
     image_url?: string | null;
     price_usd?: string | null;
+    market_cap_usd?: string | null;
     fdv_usd?: string | null;
     total_reserve_in_usd?: string | null;
     volume_usd?: { h24?: string | null };
@@ -156,6 +157,7 @@ interface GeckoPoolItem {
     name?: string;
     pool_created_at?: string | null;
     base_token_price_usd?: string | null;
+    market_cap_usd?: string | null;
     fdv_usd?: string | null;
     reserve_in_usd?: string | null;
     price_change_percentage?: { h24?: string | null };
@@ -193,6 +195,7 @@ interface DexScreenerPair {
   volume?: { h24?: number };
   priceChange?: { h24?: number };
   liquidity?: { usd?: number };
+  marketCap?: number;
   fdv?: number;
   info?: {
     imageUrl?: string;
@@ -334,6 +337,21 @@ function rankAndDeduplicatePools(candidates: DexTokenPair[]): DexTokenPair[] {
     if (!existing.isNewPool && pool.isNewPool) {
       existing.isNewPool = true;
     }
+    if (!existing.isTrending && pool.isTrending) {
+      existing.isTrending = true;
+    }
+    if (!existing.isPinned && pool.isPinned) {
+      existing.isPinned = true;
+    }
+    if (!existing.marketCapUsd && pool.marketCapUsd) {
+      existing.marketCapUsd = pool.marketCapUsd;
+    }
+    if (!existing.fdvUsd && pool.fdvUsd) {
+      existing.fdvUsd = pool.fdvUsd;
+    }
+    if (!existing.txns24h && pool.txns24h) {
+      existing.txns24h = pool.txns24h;
+    }
     if (!existing.poolCreatedAt && pool.poolCreatedAt) {
       existing.poolCreatedAt = pool.poolCreatedAt;
     }
@@ -377,11 +395,12 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
 
   const tokensById = new Map<string, GeckoIncludedItem["attributes"]>();
   const dexById = new Map<string, string>();
-  const rawPools: Array<{ pool: GeckoPoolItem; fromNewFeed: boolean }> = [];
+  const rawPools: Array<{ pool: GeckoPoolItem; fromNewFeed: boolean; fromTrendingFeed: boolean }> = [];
 
   payloads.forEach((payload, endpointIdx) => {
     if (!payload) return;
     const isFromNewEndpoint = GECKO_POOL_ENDPOINTS[endpointIdx].includes("/new_pools");
+    const isFromTrendingEndpoint = GECKO_POOL_ENDPOINTS[endpointIdx].includes("/trending_pools");
     for (const item of payload.included ?? []) {
       if (item.type === "token" && item.attributes) {
         tokensById.set(item.id, item.attributes);
@@ -391,7 +410,11 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
     }
     if (Array.isArray(payload.data)) {
       for (const pool of payload.data) {
-        rawPools.push({ pool, fromNewFeed: isFromNewEndpoint });
+        rawPools.push({
+          pool,
+          fromNewFeed: isFromNewEndpoint,
+          fromTrendingFeed: isFromTrendingEndpoint,
+        });
       }
     }
   });
@@ -402,7 +425,7 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
   const candidates: DexTokenPair[] = [];
   const nowMs = Date.now();
 
-  for (const { pool, fromNewFeed } of rawPools) {
+  for (const { pool, fromNewFeed, fromTrendingFeed } of rawPools) {
     const attrs = pool.attributes;
     const poolIdent = normalizePoolIdOrAddress(attrs?.address);
     if (!attrs || !poolIdent) continue;
@@ -475,8 +498,11 @@ async function fetchFromGeckoTerminal(): Promise<DexTokenPair[]> {
       change24h: toNum(attrs.price_change_percentage?.h24),
       volume24hUsd,
       liquidityUsd,
-      fdvUsd: toNum(attrs.fdv_usd) || undefined,
+      marketCapUsd: toNum(attrs.market_cap_usd) || toNum(baseMeta?.market_cap_usd) || undefined,
+      fdvUsd: toNum(attrs.fdv_usd) || toNum(baseMeta?.fdv_usd) || undefined,
       txns24h: buys + sells > 0 ? buys + sells : undefined,
+      isTrending: fromTrendingFeed || undefined,
+      isPinned: Boolean(seedHint) || undefined,
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
       explorerUrl: buildExplorerUrl(pairAddress, poolIdent.isPoolId, baseAddress, quoteAddress),
@@ -562,8 +588,10 @@ function normalizeDexScreenerPairs(payload: DexScreenerPair[] | null | undefined
       change24h: toNum(item.priceChange?.h24),
       volume24hUsd,
       liquidityUsd,
+      marketCapUsd: toNum(item.marketCap) || undefined,
       fdvUsd: toNum(item.fdv) || undefined,
       txns24h: buys + sells > 0 ? buys + sells : undefined,
+      isPinned: Boolean(seedHint) || undefined,
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
       explorerUrl: buildExplorerUrl(pairAddress, poolIdent.isPoolId, baseAddress, quoteAddress),
@@ -784,6 +812,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       change24h: change24h ?? 0,
       volume24hUsd,
       liquidityUsd,
+      marketCapUsd: toNum(bestDs.marketCap) || undefined,
       fdvUsd: toNum(bestDs.fdv) || undefined,
       logo: logoMeta.logo,
       logoPadded: logoMeta.padded,
@@ -809,6 +838,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       change24h,
       volume24hUsd,
       liquidityUsd,
+      marketCapUsd: toNum(bestDs.marketCap) || undefined,
       fdvUsd: toNum(bestDs.fdv) || undefined,
       dexName,
       pairAddress,
@@ -900,6 +930,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
           change24h,
           volume24hUsd,
           liquidityUsd,
+          marketCapUsd: toNum(gtTokenAttrs.market_cap_usd) || undefined,
           fdvUsd: toNum(gtTokenAttrs.fdv_usd) || undefined,
           logo: logoMeta.logo,
           logoPadded: logoMeta.padded,
@@ -926,6 +957,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
       change24h: hasDexPool ? change24h : null,
       volume24hUsd: volume24hUsd > 0 ? volume24hUsd : null,
       liquidityUsd: liquidityUsd > 0 ? liquidityUsd : null,
+      marketCapUsd: toNum(gtTokenAttrs.market_cap_usd) || undefined,
       fdvUsd: toNum(gtTokenAttrs.fdv_usd) || undefined,
       dexName: hasDexPool ? dexName : undefined,
       pairAddress: hasDexPool ? pairAddress : undefined,

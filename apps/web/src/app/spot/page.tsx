@@ -27,8 +27,13 @@ import {
 } from "viem";
 import { PairLogo } from "@/components/PairLogo";
 import { useLiveMarkets, useLiveOrderbookAndTrades } from "@/components/LiveMarketProvider";
+import { InkDiscoverView } from "@/components/InkDiscoverView";
 import { ShowcaseMarketChart } from "@/components/ShowcaseMarketChart";
-import { SpotMarketExplorerModal, SpotSourceBadge } from "@/components/SpotMarketExplorerModal";
+import {
+  SpotMarketExplorerModal,
+  SpotSourceBadge,
+  SpotVenueBadge,
+} from "@/components/SpotMarketExplorerModal";
 import { inktusSwapRouterAbi } from "@/contracts/v4/InktusSwapRouterAbi";
 import { inkMainnetV4Deployment } from "@/contracts/v4/inkMainnetDeployment";
 import { getV4Config } from "@/contracts/v4Config";
@@ -41,6 +46,7 @@ import { useV4Quote } from "@/hooks/useV4Quote";
 import { explorerTx, inkMainnet } from "@/lib/chains";
 import {
   dexPairToSpotMarket,
+  lookupInkTokenByAddress,
   lookupToSpotMarket,
   type ExtendedSpotMarket,
   type TokenLookupResult,
@@ -58,7 +64,6 @@ import {
   buildMockCandles,
   fmtCompactUsd,
   fmtPrice,
-  SPOT_MARKETS,
   type MarketTimeframe,
 } from "@/lib/showcaseMarkets";
 
@@ -71,20 +76,8 @@ const USDC_INK = inkMainnetV4Deployment.quoteTokens.USDC;
 const USDT0_INK = inkMainnetV4Deployment.quoteTokens.USDT0;
 const USDG_INK = inkMainnetV4Deployment.quoteTokens.USDG;
 const WETH_INK = inkMainnetV4Deployment.external.weth9;
-const KBTC_INK: Address = "0x73E0C0d45E048D25Fc26Fa3159b0aA04Bfa4Db98";
-const KHYPE_INK: Address = "0xaD09CD20E513e4D8cB78036f77AB9afde8555929";
 
-const CORE_SPOT_BASE_ADDRESS: Record<string, Address> = {
-  "eth-usdc": zeroAddress,
-  "kbtc-usdc": KBTC_INK,
-  "khype-usdc": KHYPE_INK,
-  "wnvdax-usdc": inkMainnetV4Deployment.quoteTokens.wNVDAx,
-  "wspyx-usdc": inkMainnetV4Deployment.quoteTokens.wSPYx,
-  "wtslax-usdc": inkMainnetV4Deployment.quoteTokens.wTSLAx,
-  "waaplx-usdc": inkMainnetV4Deployment.quoteTokens.wAAPLx,
-  "wpltrx-usdc": inkMainnetV4Deployment.quoteTokens.wPLTRx,
-  "wspcxx-usdc": inkMainnetV4Deployment.quoteTokens.wSPCXx,
-};
+const EMPTY_CORE_ADDR_MAP: Record<string, Address> = {};
 
 const KNOWN_DECIMALS_BY_ADDRESS: Record<string, number> = {
   [zeroAddress]: 18,
@@ -92,13 +85,6 @@ const KNOWN_DECIMALS_BY_ADDRESS: Record<string, number> = {
   [USDC_INK.toLowerCase()]: 6,
   [USDT0_INK.toLowerCase()]: 6,
   [USDG_INK.toLowerCase()]: 6,
-  [inkMainnetV4Deployment.quoteTokens.wSPYx.toLowerCase()]: 18,
-  [inkMainnetV4Deployment.quoteTokens.wNVDAx.toLowerCase()]: 18,
-  [inkMainnetV4Deployment.quoteTokens.wTSLAx.toLowerCase()]: 18,
-  [inkMainnetV4Deployment.quoteTokens.wAAPLx.toLowerCase()]: 18,
-  [inkMainnetV4Deployment.quoteTokens.wSPCXx.toLowerCase()]: 18,
-  [inkMainnetV4Deployment.quoteTokens.wPLTRx.toLowerCase()]: 18,
-  [inkMainnetV4Deployment.quoteTokens.wNFLXx.toLowerCase()]: 18,
 };
 
 const CORE_TRACKED_ERC20S: Address[] = [
@@ -106,15 +92,30 @@ const CORE_TRACKED_ERC20S: Address[] = [
   USDT0_INK,
   USDG_INK,
   WETH_INK,
-  KBTC_INK,
-  KHYPE_INK,
-  inkMainnetV4Deployment.quoteTokens.wNVDAx,
-  inkMainnetV4Deployment.quoteTokens.wSPYx,
-  inkMainnetV4Deployment.quoteTokens.wTSLAx,
-  inkMainnetV4Deployment.quoteTokens.wAAPLx,
-  inkMainnetV4Deployment.quoteTokens.wPLTRx,
-  inkMainnetV4Deployment.quoteTokens.wSPCXx,
 ];
+
+const PLACEHOLDER_INK_MARKET: ExtendedSpotMarket = {
+  id: "ink-loading",
+  pair: "WETH / USDC",
+  base: "WETH",
+  quote: "USDC",
+  priceKey: "ETH",
+  name: "Ink Mainnet",
+  category: "Crypto",
+  logo: "/pairs/eth.png",
+  logoPadded: true,
+  price: null,
+  change24h: null,
+  high24h: null,
+  low24h: null,
+  volume24hUsd: null,
+  tickSize: 0.1,
+  priceDecimals: 2,
+  sizeDecimals: 4,
+  seed: 101,
+  isExternalDex: true,
+  hasDexPool: true,
+};
 
 const erc20Abi = parseAbi([
   "function decimals() view returns (uint8)",
@@ -171,8 +172,19 @@ function formatExactInput(raw: bigint, decimals: number): string {
   return cappedFrac ? `${whole}.${cappedFrac}` : whole;
 }
 
+function readSelectedTokenFromUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  const sp = new URLSearchParams(window.location.search);
+  const raw = sp.get("token") ?? sp.get("market");
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : null;
+}
+
 export default function SpotPage() {
-  const [marketId, setMarketId] = useState<string>(SPOT_MARKETS[0].id);
+  const [selectedTokenParam, setSelectedTokenParam] = useState<string | null>(null);
+  const [urlHydrated, setUrlHydrated] = useState(false);
+  const [marketId, setMarketId] = useState<string>("");
+  const [deepLinkLookupPending, setDeepLinkLookupPending] = useState(false);
   const [pairMenuOpen, setPairMenuOpen] = useState(false);
   const [timeframe, setTimeframe] = useState<MarketTimeframe>("1H");
   const [bookTab, setBookTab] = useState<"book" | "trades">("book");
@@ -186,7 +198,7 @@ export default function SpotPage() {
   const [history, setHistory] = useState<SpotFillRecord[]>([]);
   const [customSpotMarkets, setCustomSpotMarkets] = useState<ExtendedSpotMarket[]>([]);
 
-  const appliedQueryRef = useRef(false);
+  const fetchedDeepLinksRef = useRef<Set<string>>(new Set());
 
   const { address, isConnected, chainId: walletChainId } = useAccount();
   const activeChain = useActiveChain();
@@ -201,7 +213,7 @@ export default function SpotPage() {
 
   const wrongSpotNetwork = isConnected && walletChainId !== SPOT_CHAIN_ID;
 
-  const { spots, status: feedStatus, isLoading: pricesLoading, getLivePrice } = useLiveMarkets();
+  const { getLivePrice } = useLiveMarkets();
   const {
     pairs: dexPairs,
     isLive: dexIsLive,
@@ -230,11 +242,12 @@ export default function SpotPage() {
     [dexPairs, getLivePrice],
   );
 
+  // Strictly Ink Mainnet (57073) graduated DEX pools + pasted Ink contract lookups
   const allMarkets = useMemo<ExtendedSpotMarket[]>(() => {
     const seenIds = new Set<string>();
     const seenBaseAddrs = new Set<string>();
     const out: ExtendedSpotMarket[] = [];
-    const combined: ExtendedSpotMarket[] = [...spots, ...dexSpotMarkets, ...customSpotMarkets];
+    const combined: ExtendedSpotMarket[] = [...dexSpotMarkets, ...customSpotMarkets];
     for (const m of combined) {
       const baseAddr = m.dexPair?.baseAddress?.toLowerCase();
       if (seenIds.has(m.id)) continue;
@@ -244,32 +257,106 @@ export default function SpotPage() {
       out.push(m);
     }
     return out;
-  }, [spots, dexSpotMarkets, customSpotMarkets]);
+  }, [dexSpotMarkets, customSpotMarkets]);
 
-  // Honor `?market=<id|pair|base>` deep-links once without fighting manual market selection
+  // Read initial `?token=0x...` (or legacy `?market=...`) and stay synced with browser Back/Forward
   useEffect(() => {
-    if (appliedQueryRef.current || typeof window === "undefined") return;
-    const requested = new URLSearchParams(window.location.search).get("market");
-    if (!requested) {
-      appliedQueryRef.current = true;
+    setSelectedTokenParam(readSelectedTokenFromUrl());
+    setUrlHydrated(true);
+    const onPopState = () => {
+      setSelectedTokenParam(readSelectedTokenFromUrl());
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const findMarketByQuery = useCallback(
+    (query: string): ExtendedSpotMarket | undefined => {
+      const key = query.trim().toLowerCase();
+      if (!key) return undefined;
+      return allMarkets.find(
+        (m) =>
+          m.dexPair?.baseAddress.toLowerCase() === key ||
+          m.dexPair?.pairAddress.toLowerCase() === key ||
+          m.id.toLowerCase() === key ||
+          m.pair.toLowerCase() === key ||
+          m.base.toLowerCase() === key,
+      );
+    },
+    [allMarkets],
+  );
+
+  // Resolve URL `?token=0x...` against live Ink markets (or auto-lookup on-chain if not yet listed)
+  useEffect(() => {
+    if (!urlHydrated || !selectedTokenParam) {
+      setDeepLinkLookupPending(false);
       return;
     }
-    const key = requested.trim().toLowerCase();
-    const found = allMarkets.find(
-      (m) =>
-        m.id.toLowerCase() === key ||
-        m.pair.toLowerCase() === key ||
-        m.base.toLowerCase() === key,
-    );
+
+    const found = findMarketByQuery(selectedTokenParam);
     if (found) {
       setMarketId(found.id);
-      appliedQueryRef.current = true;
+      setDeepLinkLookupPending(false);
+      return;
     }
-  }, [allMarkets]);
+
+    if (dexLoading) return;
+
+    const clean = selectedTokenParam.trim();
+    if (isAddress(clean)) {
+      const low = clean.toLowerCase();
+      if (fetchedDeepLinksRef.current.has(low)) return;
+      fetchedDeepLinksRef.current.add(low);
+
+      const controller = new AbortController();
+      setDeepLinkLookupPending(true);
+      void lookupInkTokenByAddress(clean, controller.signal).then((res) => {
+        if (controller.signal.aborted) return;
+        setDeepLinkLookupPending(false);
+        if (res.token) {
+          const imported = lookupToSpotMarket(res.token);
+          setCustomSpotMarkets((prev) =>
+            prev.some((m) => m.id === imported.id) ? prev : [imported, ...prev],
+          );
+          setMarketId(imported.id);
+        }
+      });
+      return () => controller.abort();
+    }
+
+    // Legacy symbol/slug deep-link that did not match any Ink market -> fall back to top Ink market
+    if (allMarkets.length > 0) {
+      setMarketId(allMarkets[0].id);
+    }
+  }, [urlHydrated, selectedTokenParam, findMarketByQuery, dexLoading, allMarkets]);
+
+  const openTokenTerminal = useCallback((target: ExtendedSpotMarket) => {
+    const tokenKey =
+      target.dexPair?.baseAddress && isAddress(target.dexPair.baseAddress)
+        ? getAddress(target.dexPair.baseAddress)
+        : target.id;
+    setMarketId(target.id);
+    setSelectedTokenParam(tokenKey);
+    if (typeof window !== "undefined") {
+      window.history.pushState(null, "", `/spot?token=${encodeURIComponent(tokenKey)}`);
+    }
+  }, []);
+
+  const returnToDiscover = useCallback(() => {
+    setSelectedTokenParam(null);
+    setPairMenuOpen(false);
+    if (typeof window !== "undefined") {
+      window.history.pushState(null, "", "/spot");
+    }
+  }, []);
 
   const market: ExtendedSpotMarket = useMemo(
-    () => allMarkets.find((m) => m.id === marketId) ?? spots[0],
-    [allMarkets, marketId, spots],
+    () =>
+      allMarkets.find((m) => m.id === marketId) ??
+      (selectedTokenParam ? findMarketByQuery(selectedTokenParam) : undefined) ??
+      allMarkets[0] ??
+      PLACEHOLDER_INK_MARKET,
+    [allMarkets, marketId, selectedTokenParam, findMarketByQuery],
   );
 
   // Clear amount when switching market or Buy/Sell side so quote/base inputs never mix
@@ -277,23 +364,25 @@ export default function SpotPage() {
     setAmountInput("");
   }, [market.id, side]);
 
-  const handleImportSpotLookup = useCallback((lookup: TokenLookupResult) => {
-    const imported = lookupToSpotMarket(lookup);
-    setCustomSpotMarkets((prev) =>
-      prev.some((m) => m.id === imported.id) ? prev : [imported, ...prev],
-    );
-    setMarketId(imported.id);
-  }, []);
+  const handleImportSpotLookup = useCallback(
+    (lookup: TokenLookupResult) => {
+      const imported = lookupToSpotMarket(lookup);
+      setCustomSpotMarkets((prev) =>
+        prev.some((m) => m.id === imported.id) ? prev : [imported, ...prev],
+      );
+      openTokenTerminal(imported);
+    },
+    [openTokenTerminal],
+  );
 
   // Resolve raw base & quote contract addresses on Ink Mainnet (57073) for the active market
   const marketAddresses = useMemo<{ baseAddress: Address | null; quoteAddress: Address | null }>(() => {
-    if (market.isExternalDex && market.dexPair) {
+    if (market.dexPair) {
       const baseAddr = isAddress(market.dexPair.baseAddress) ? getAddress(market.dexPair.baseAddress) : null;
       const quoteAddr = isAddress(market.dexPair.quoteAddress) ? getAddress(market.dexPair.quoteAddress) : null;
       return { baseAddress: baseAddr, quoteAddress: quoteAddr };
     }
-    const baseAddr = CORE_SPOT_BASE_ADDRESS[market.id] ?? null;
-    return { baseAddress: baseAddr, quoteAddress: USDC_INK };
+    return { baseAddress: null, quoteAddress: null };
   }, [market]);
 
   // Deduplicated list of non-native ERC-20 addresses to read on-chain decimals & wallet balances on Ink Mainnet
@@ -825,7 +914,7 @@ export default function SpotPage() {
     }
   };
 
-  // Real wallet balances table rows for the bottom Balances tab
+  // Real wallet balances table rows for the bottom Balances tab (Ink Mainnet native + active pair)
   const walletBalanceRows = useMemo(() => {
     const rows: Array<{
       id: string;
@@ -840,6 +929,30 @@ export default function SpotPage() {
       usdPrice: number | null;
       marketIdToTrade?: string;
     }> = [
+      {
+        id: "eth-native",
+        symbol: "ETH",
+        name: "Ether (Ink Gas)",
+        address: zeroAddress,
+        decimals: 18,
+        decimalsReady: true,
+        logo: "/pairs/eth.png",
+        logoPadded: true,
+        balanceRaw: balanceByAddr.get(zeroAddress),
+        usdPrice: getLivePrice("ETH")?.price ?? null,
+      },
+      {
+        id: "weth",
+        symbol: "WETH",
+        name: "Wrapped Ether",
+        address: WETH_INK,
+        decimals: 18,
+        decimalsReady: true,
+        logo: "/pairs/eth.png",
+        logoPadded: true,
+        balanceRaw: balanceByAddr.get(WETH_INK.toLowerCase()),
+        usdPrice: getLivePrice("ETH")?.price ?? null,
+      },
       {
         id: "usdc",
         symbol: "USDC",
@@ -873,44 +986,10 @@ export default function SpotPage() {
         balanceRaw: balanceByAddr.get(USDG_INK.toLowerCase()),
         usdPrice: 1,
       },
-      {
-        id: "weth",
-        symbol: "WETH",
-        name: "Wrapped Ether",
-        address: WETH_INK,
-        decimals: 18,
-        decimalsReady: true,
-        logo: "/pairs/eth.png",
-        logoPadded: true,
-        balanceRaw: balanceByAddr.get(WETH_INK.toLowerCase()),
-        usdPrice: getLivePrice("ETH")?.price ?? null,
-      },
     ];
 
-    for (const s of spots) {
-      const addr = CORE_SPOT_BASE_ADDRESS[s.id];
-      if (!addr) continue;
-      const low = addr.toLowerCase();
-      const isNative = low === zeroAddress;
-      const dec = isNative ? 18 : decimalsByAddr.get(low);
-      rows.push({
-        id: s.id,
-        symbol: s.base,
-        name: s.name,
-        address: addr,
-        decimals: dec ?? 18,
-        decimalsReady: isNative || dec !== undefined,
-        logo: s.logo,
-        logoPadded: s.logoPadded,
-        balanceRaw: balanceByAddr.get(low),
-        usdPrice: s.price,
-        marketIdToTrade: s.id,
-      });
-    }
-
-    // Also include active Ink DEX base/quote tokens if they aren't already in the core table
     const seenAddrs = new Set(rows.map((r) => r.address.toLowerCase()));
-    if (market.isExternalDex && baseToken && !seenAddrs.has(baseToken.address.toLowerCase())) {
+    if (baseToken && !seenAddrs.has(baseToken.address.toLowerCase())) {
       rows.unshift({
         id: `dex-base-${baseToken.address.toLowerCase()}`,
         symbol: baseToken.symbol,
@@ -926,7 +1005,7 @@ export default function SpotPage() {
       });
       seenAddrs.add(baseToken.address.toLowerCase());
     }
-    if (market.isExternalDex && quoteToken && !seenAddrs.has(quoteToken.address.toLowerCase())) {
+    if (quoteToken && !seenAddrs.has(quoteToken.address.toLowerCase())) {
       rows.unshift({
         id: `dex-quote-${quoteToken.address.toLowerCase()}`,
         symbol: quoteToken.symbol,
@@ -939,7 +1018,6 @@ export default function SpotPage() {
       });
     }
 
-    // Sort non-zero balances to the top when wallet is connected
     if (isConnected) {
       rows.sort((a, b) => {
         const aNonZero = (a.balanceRaw ?? 0n) > 0n ? 1 : 0;
@@ -949,13 +1027,11 @@ export default function SpotPage() {
     }
 
     return rows;
-  }, [spots, balanceByAddr, decimalsByAddr, getLivePrice, market, baseToken, quoteToken, isConnected]);
+  }, [balanceByAddr, getLivePrice, market, baseToken, quoteToken, isConnected]);
 
   const isUp = (market.change24h ?? 0) >= 0;
-  const activeFeedOffline = !market.isExternalDex && feedStatus === "offline";
-  const activeFeedDelayed = market.isExternalDex
-    ? !dexIsLive
-    : feedStatus === "delayed" || feedStatus === "partial";
+  const activeFeedOffline = false;
+  const activeFeedDelayed = !dexIsLive;
 
   const pending = stepLabel !== null;
   const routeDisplayLabel = isV4Route
@@ -1011,13 +1087,39 @@ export default function SpotPage() {
     marketCtaDisabled = false;
   }
 
+  // Default view (/spot without ?token=0x...): Full-width Ink Mainnet Discover Table
+  if (!selectedTokenParam) {
+    return (
+      <InkDiscoverView
+        markets={allMarkets}
+        isLoading={dexLoading}
+        isFetching={dexFetching}
+        isLive={dexIsLive}
+        source={dexSource}
+        walletAddress={address}
+        onRefresh={() => void refetchDex()}
+        onSelectToken={openTokenTerminal}
+        onImportLookup={handleImportSpotLookup}
+      />
+    );
+  }
+
   return (
     <div className="space-y-4 pb-6">
       {/* Top Market Header & Price Stats Bar */}
       <div className="rounded-2xl border border-line bg-panel px-4 py-3.5 sm:px-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          {/* Pair Selector Button -> Opens Centered Market Explorer Modal */}
-          <div className="flex flex-wrap items-center gap-3">
+          {/* ← Discover Back Button + Pair Selector Button -> Opens Ink Market Explorer Modal */}
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={returnToDiscover}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-panel-2 px-3 text-xs font-semibold text-fg-muted transition hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2] cursor-pointer"
+            >
+              <span aria-hidden="true">←</span>
+              <span>Discover</span>
+            </button>
+
             <div>
               <button
                 type="button"
@@ -1033,20 +1135,23 @@ export default function SpotPage() {
                   size={26}
                 />
                 <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-display text-base font-extrabold text-fg">{market.pair}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-display text-base font-extrabold text-fg">
+                      {deepLinkLookupPending ? "Loading…" : market.pair}
+                    </span>
                     {isUngraduatedMarket ? (
                       <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                         Ungraduated
                       </span>
                     ) : (
                       <span className="rounded-md border border-line bg-panel px-1.5 py-0.5 text-[10px] font-semibold text-fg-muted">
-                        {market.isExternalDex && market.dexPair ? market.dexPair.dexName : "Spot"}
+                        {market.dexPair ? market.dexPair.dexName : "Ink DEX"}
                       </span>
                     )}
                     {market.sourceTag && market.sourceTag !== "Ink DEX" && (
                       <SpotSourceBadge tag={market.sourceTag} />
                     )}
+                    {market.venueTag && <SpotVenueBadge venue={market.venueTag} />}
                   </div>
                   <div className="text-[11px] text-fg-subtle">{market.name}</div>
                 </div>
@@ -1058,14 +1163,18 @@ export default function SpotPage() {
                 onClose={() => setPairMenuOpen(false)}
                 selectedMarketId={market.id}
                 allMarkets={allMarkets}
-                coreAddressByMarketId={CORE_SPOT_BASE_ADDRESS}
+                coreAddressByMarketId={EMPTY_CORE_ADDR_MAP}
                 walletAddress={address}
                 dexLoading={dexLoading}
                 dexFetching={dexFetching}
                 dexIsLive={dexIsLive}
                 dexSource={dexSource}
                 onRefreshDex={() => void refetchDex()}
-                onSelectMarket={(id) => setMarketId(id)}
+                onSelectMarket={(id) => {
+                  const found = allMarkets.find((m) => m.id === id);
+                  if (found) openTokenTerminal(found);
+                  else setMarketId(id);
+                }}
                 onImportLookup={handleImportSpotLookup}
               />
             </div>
@@ -1087,7 +1196,7 @@ export default function SpotPage() {
               >
                 {market.price !== null ? (
                   `$${fmtPrice(market.price, market.priceDecimals)}`
-                ) : pricesLoading ? (
+                ) : dexLoading || deepLinkLookupPending ? (
                   <span className="inline-block h-6 w-24 animate-pulse rounded-md bg-panel-2" />
                 ) : (
                   "—"
@@ -1192,7 +1301,7 @@ export default function SpotPage() {
             timeframe={timeframe}
             onTimeframeChange={setTimeframe}
             markPrice={market.price}
-            loading={pricesLoading && !market.isExternalDex}
+            loading={dexLoading || deepLinkLookupPending}
             offline={activeFeedOffline}
           />
         </div>
@@ -1669,7 +1778,11 @@ export default function SpotPage() {
                           {row.marketIdToTrade ? (
                             <button
                               type="button"
-                              onClick={() => setMarketId(row.marketIdToTrade!)}
+                              onClick={() => {
+                                const found = allMarkets.find((m) => m.id === row.marketIdToTrade);
+                                if (found) openTokenTerminal(found);
+                                else setMarketId(row.marketIdToTrade!);
+                              }}
                               className="text-xs font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
                             >
                               Trade
