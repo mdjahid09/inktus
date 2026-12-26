@@ -2027,8 +2027,8 @@ export default function SpotPage() {
                       </span>
                     </div>
 
-                    {/* Chain Logo Pills */}
-                    <div className="grid grid-cols-5 gap-1">
+                    {/* Horizontally Scrollable Compact Chain Logo Pills */}
+                    <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                       {CROSS_CHAIN_OPTIONS.map((chainOpt) => {
                         const active = chainOpt.id === payChainId;
                         return (
@@ -2042,14 +2042,14 @@ export default function SpotPage() {
                               setAmountInput("");
                             }}
                             title={`Pay from ${chainOpt.name}`}
-                            className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+                            className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
                               active
                                 ? "border-[#6D5CE7]/60 bg-panel text-fg shadow-xs dark:border-[#9B8CFF]/60"
                                 : "border-line/70 bg-panel-2/70 text-fg-muted hover:border-slate-300 hover:text-fg dark:hover:border-white/20"
                             }`}
                           >
                             <ChainIcon chainId={chainOpt.id} size={14} />
-                            <span className="truncate">{chainOpt.shortLabel}</span>
+                            <span>{chainOpt.shortLabel}</span>
                           </button>
                         );
                       })}

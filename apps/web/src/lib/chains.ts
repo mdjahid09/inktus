@@ -1,5 +1,16 @@
 import { defineChain } from "viem";
-import { arbitrum, base, mainnet, optimism } from "viem/chains";
+import {
+  arbitrum,
+  avalanche,
+  base,
+  blast,
+  bsc,
+  linea,
+  mainnet,
+  optimism,
+  polygon,
+  scroll,
+} from "viem/chains";
 
 export const inkSepolia = defineChain({
   id: 763373,
@@ -36,10 +47,34 @@ export const inkMainnet = defineChain({
 export const supportedChains = [inkMainnet, inkSepolia] as const;
 export type SupportedChainId = (typeof supportedChains)[number]["id"];
 
-export const bridgeSourceChains = [mainnet, base, arbitrum, optimism] as const;
+export const bridgeSourceChains = [
+  mainnet,
+  base,
+  arbitrum,
+  optimism,
+  polygon,
+  bsc,
+  avalanche,
+  linea,
+  scroll,
+  blast,
+] as const;
 export type BridgeSourceChainId = (typeof bridgeSourceChains)[number]["id"];
 
-export const allWagmiChains = [inkMainnet, inkSepolia, mainnet, base, arbitrum, optimism] as const;
+export const allWagmiChains = [
+  inkMainnet,
+  inkSepolia,
+  mainnet,
+  base,
+  arbitrum,
+  optimism,
+  polygon,
+  bsc,
+  avalanche,
+  linea,
+  scroll,
+  blast,
+] as const;
 export type WagmiChainId = (typeof allWagmiChains)[number]["id"];
 
 export const DEFAULT_CHAIN_ID: SupportedChainId =

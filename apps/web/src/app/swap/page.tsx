@@ -1653,11 +1653,16 @@ function SwapContent() {
         {/* "You pay" Box */}
         <div className="rounded-xl border border-line/80 bg-panel-2/80 p-4 transition-colors focus-within:border-ink-500/60">
           {isBridgeMode && (
-            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-line/60 pb-2">
-              <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-fg-subtle">
-                From chain
-              </span>
-              <div className="flex flex-wrap items-center gap-1">
+            <div className="mb-2.5 space-y-1.5 border-b border-line/60 pb-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-fg-subtle">
+                  From chain
+                </span>
+                <span className="font-mono text-[10.5px] text-fg-muted">
+                  {bridgeSourceChain.name} → Ink
+                </span>
+              </div>
+              <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 {BRIDGE_SOURCE_OPTIONS.map((ch) => {
                   const active = ch.id === bridgeFromChainId;
                   return (
@@ -1669,7 +1674,7 @@ function SwapContent() {
                         setBridgeFromTokenAddr(ch.tokens[0].address);
                         setAmountInText("");
                       }}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
                         active
                           ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-white dark:bg-white dark:text-[#161619]"
                           : "border-line bg-panel text-fg-muted hover:text-fg"
@@ -1734,12 +1739,16 @@ function SwapContent() {
                           : "text-fg-muted hover:text-fg"
                       }`}
                     >
-                      <PairLogo
-                        logo={tok.logo}
-                        symbol={tok.symbol}
-                        padded={tok.logoPadded}
-                        size={16}
-                      />
+                      {tok.isNative && bridgeFromChainId === 137 ? (
+                        <ChainIcon chainId={137} size={16} />
+                      ) : (
+                        <PairLogo
+                          logo={tok.logo}
+                          symbol={tok.symbol}
+                          padded={tok.logoPadded}
+                          size={16}
+                        />
+                      )}
                       <span>{tok.symbol}</span>
                     </button>
                   );
@@ -2103,14 +2112,13 @@ function SwapContent() {
 
       {/* Compact Click-to-Select Chain Logos Bar directly below Swap/Bridge Card */}
       <div className="space-y-2 rounded-2xl border border-line/80 bg-panel px-3.5 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {CROSS_CHAIN_OPTIONS.map((ch) => {
-              const isInkDest = ch.id === EXTERNAL_SWAP_CHAIN_ID;
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {(isBridgeMode ? BRIDGE_SOURCE_OPTIONS : CROSS_CHAIN_OPTIONS).map((ch) => {
+              const isInkDirect = ch.id === EXTERNAL_SWAP_CHAIN_ID;
               const isActiveSource = isBridgeMode
                 ? ch.id === bridgeFromChainId
-                : isInkDest;
-              const isActiveDest = isBridgeMode && isInkDest;
+                : isInkDirect;
 
               return (
                 <button
@@ -2118,26 +2126,24 @@ function SwapContent() {
                   type="button"
                   onClick={() => handleSelectChainBar(ch.id)}
                   title={
-                    isInkDest
+                    isInkDirect
                       ? "Swap directly on Ink Mainnet"
                       : `Bridge from ${ch.name} to Ink`
                   }
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                     isActiveSource
                       ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-white dark:bg-white dark:text-[#161619]"
-                      : isActiveDest
-                        ? "border-[#6D5CE7]/45 bg-[#6D5CE7]/10 text-[#6D5CE7] dark:border-[#9B8CFF]/45 dark:bg-[#9B8CFF]/12 dark:text-[#9B8CFF]"
-                        : "border-line bg-panel-2/75 text-fg-muted hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2]"
+                      : "border-line bg-panel-2/75 text-fg-muted hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2]"
                   }`}
                 >
-                  <ChainIcon chainId={ch.id} size={16} />
+                  <ChainIcon chainId={ch.id} size={15} />
                   <span>{ch.shortLabel}</span>
                 </button>
               );
             })}
           </div>
 
-          <span className="font-mono text-[11px] text-fg-subtle">
+          <span className="shrink-0 font-mono text-[11px] text-fg-subtle">
             {isBridgeMode ? `${bridgeSourceChain.shortLabel} → Ink` : "Ink Mainnet"}
           </span>
         </div>

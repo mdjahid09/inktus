@@ -563,7 +563,13 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
 
   const buyPresets = isCrossChainBuy
     ? activeCrossToken.isNative
-      ? CROSS_ETH_PRESETS
+      ? activeCrossToken.symbol === "POL"
+        ? ["25", "100", "250"]
+        : activeCrossToken.symbol === "BNB"
+          ? ["0.05", "0.2", "0.5"]
+          : activeCrossToken.symbol === "AVAX"
+            ? ["1", "5", "10"]
+            : CROSS_ETH_PRESETS
       : CROSS_STABLE_PRESETS
     : quoteOpt.presets;
 
@@ -608,7 +614,7 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
               {isCrossChainBuy ? `${activePayChain.name} → Ink` : "Ink Mainnet"}
             </span>
           </div>
-          <div className="grid grid-cols-5 gap-1">
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
             {CROSS_CHAIN_OPTIONS.map((chainOpt) => {
               const active = chainOpt.id === payChainId;
               return (
@@ -622,14 +628,14 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
                     setAmount("");
                   }}
                   title={`Pay from ${chainOpt.name}`}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+                  className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
                     active
                       ? "border-[#6D5CE7]/60 bg-panel text-fg shadow-xs dark:border-[#9B8CFF]/60"
                       : "border-line/70 bg-panel-2/70 text-fg-muted hover:border-slate-300 hover:text-fg dark:hover:border-white/20"
                   }`}
                 >
                   <ChainIcon chainId={chainOpt.id} size={14} />
-                  <span className="truncate">{chainOpt.shortLabel}</span>
+                  <span>{chainOpt.shortLabel}</span>
                 </button>
               );
             })}

@@ -5,12 +5,26 @@ import { inkMainnetV4Deployment } from "@/contracts/v4/inkMainnetDeployment";
 /** Official verified EIP-2535 LiFiDiamond router on Ink Mainnet (57073). */
 export const LIFI_DIAMOND_INK: Address = "0x864b314D4C5a0399368609581d3E8933a63b9232";
 
-/** Official verified EIP-2535 LiFiDiamond router on Ethereum (1), Base (8453), Arbitrum (42161), and Optimism (10). */
+/** Official verified EIP-2535 LiFiDiamond router on Linea Mainnet (59144). */
+export const LIFI_DIAMOND_LINEA: Address = "0xDE1E598b81620773454588B85D6b5D4eEC32573e";
+
+/** Official verified EIP-2535 LiFiDiamond router on Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Scroll, and Blast. */
 export const LIFI_DIAMOND_STANDARD: Address = "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE";
 
 export const EXTERNAL_SWAP_CHAIN_ID = inkMainnet.id;
 
-export type CrossChainId = 57073 | 1 | 8453 | 42161 | 10;
+export type CrossChainId =
+  | 57073
+  | 1
+  | 8453
+  | 42161
+  | 10
+  | 137
+  | 56
+  | 43114
+  | 59144
+  | 534352
+  | 81457;
 
 export const LIFI_DIAMOND_BY_CHAIN: Record<CrossChainId, Address> = {
   57073: LIFI_DIAMOND_INK,
@@ -18,6 +32,12 @@ export const LIFI_DIAMOND_BY_CHAIN: Record<CrossChainId, Address> = {
   8453: LIFI_DIAMOND_STANDARD,
   42161: LIFI_DIAMOND_STANDARD,
   10: LIFI_DIAMOND_STANDARD,
+  137: LIFI_DIAMOND_STANDARD,
+  56: LIFI_DIAMOND_STANDARD,
+  43114: LIFI_DIAMOND_STANDARD,
+  59144: LIFI_DIAMOND_LINEA,
+  534352: LIFI_DIAMOND_STANDARD,
+  81457: LIFI_DIAMOND_STANDARD,
 };
 
 export interface ChainPaymentToken {
@@ -206,6 +226,190 @@ export const CROSS_CHAIN_OPTIONS: readonly CrossChainOption[] = [
       },
     ],
   },
+  {
+    id: 137,
+    name: "Polygon",
+    shortLabel: "Polygon",
+    diamond: LIFI_DIAMOND_STANDARD,
+    tokens: [
+      {
+        address: zeroAddress,
+        symbol: "POL",
+        name: "Polygon Ecosystem Token",
+        decimals: 18,
+        isNative: true,
+      },
+      {
+        address: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+        symbol: "USDC",
+        name: "USD Coin",
+        decimals: 6,
+        isNative: false,
+        logo: "/pairs/usdc.png",
+      },
+      {
+        address: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+        symbol: "USDT",
+        name: "Tether USD",
+        decimals: 6,
+        isNative: false,
+        logo: "/pairs/usdt0.jpg",
+      },
+    ],
+  },
+  {
+    id: 56,
+    name: "BNB Chain",
+    shortLabel: "BNB",
+    diamond: LIFI_DIAMOND_STANDARD,
+    tokens: [
+      {
+        address: zeroAddress,
+        symbol: "BNB",
+        name: "BNB",
+        decimals: 18,
+        isNative: true,
+      },
+      {
+        address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+        symbol: "USDC",
+        name: "USD Coin",
+        decimals: 18,
+        isNative: false,
+        logo: "/pairs/usdc.png",
+      },
+      {
+        address: "0x55d398326f99059fF775485246999027B3197955",
+        symbol: "USDT",
+        name: "Tether USD",
+        decimals: 18,
+        isNative: false,
+        logo: "/pairs/usdt0.jpg",
+      },
+    ],
+  },
+  {
+    id: 43114,
+    name: "Avalanche",
+    shortLabel: "Avax",
+    diamond: LIFI_DIAMOND_STANDARD,
+    tokens: [
+      {
+        address: zeroAddress,
+        symbol: "AVAX",
+        name: "Avalanche",
+        decimals: 18,
+        isNative: true,
+      },
+      {
+        address: "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E",
+        symbol: "USDC",
+        name: "USD Coin",
+        decimals: 6,
+        isNative: false,
+        logo: "/pairs/usdc.png",
+      },
+      {
+        address: "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7",
+        symbol: "USDT",
+        name: "Tether USD",
+        decimals: 6,
+        isNative: false,
+        logo: "/pairs/usdt0.jpg",
+      },
+    ],
+  },
+  {
+    id: 59144,
+    name: "Linea",
+    shortLabel: "Linea",
+    diamond: LIFI_DIAMOND_LINEA,
+    tokens: [
+      {
+        address: zeroAddress,
+        symbol: "ETH",
+        name: "Ether",
+        decimals: 18,
+        isNative: true,
+        logo: "/pairs/eth.png",
+        logoPadded: true,
+      },
+      {
+        address: "0x176211869cA2b568f2A7D4EE941E073a821EE1ff",
+        symbol: "USDC",
+        name: "USD Coin",
+        decimals: 6,
+        isNative: false,
+        logo: "/pairs/usdc.png",
+      },
+      {
+        address: "0xA219439258ca9da29E9Cc4cE5596924745e12B93",
+        symbol: "USDT",
+        name: "Tether USD",
+        decimals: 6,
+        isNative: false,
+        logo: "/pairs/usdt0.jpg",
+      },
+    ],
+  },
+  {
+    id: 534352,
+    name: "Scroll",
+    shortLabel: "Scroll",
+    diamond: LIFI_DIAMOND_STANDARD,
+    tokens: [
+      {
+        address: zeroAddress,
+        symbol: "ETH",
+        name: "Ether",
+        decimals: 18,
+        isNative: true,
+        logo: "/pairs/eth.png",
+        logoPadded: true,
+      },
+      {
+        address: "0x06eFdBFf2a14a7c8E15944D1F4A48F9F95F663A4",
+        symbol: "USDC",
+        name: "USD Coin",
+        decimals: 6,
+        isNative: false,
+        logo: "/pairs/usdc.png",
+      },
+      {
+        address: "0xf55BEC9cafDbE8730f096Aa55dad6D22d44099Df",
+        symbol: "USDT",
+        name: "Tether USD",
+        decimals: 6,
+        isNative: false,
+        logo: "/pairs/usdt0.jpg",
+      },
+    ],
+  },
+  {
+    id: 81457,
+    name: "Blast",
+    shortLabel: "Blast",
+    diamond: LIFI_DIAMOND_STANDARD,
+    tokens: [
+      {
+        address: zeroAddress,
+        symbol: "ETH",
+        name: "Ether",
+        decimals: 18,
+        isNative: true,
+        logo: "/pairs/eth.png",
+        logoPadded: true,
+      },
+      {
+        address: "0x4300000000000000000000000000000000000003",
+        symbol: "USDB",
+        name: "USDB",
+        decimals: 18,
+        isNative: false,
+        logo: "/pairs/usdc.png",
+      },
+    ],
+  },
 ] as const;
 
 export const BRIDGE_SOURCE_OPTIONS: readonly CrossChainOption[] = CROSS_CHAIN_OPTIONS.filter(
@@ -217,7 +421,7 @@ export function getCrossChainOption(chainId: number): CrossChainOption | undefin
 }
 
 export function isSupportedCrossChainId(chainId: number): chainId is CrossChainId {
-  return chainId === 57073 || chainId === 1 || chainId === 8453 || chainId === 42161 || chainId === 10;
+  return Object.prototype.hasOwnProperty.call(LIFI_DIAMOND_BY_CHAIN, chainId);
 }
 
 export function getLiFiDiamondForChain(chainId: number): Address | undefined {

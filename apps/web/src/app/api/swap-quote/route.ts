@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "LI.FI routing supports Ink Mainnet (57073) swaps and cross-chain bridges from Ethereum, Base, Arbitrum, or Optimism to Ink.",
+          "LI.FI routing supports Ink Mainnet (57073) swaps and cross-chain bridges from supported EVM chains (Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Linea, Scroll, Blast) to Ink.",
         code: "UNSUPPORTED_CHAIN",
       },
       { status: 400 },
@@ -123,7 +123,7 @@ export async function GET(req: NextRequest) {
     if (!allowedSourceToken) {
       return NextResponse.json(
         {
-          error: "Only canonical ETH, USDC, or USDT source tokens are supported for cross-chain bridges.",
+          error: "Only canonical native or stablecoin (USDC/USDT/USDB) source tokens are supported for cross-chain bridges.",
           code: "TOKEN_NOT_ALLOWLISTED",
         },
         { status: 400 },
@@ -208,9 +208,14 @@ export async function GET(req: NextRequest) {
   }
 
   if (!upstreamRes.ok || !body.estimate || !body.transactionRequest) {
+    const srcName = getCrossChainOption(fromChainId)?.name ?? `chain ${fromChainId}`;
+    const msg =
+      body.message && body.message.includes("/fromChain")
+        ? `Bridge routing from ${srcName} to Ink is currently unavailable on LI.FI.`
+        : body.message || "No route found for this amount.";
     return NextResponse.json(
-      { error: body.message || "No route found for this amount.", code: "NO_ROUTE" },
-      { status: upstreamRes.status === 404 ? 404 : 502 },
+      { error: msg, code: "NO_ROUTE" },
+      { status: upstreamRes.status === 404 || body.message?.includes("/fromChain") ? 404 : 502 },
     );
   }
 
