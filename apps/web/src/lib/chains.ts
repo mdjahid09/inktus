@@ -1,4 +1,5 @@
 import { defineChain } from "viem";
+import { arbitrum, base, mainnet, optimism } from "viem/chains";
 
 export const inkSepolia = defineChain({
   id: 763373,
@@ -35,6 +36,12 @@ export const inkMainnet = defineChain({
 export const supportedChains = [inkMainnet, inkSepolia] as const;
 export type SupportedChainId = (typeof supportedChains)[number]["id"];
 
+export const bridgeSourceChains = [mainnet, base, arbitrum, optimism] as const;
+export type BridgeSourceChainId = (typeof bridgeSourceChains)[number]["id"];
+
+export const allWagmiChains = [inkMainnet, inkSepolia, mainnet, base, arbitrum, optimism] as const;
+export type WagmiChainId = (typeof allWagmiChains)[number]["id"];
+
 export const DEFAULT_CHAIN_ID: SupportedChainId =
   Number(process.env.NEXT_PUBLIC_DEFAULT_CHAIN_ID) === inkSepolia.id ? inkSepolia.id : inkMainnet.id;
 
@@ -46,10 +53,16 @@ export function getChain(id: SupportedChainId) {
   return id === inkMainnet.id ? inkMainnet : inkSepolia;
 }
 
-export function explorerTx(chainId: SupportedChainId, hash: string) {
-  return `${getChain(chainId).blockExplorers.default.url}/tx/${hash}`;
+export function getAnyChain(id: number) {
+  return allWagmiChains.find((c) => c.id === id) ?? inkMainnet;
 }
 
-export function explorerAddress(chainId: SupportedChainId, address: string) {
-  return `${getChain(chainId).blockExplorers.default.url}/address/${address}`;
+export function explorerTx(chainId: number, hash: string) {
+  const url = getAnyChain(chainId).blockExplorers?.default?.url ?? inkMainnet.blockExplorers.default.url;
+  return `${url}/tx/${hash}`;
+}
+
+export function explorerAddress(chainId: number, address: string) {
+  const url = getAnyChain(chainId).blockExplorers?.default?.url ?? inkMainnet.blockExplorers.default.url;
+  return `${url}/address/${address}`;
 }

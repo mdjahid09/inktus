@@ -40,6 +40,7 @@ import { useLiveEthPrice } from "@/hooks/useEthPrice";
 import { useTokens, type V4TokenInfo } from "@/hooks/useTokens";
 import { useTxToast } from "@/hooks/useTxToast";
 import { useV4Quote } from "@/hooks/useV4Quote";
+import { ChainIcon } from "@/components/ChainIcon";
 import { PairLogo } from "@/components/PairLogo";
 import { TokenAvatar } from "@/components/TokenAvatar";
 import {
@@ -59,12 +60,18 @@ import {
 import { getChain } from "@/lib/chains";
 import { lookupInkTokenByAddress } from "@/lib/dexTokens";
 import {
+  BRIDGE_SOURCE_OPTIONS,
   buildUniswapSwapUrl,
+  CROSS_CHAIN_OPTIONS,
   EXTERNAL_SWAP_CHAIN_ID,
   ExternalSwapFetchError,
   fetchExternalSwapQuote,
+  formatBridgeEta,
   formatUsdString,
+  getCrossChainOption,
   LIFI_DIAMOND_INK,
+  type ChainPaymentToken,
+  type CrossChainId,
   type ExternalSwapQuote,
 } from "@/lib/externalSwap";
 import { decodeMetadata } from "@/lib/metadata";
@@ -274,6 +281,23 @@ function SwapContent() {
     return m;
   }, [allAssets]);
 
+  const [mode, setMode] = useState<"swap" | "bridge">("swap");
+  const [bridgeFromChainId, setBridgeFromChainId] = useState<CrossChainId>(8453); // Base -> Ink default
+  const [bridgeFromTokenAddr, setBridgeFromTokenAddr] = useState<Address>(zeroAddress);
+
+  const runBridgeTx = useTxToast(bridgeFromChainId);
+  const bridgeSourceChain = useMemo(
+    () => getCrossChainOption(bridgeFromChainId) ?? BRIDGE_SOURCE_OPTIONS[1],
+    [bridgeFromChainId],
+  );
+  const bridgeFromToken: ChainPaymentToken = useMemo(
+    () =>
+      bridgeSourceChain.tokens.find(
+        (t) => t.address.toLowerCase() === bridgeFromTokenAddr.toLowerCase(),
+      ) ?? bridgeSourceChain.tokens[0],
+    [bridgeSourceChain, bridgeFromTokenAddr],
+  );
+
   const [payId, setPayId] = useState<string>(zeroAddress);
   const [receiveId, setReceiveId] = useState<string>("");
   const [amountInText, setAmountInText] = useState<string>("");
@@ -392,6 +416,100 @@ function SwapContent() {
 
   const payAsset = assetById.get(payId) ?? assetById.get(zeroAddress);
   const receiveAsset = receiveId ? assetById.get(receiveId) : undefined;
+  const isBridgeMode = mode === "bridge";
+
+  // Source-chain native & ERC-20 balances + allowance for LI.FI Bridge mode
+  const { data: bridgeNativeBal, refetch: refetchBridgeNative } = useBalance({
+    address,
+    chainId: bridgeFromChainId,
+    query: { enabled: !!address && isBridgeMode, refetchInterval: 6_000 },
+  });
+
+  const { data: bridgeErc20Bal, refetch: refetchBridgeErc20 } = useReadContract({
+    address: !bridgeFromToken.isNative ? bridgeFromToken.address : undefined,
+    abi: inktusTokenAbi,
+    functionName: "balanceOf",
+    args: address ? [address] : undefined,
+    chainId: bridgeFromChainId,
+    query: {
+      enabled: !!address && isBridgeMode && !bridgeFromToken.isNative,
+      refetchInterval: 6_000,
+    },
+  });
+
+  const { data: bridgeAllowance, refetch: refetchBridgeAllowance } = useReadContract({
+    address: !bridgeFromToken.isNative ? bridgeFromToken.address : undefined,
+    abi: inktusTokenAbi,
+    functionName: "allowance",
+    args: address ? [address, bridgeSourceChain.diamond] : undefined,
+    chainId: bridgeFromChainId,
+    query: {
+      enabled: !!address && isBridgeMode && !bridgeFromToken.isNative,
+      refetchInterval: 6_000,
+    },
+  });
+
+  const bridgePayBalance = bridgeFromToken.isNative ? bridgeNativeBal?.value : bridgeErc20Bal;
+  const parsedBridgeIn = useMemo(
+    () => (isBridgeMode ? safeParseUnits(amountInText, bridgeFromToken.decimals) : 0n),
+    [isBridgeMode, amountInText, bridgeFromToken.decimals],
+  );
+  const debouncedBridgeIn = useDebounce(parsedBridgeIn ?? 0n, 260);
+  const bridgeInputStale = debouncedBridgeIn !== (parsedBridgeIn ?? 0n);
+
+  const bridgeQuoteQuery = useQuery<ExternalSwapQuote, ExternalSwapFetchError>({
+    queryKey: [
+      "lifi-bridge-quote",
+      bridgeFromChainId,
+      EXTERNAL_SWAP_CHAIN_ID,
+      bridgeFromToken.address.toLowerCase(),
+      receiveAsset?.id ?? "",
+      debouncedBridgeIn.toString(),
+      slippageBps,
+      address?.toLowerCase() ?? "preview",
+    ],
+    enabled:
+      isBridgeMode &&
+      !!receiveAsset &&
+      receiveAsset.hasDexPool !== false &&
+      debouncedBridgeIn > 0n,
+    queryFn: ({ signal }) =>
+      fetchExternalSwapQuote(
+        {
+          chainId: EXTERNAL_SWAP_CHAIN_ID,
+          fromChainId: bridgeFromChainId,
+          toChainId: EXTERNAL_SWAP_CHAIN_ID,
+          fromToken: bridgeFromToken.address,
+          toToken: receiveAsset!.address,
+          fromAmount: debouncedBridgeIn,
+          slippageBps,
+          fromAddress: address,
+          scope: "dex",
+        },
+        signal,
+      ),
+    staleTime: 8_000,
+    refetchInterval: 15_000,
+    retry: 0,
+  });
+
+  const bridgeAmountOut = useMemo(() => {
+    if (!isBridgeMode || bridgeQuoteQuery.isError || !bridgeQuoteQuery.data) return undefined;
+    try {
+      return BigInt(bridgeQuoteQuery.data.toAmount);
+    } catch {
+      return undefined;
+    }
+  }, [isBridgeMode, bridgeQuoteQuery.isError, bridgeQuoteQuery.data]);
+
+  const bridgeMinOut = useMemo(() => {
+    if (!isBridgeMode || bridgeQuoteQuery.isError || !bridgeQuoteQuery.data) return 0n;
+    try {
+      return BigInt(bridgeQuoteQuery.data.toAmountMin);
+    } catch {
+      return 0n;
+    }
+  }, [isBridgeMode, bridgeQuoteQuery.isError, bridgeQuoteQuery.data]);
 
   const route = useMemo(
     () => resolveRoute(payAsset, receiveAsset, assetById, chainId),
@@ -706,7 +824,25 @@ function SwapContent() {
       });
     }
 
-    // "You receive": enable all assets routable from current `payAsset` (LI.FI for quotes & graduated DEX tokens on Ink Mainnet, Direct v4 / 2-step for Inktus tokens)
+    // "You receive": in Bridge mode allow any Ink destination asset with active liquidity;
+    // in Swap mode enable all assets routable from current `payAsset`.
+    if (isBridgeMode) {
+      return allAssets.map((asset) => {
+        if (asset.hasDexPool === false) {
+          return {
+            asset,
+            balance: balanceById.get(asset.id),
+            routeHint: "No DEX pool yet",
+          };
+        }
+        return {
+          asset,
+          balance: balanceById.get(asset.id),
+          routeHint: `${bridgeSourceChain.shortLabel} → Ink`,
+        };
+      });
+    }
+
     return allAssets.map((asset) => {
       if (payAsset && asset.id === payAsset.id) {
         return { asset, balance: balanceById.get(asset.id), disabled: true, disabledReason: "Selected" };
@@ -744,7 +880,7 @@ function SwapContent() {
         routeHint,
       };
     });
-  }, [selectorSide, allAssets, tokens, balanceById, payAsset, assetById, chainId]);
+  }, [selectorSide, isBridgeMode, bridgeSourceChain.shortLabel, allAssets, tokens, balanceById, payAsset, assetById, chainId]);
 
   const handleSelectPay = useCallback(
     (asset: SwapAsset) => {
@@ -776,14 +912,31 @@ function SwapContent() {
     setAmountInText("");
   };
 
+  const handleSelectChainBar = useCallback((targetChainId: CrossChainId) => {
+    setAmountInText("");
+    if (targetChainId === EXTERNAL_SWAP_CHAIN_ID) {
+      setMode("swap");
+      return;
+    }
+    const nextChain = getCrossChainOption(targetChainId);
+    setBridgeFromChainId(targetChainId);
+    if (nextChain) {
+      setBridgeFromTokenAddr(nextChain.tokens[0].address);
+    }
+    setMode("bridge");
+  }, []);
+
   const applyQuickPct = (pct: 25 | 50 | 100) => {
-    if (!payAsset || payBalance === undefined) return;
-    let base = payBalance;
-    if (pct === 100 && payAsset.isNative) {
-      base = payBalance > ETH_GAS_BUFFER ? payBalance - ETH_GAS_BUFFER : 0n;
+    const activeBal = isBridgeMode ? bridgePayBalance : payBalance;
+    const activeDec = isBridgeMode ? bridgeFromToken.decimals : (payAsset?.decimals ?? 18);
+    const activeNative = isBridgeMode ? bridgeFromToken.isNative : Boolean(payAsset?.isNative);
+    if (activeBal === undefined) return;
+    let base = activeBal;
+    if (pct === 100 && activeNative) {
+      base = activeBal > ETH_GAS_BUFFER ? activeBal - ETH_GAS_BUFFER : 0n;
     }
     const target = pct === 100 ? base : (base * BigInt(pct)) / 100n;
-    const rawStr = payAsset.decimals === 18 ? formatEther(target) : formatUnits(target, payAsset.decimals);
+    const rawStr = activeDec === 18 ? formatEther(target) : formatUnits(target, activeDec);
     // Keep clean display precision for fractional clicks while exact for MAX
     if (pct === 100) {
       setAmountInText(rawStr);
@@ -793,10 +946,25 @@ function SwapContent() {
     }
   };
 
-  const insufficient =
-    parsedIn !== undefined && parsedIn > 0n && payBalance !== undefined && parsedIn > payBalance;
+  const insufficient = isBridgeMode
+    ? parsedBridgeIn !== undefined &&
+      parsedBridgeIn > 0n &&
+      bridgePayBalance !== undefined &&
+      parsedBridgeIn > bridgePayBalance
+    : parsedIn !== undefined &&
+      parsedIn > 0n &&
+      payBalance !== undefined &&
+      parsedIn > payBalance;
+
+  const needsBridgeApproval =
+    isBridgeMode &&
+    !bridgeFromToken.isNative &&
+    parsedBridgeIn !== undefined &&
+    parsedBridgeIn > 0n &&
+    (bridgeAllowance ?? 0n) < parsedBridgeIn;
 
   const needsPayApproval =
+    !isBridgeMode &&
     !!payAsset &&
     !payAsset.isNative &&
     parsedIn !== undefined &&
@@ -809,7 +977,130 @@ function SwapContent() {
     void refetchPayAllowance();
     void refetchViaAllowance();
     void refetchTokens();
-  }, [refetchEth, refetchErc20Bals, refetchPayAllowance, refetchViaAllowance, refetchTokens]);
+    void refetchBridgeNative();
+    void refetchBridgeErc20();
+    void refetchBridgeAllowance();
+  }, [
+    refetchEth,
+    refetchErc20Bals,
+    refetchPayAllowance,
+    refetchViaAllowance,
+    refetchTokens,
+    refetchBridgeNative,
+    refetchBridgeErc20,
+    refetchBridgeAllowance,
+  ]);
+
+  // Execute cross-chain bridge + swap via verified LI.FI Diamond on source chain -> Ink Mainnet (57073)
+  async function executeBridge() {
+    if (!isConnected || !address) return openConnectModal?.();
+    if (
+      !receiveAsset ||
+      receiveAsset.hasDexPool === false ||
+      !parsedBridgeIn ||
+      parsedBridgeIn === 0n ||
+      bridgeAmountOut === undefined
+    ) {
+      return;
+    }
+
+    try {
+      if (walletChainId !== bridgeFromChainId) {
+        setStepLabel(`Switching to ${bridgeSourceChain.name}…`);
+        await switchChainAsync({ chainId: bridgeFromChainId });
+      }
+
+      if (!bridgeFromToken.isNative && (bridgeAllowance ?? 0n) < parsedBridgeIn) {
+        if (
+          bridgeQuoteQuery.data &&
+          bridgeQuoteQuery.data.approvalAddress.toLowerCase() !==
+            bridgeSourceChain.diamond.toLowerCase()
+        ) {
+          toast.error("Approval target verification failed. Bridge cancelled.");
+          return;
+        }
+        setStepLabel(`Approving ${bridgeFromToken.symbol} on ${bridgeSourceChain.shortLabel}…`);
+        const appReceipt = await runBridgeTx(
+          `Approve ${bridgeFromToken.symbol} (${bridgeSourceChain.shortLabel})`,
+          () =>
+            writeContractAsync({
+              address: bridgeFromToken.address,
+              abi: inktusTokenAbi,
+              functionName: "approve",
+              args: [bridgeSourceChain.diamond, parsedBridgeIn],
+              chainId: bridgeFromChainId,
+            }),
+        );
+        if (appReceipt?.status !== "success") return;
+        await refetchBridgeAllowance();
+      }
+
+      setStepLabel("Refreshing bridge route…");
+      let freshQuote: ExternalSwapQuote;
+      try {
+        freshQuote = await fetchExternalSwapQuote({
+          chainId: EXTERNAL_SWAP_CHAIN_ID,
+          fromChainId: bridgeFromChainId,
+          toChainId: EXTERNAL_SWAP_CHAIN_ID,
+          fromToken: bridgeFromToken.address,
+          toToken: receiveAsset.address,
+          fromAmount: parsedBridgeIn,
+          slippageBps,
+          fromAddress: address,
+          fresh: true,
+          scope: "dex",
+        });
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to refresh bridge route.");
+        return;
+      }
+
+      let txValue: bigint;
+      try {
+        txValue = BigInt(freshQuote.tx.value || "0");
+      } catch {
+        toast.error("Invalid transaction value returned by bridge provider.");
+        return;
+      }
+
+      // Note: cross-chain bridges may include a native gas relay fee in `tx.value` above `parsedBridgeIn`
+      if (
+        freshQuote.tx.to.toLowerCase() !== bridgeSourceChain.diamond.toLowerCase() ||
+        freshQuote.approvalAddress.toLowerCase() !== bridgeSourceChain.diamond.toLowerCase() ||
+        freshQuote.tx.chainId !== bridgeFromChainId ||
+        freshQuote.fromToken.toLowerCase() !== bridgeFromToken.address.toLowerCase() ||
+        freshQuote.toToken.toLowerCase() !== receiveAsset.address.toLowerCase() ||
+        freshQuote.fromAmount !== parsedBridgeIn.toString() ||
+        !freshQuote.tx.data.startsWith("0x") ||
+        freshQuote.tx.data.length <= 10 ||
+        (bridgeFromToken.isNative && txValue < parsedBridgeIn)
+      ) {
+        toast.error("Bridge router verification failed. Transaction cancelled for safety.");
+        return;
+      }
+
+      setStepLabel(`Bridging ${bridgeSourceChain.shortLabel} → Ink…`);
+      const receipt = await runBridgeTx(
+        `Bridge ${bridgeFromToken.symbol} (${bridgeSourceChain.shortLabel}) → ${receiveAsset.symbol} (Ink)`,
+        () =>
+          sendTransactionAsync({
+            to: bridgeSourceChain.diamond,
+            data: freshQuote.tx.data,
+            value: txValue,
+            chainId: bridgeFromChainId,
+          }),
+      );
+
+      if (receipt?.status === "success") {
+        setAmountInText("");
+        refreshAllBalances();
+      }
+    } catch {
+      // handled by toast / wallet rejection
+    } finally {
+      setStepLabel(null);
+    }
+  }
 
   // Execute swap: LI.FI aggregator for quote/stock pairs on Ink Mainnet, or InktusSwapRouter for Inktus tokens
   async function executeSwap() {
@@ -1092,23 +1383,59 @@ function SwapContent() {
 
   const pending = stepLabel !== null;
 
-  // Format output display
+  // Format output display (supports both Swap and Bridge modes)
+  const activeDebouncedIn = isBridgeMode ? debouncedBridgeIn : debouncedIn;
+  const activeFinalOut = isBridgeMode ? bridgeAmountOut : finalAmountOut;
+  const activeIsQuoting = isBridgeMode
+    ? debouncedBridgeIn > 0n && (bridgeInputStale || bridgeQuoteQuery.isFetching)
+    : isQuoting;
+
   const outputDisplay = useMemo(() => {
-    if (!debouncedIn || debouncedIn === 0n) return "";
-    if (finalAmountOut === undefined) return "";
+    if (!activeDebouncedIn || activeDebouncedIn === 0n) return "";
+    if (activeFinalOut === undefined) return "";
     if (!receiveAsset) return "";
-    const n = Number(formatUnits(finalAmountOut, receiveAsset.decimals));
+    const n = Number(formatUnits(activeFinalOut, receiveAsset.decimals));
     if (!Number.isFinite(n) || n === 0) return "0";
     if (n >= 1_000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
     if (n >= 1) return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
     return formatSmall(n, 4);
-  }, [debouncedIn, finalAmountOut, receiveAsset]);
+  }, [activeDebouncedIn, activeFinalOut, receiveAsset]);
 
   // Primary CTA label & disabled state
-  let ctaLabel = "Swap";
+  let ctaLabel = isBridgeMode ? "Bridge to Ink" : "Swap";
   let ctaDisabled = pending;
 
-  if (isUngraduatedRoute) {
+  if (isBridgeMode) {
+    if (receiveAsset?.hasDexPool === false) {
+      ctaLabel = "No DEX pool yet";
+      ctaDisabled = true;
+    } else if (!isConnected) {
+      ctaLabel = "Connect wallet";
+      ctaDisabled = false;
+    } else if (walletChainId !== bridgeFromChainId) {
+      ctaLabel = `Switch to ${bridgeSourceChain.name}`;
+      ctaDisabled = pending;
+    } else if (!receiveAsset) {
+      ctaLabel = "Select Ink destination token";
+      ctaDisabled = true;
+    } else if (parsedBridgeIn === undefined) {
+      ctaLabel = "Invalid amount";
+      ctaDisabled = true;
+    } else if (parsedBridgeIn === 0n) {
+      ctaLabel = "Enter an amount";
+      ctaDisabled = true;
+    } else if (insufficient) {
+      ctaLabel = `Insufficient ${bridgeFromToken.symbol} on ${bridgeSourceChain.shortLabel}`;
+      ctaDisabled = true;
+    } else if (bridgeInputStale || bridgeQuoteQuery.isPending || bridgeAmountOut === undefined) {
+      ctaLabel = bridgeQuoteQuery.isError ? "Bridge route unavailable" : "Fetching bridge quote…";
+      ctaDisabled = true;
+    } else if (needsBridgeApproval) {
+      ctaLabel = `Approve ${bridgeFromToken.symbol} & Bridge to Ink`;
+    } else {
+      ctaLabel = `Bridge ${bridgeFromToken.symbol} → ${receiveAsset.symbol}`;
+    }
+  } else if (isUngraduatedRoute) {
     ctaLabel = "No DEX pool yet";
     ctaDisabled = true;
   } else if (isExternalFallback) {
@@ -1165,8 +1492,11 @@ function SwapContent() {
         ? payAsset
         : undefined;
 
-  const payUsdNote =
-    parsedIn && parsedIn > 0n
+  const payUsdNote = isBridgeMode
+    ? parsedBridgeIn && parsedBridgeIn > 0n && bridgeQuoteQuery.data && !bridgeQuoteQuery.isError
+      ? formatUsdString(bridgeQuoteQuery.data.fromAmountUSD)
+      : null
+    : parsedIn && parsedIn > 0n
       ? isExternalRoute && extQuoteQuery.data && !extQuoteQuery.isError && extQuoteQuery.data.fromAmountUSD
         ? formatUsdString(extQuoteQuery.data.fromAmountUSD)
         : payAsset?.isNative && liveEthUsd !== null
@@ -1178,8 +1508,11 @@ function SwapContent() {
               : null
       : null;
 
-  const receiveUsdNote =
-    finalAmountOut && finalAmountOut > 0n
+  const receiveUsdNote = isBridgeMode
+    ? bridgeAmountOut && bridgeAmountOut > 0n && bridgeQuoteQuery.data && !bridgeQuoteQuery.isError
+      ? formatUsdString(bridgeQuoteQuery.data.toAmountUSD)
+      : null
+    : finalAmountOut && finalAmountOut > 0n
       ? isExternalRoute && extQuoteQuery.data && !extQuoteQuery.isError && extQuoteQuery.data.toAmountUSD
         ? formatUsdString(extQuoteQuery.data.toAmountUSD)
         : receiveAsset?.isNative && liveEthUsd !== null
@@ -1194,23 +1527,59 @@ function SwapContent() {
   const uniswapFallbackUrl =
     payAsset && receiveAsset ? buildUniswapSwapUrl(payAsset, receiveAsset) : null;
 
-  const routerBadgeLabel = isExternalRoute
-    ? extQuoteQuery.data && !extQuoteQuery.isError
-      ? `LI.FI · ${extQuoteQuery.data.toolName}`
+  const routerBadgeLabel = isBridgeMode
+    ? bridgeQuoteQuery.data && !bridgeQuoteQuery.isError
+      ? `LI.FI · ${bridgeQuoteQuery.data.toolName}`
       : "LI.FI Multi-DEX"
-    : isExternalFallback
-      ? "Uniswap"
-      : "Uniswap v4";
+    : isExternalRoute
+      ? extQuoteQuery.data && !extQuoteQuery.isError
+        ? `LI.FI · ${extQuoteQuery.data.toolName}`
+        : "LI.FI Multi-DEX"
+      : isExternalFallback
+        ? "Uniswap"
+        : "Uniswap v4";
+
+  const bridgeEtaLabel = formatBridgeEta(bridgeQuoteQuery.data?.executionDurationSec);
 
   return (
-    <div className="mx-auto flex w-full max-w-[468px] flex-col gap-4 py-4 sm:py-8">
-      {/* Flat, Minimal Centered Swap Card */}
+    <div className="mx-auto flex w-full max-w-[468px] flex-col gap-3.5 py-4 sm:py-8">
+      {/* Flat, Minimal Centered Swap / Bridge Card */}
       <div className="rounded-2xl border border-line bg-panel p-4 sm:p-5">
-        {/* Card Header: Swap title + Slippage gear popover */}
+        {/* Card Header: Compact Swap | Bridge Segmented Toggle + LI.FI Multi-DEX Badge + Slippage Pill */}
         <div className="mb-3.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-fg">Swap</h1>
-            <span className="rounded-full border border-line bg-panel-2 px-2 py-0.5 font-mono text-[11px] font-semibold text-fg-subtle">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Swap or Bridge mode"
+              className="inline-flex items-center rounded-xl border border-line bg-panel-2 p-0.5 text-xs sm:text-[13px] font-bold"
+            >
+              {(["swap", "bridge"] as const).map((tab) => {
+                const active = mode === tab;
+                return (
+                  <button
+                    key={tab}
+                    role="tab"
+                    type="button"
+                    aria-selected={active}
+                    onClick={() => {
+                      if (mode !== tab) {
+                        setMode(tab);
+                        setAmountInText("");
+                      }
+                    }}
+                    className={`rounded-lg px-3 py-1 capitalize transition cursor-pointer ${
+                      active
+                        ? "bg-panel text-fg shadow-xs dark:bg-white/[0.11] dark:text-white"
+                        : "text-fg-muted hover:text-fg"
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="rounded-full border border-line bg-panel-2 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-fg-subtle">
               {routerBadgeLabel}
             </span>
           </div>
@@ -1283,20 +1652,57 @@ function SwapContent() {
 
         {/* "You pay" Box */}
         <div className="rounded-xl border border-line/80 bg-panel-2/80 p-4 transition-colors focus-within:border-ink-500/60">
+          {isBridgeMode && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-line/60 pb-2">
+              <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-fg-subtle">
+                From chain
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                {BRIDGE_SOURCE_OPTIONS.map((ch) => {
+                  const active = ch.id === bridgeFromChainId;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        setBridgeFromChainId(ch.id);
+                        setBridgeFromTokenAddr(ch.tokens[0].address);
+                        setAmountInText("");
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                        active
+                          ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-white dark:bg-white dark:text-[#161619]"
+                          : "border-line bg-panel text-fg-muted hover:text-fg"
+                      }`}
+                    >
+                      <ChainIcon chainId={ch.id} size={14} />
+                      <span>{ch.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="mb-2 flex items-center justify-between text-xs text-fg-muted">
-            <span className="font-medium">You pay</span>
+            <span className="font-medium">
+              {isBridgeMode ? `You pay (${bridgeSourceChain.name})` : "You pay"}
+            </span>
             <div className="flex items-center gap-1.5">
-              {([25, 50, 100] as const).map((pct) => (
-                <button
-                  key={pct}
-                  type="button"
-                  disabled={!isConnected || !payBalance || payBalance === 0n}
-                  onClick={() => applyQuickPct(pct)}
-                  className="rounded-md border border-line bg-panel px-1.5 py-0.5 font-mono text-[11px] font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-                >
-                  {pct === 100 ? "MAX" : `${pct}%`}
-                </button>
-              ))}
+              {([25, 50, 100] as const).map((pct) => {
+                const activeBal = isBridgeMode ? bridgePayBalance : payBalance;
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    disabled={!isConnected || !activeBal || activeBal === 0n}
+                    onClick={() => applyQuickPct(pct)}
+                    className="rounded-md border border-line bg-panel px-1.5 py-0.5 font-mono text-[11px] font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  >
+                    {pct === 100 ? "MAX" : `${pct}%`}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -1309,7 +1715,39 @@ function SwapContent() {
               onChange={(e) => setAmountInText(e.target.value.replace(/[^0-9.]/g, ""))}
               className="w-full min-w-0 bg-transparent font-mono text-2xl sm:text-[1.7rem] font-bold text-fg placeholder:text-fg-subtle/60 outline-none"
             />
-            <TokenPill asset={payAsset} onClick={() => setSelectorSide("pay")} />
+            {isBridgeMode ? (
+              <div className="flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel p-1">
+                {bridgeSourceChain.tokens.map((tok) => {
+                  const active =
+                    tok.address.toLowerCase() === bridgeFromToken.address.toLowerCase();
+                  return (
+                    <button
+                      key={tok.address}
+                      type="button"
+                      onClick={() => {
+                        setBridgeFromTokenAddr(tok.address);
+                        setAmountInText("");
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-bold transition cursor-pointer ${
+                        active
+                          ? "bg-panel-2 text-fg ring-1 ring-line"
+                          : "text-fg-muted hover:text-fg"
+                      }`}
+                    >
+                      <PairLogo
+                        logo={tok.logo}
+                        symbol={tok.symbol}
+                        padded={tok.logoPadded}
+                        size={16}
+                      />
+                      <span>{tok.symbol}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <TokenPill asset={payAsset} onClick={() => setSelectorSide("pay")} />
+            )}
           </div>
 
           <div className="mt-2.5 flex items-center justify-between text-xs text-fg-subtle">
@@ -1317,37 +1755,58 @@ function SwapContent() {
             <span>
               Balance:{" "}
               <span className="font-mono font-medium text-fg-muted">
-                {payBalance !== undefined && payAsset
-                  ? payAsset.kind !== "token"
-                    ? `${formatQuoteUnits(payBalance, payAsset.decimals, 4)} ${payAsset.symbol}`
-                    : `${formatTokenAmount(payBalance, payAsset.decimals)} ${payAsset.symbol}`
-                  : "–"}
+                {isBridgeMode
+                  ? bridgePayBalance !== undefined
+                    ? `${formatQuoteUnits(bridgePayBalance, bridgeFromToken.decimals, 4)} ${bridgeFromToken.symbol}`
+                    : "–"
+                  : payBalance !== undefined && payAsset
+                    ? payAsset.kind !== "token"
+                      ? `${formatQuoteUnits(payBalance, payAsset.decimals, 4)} ${payAsset.symbol}`
+                      : `${formatTokenAmount(payBalance, payAsset.decimals)} ${payAsset.symbol}`
+                    : "–"}
               </span>
             </span>
           </div>
         </div>
 
-        {/* Centered Reverse Flip Button (⇅) */}
+        {/* Centered Reverse Flip Button (Swap) or Directional Arrow (Bridge -> Ink) */}
         <div className="relative z-10 -my-3 flex justify-center">
-          <button
-            type="button"
-            onClick={handleFlip}
-            disabled={!payAsset || !receiveAsset}
-            aria-label="Reverse swap direction"
-            title="Switch tokens"
-            className="grid h-9 w-9 place-items-center rounded-xl border-2 border-panel bg-panel-2 text-fg-muted transition hover:border-ink-500/50 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-          >
-            <FlipIcon />
-          </button>
+          {isBridgeMode ? (
+            <div
+              aria-hidden="true"
+              className="grid h-9 w-9 place-items-center rounded-xl border-2 border-panel bg-panel-2 text-fg-muted"
+            >
+              <ArrowDownIcon />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleFlip}
+              disabled={!payAsset || !receiveAsset}
+              aria-label="Reverse swap direction"
+              title="Switch tokens"
+              className="grid h-9 w-9 place-items-center rounded-xl border-2 border-panel bg-panel-2 text-fg-muted transition hover:border-ink-500/50 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            >
+              <FlipIcon />
+            </button>
+          )}
         </div>
 
         {/* "You receive" Box */}
         <div className="rounded-xl border border-line/80 bg-panel-2/80 p-4">
           <div className="mb-2 flex items-center justify-between text-xs text-fg-muted">
-            <span className="font-medium">You receive</span>
-            {route?.kind === "two-hop" && (
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <span>{isBridgeMode ? "You receive on Ink" : "You receive"}</span>
+              {isBridgeMode && <ChainIcon chainId={EXTERNAL_SWAP_CHAIN_ID} size={15} />}
+            </span>
+            {!isBridgeMode && route?.kind === "two-hop" && (
               <span className="rounded-full bg-ink-500/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-600 dark:bg-ink-400/18 dark:text-ink-300">
                 2-step via {route.viaQuote.symbol}
+              </span>
+            )}
+            {isBridgeMode && bridgeEtaLabel && (
+              <span className="rounded-full border border-line bg-panel px-2 py-0.5 font-mono text-[10px] font-semibold text-fg-muted">
+                ETA {bridgeEtaLabel}
               </span>
             )}
           </div>
@@ -1359,7 +1818,7 @@ function SwapContent() {
               placeholder={tokensLoading ? "…" : "0"}
               value={outputDisplay}
               className={`w-full min-w-0 bg-transparent font-mono text-2xl sm:text-[1.7rem] font-bold text-fg placeholder:text-fg-subtle/60 outline-none ${
-                isQuoting ? "opacity-50" : ""
+                activeIsQuoting ? "opacity-50" : ""
               }`}
             />
             <TokenPill asset={receiveAsset} onClick={() => setSelectorSide("receive")} />
@@ -1380,8 +1839,83 @@ function SwapContent() {
           </div>
         </div>
 
-        {/* Compact Route & Breakdown Row */}
-        {route && route.kind === "ungraduated" && (
+        {/* Bridge Mode Route & Breakdown */}
+        {isBridgeMode && receiveAsset && receiveAsset.hasDexPool !== false && (
+          <div className="mt-3 space-y-1.5 rounded-xl border border-line/70 bg-panel-2/45 px-3.5 py-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-fg-muted">Route</span>
+              <span className="font-mono font-medium text-fg">
+                {bridgeSourceChain.shortLabel} {bridgeFromToken.symbol} → Ink {receiveAsset.symbol}
+                {bridgeQuoteQuery.data && !bridgeQuoteQuery.isError
+                  ? ` · ${bridgeQuoteQuery.data.toolName}`
+                  : " · LI.FI"}
+              </span>
+            </div>
+
+            {bridgeEtaLabel && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-fg-muted">Est. time</span>
+                <span className="font-mono text-fg">{bridgeEtaLabel}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-fg-muted">Aggregator fee</span>
+              <span className="font-mono text-fg-muted">
+                {bridgeQuoteQuery.data && !bridgeQuoteQuery.isError
+                  ? `${bridgeQuoteQuery.data.feePct}% (LI.FI · 0% Inktus)`
+                  : "LI.FI Multi-DEX · 0% Inktus"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-fg-muted">Slippage</span>
+              <button
+                type="button"
+                onClick={() => setSlippageOpen(true)}
+                className="font-mono font-semibold text-ink-600 hover:underline dark:text-ink-300 cursor-pointer"
+              >
+                {slippageBps / 100}%
+              </button>
+            </div>
+
+            {bridgeAmountOut !== undefined && debouncedBridgeIn > 0n && (
+              <div className="flex items-center justify-between gap-2 border-t border-line/60 pt-1.5">
+                <span className="text-fg-muted">Min. received</span>
+                <span className="font-mono font-bold text-fg">
+                  {receiveAsset.kind !== "token"
+                    ? `${formatQuoteUnits(bridgeMinOut, receiveAsset.decimals, 6)} ${receiveAsset.symbol}`
+                    : `${formatTokenAmount(bridgeMinOut, receiveAsset.decimals)} ${receiveAsset.symbol}`}
+                </span>
+              </div>
+            )}
+
+            {bridgeQuoteQuery.isError && !bridgeInputStale && (
+              <div className="space-y-2 border-t border-line/60 pt-2">
+                <p className="text-down">{bridgeQuoteQuery.error.message}</p>
+                <button
+                  type="button"
+                  onClick={() => void bridgeQuoteQuery.refetch()}
+                  className="inline-flex items-center rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg cursor-pointer"
+                >
+                  Retry quote
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {isBridgeMode && receiveAsset?.hasDexPool === false && (
+          <div className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 text-xs text-amber-800 dark:text-amber-200">
+            <div className="font-semibold">No DEX pool yet (bonding curve / ungraduated)</div>
+            <p className="mt-1 opacity-90">
+              Select a graduated Ink token (or bridge ETH/USDC to Ink first).
+            </p>
+          </div>
+        )}
+
+        {/* Swap Mode Route & Breakdown Row */}
+        {!isBridgeMode && route && route.kind === "ungraduated" && (
           <div className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 text-xs text-amber-800 dark:text-amber-200">
             <div className="font-semibold">No DEX pool yet (bonding curve / ungraduated)</div>
             <p className="mt-1 opacity-90">
@@ -1392,7 +1926,7 @@ function SwapContent() {
           </div>
         )}
 
-        {route && route.kind === "external-fallback" && payAsset && receiveAsset && uniswapFallbackUrl && (
+        {!isBridgeMode && route && route.kind === "external-fallback" && payAsset && receiveAsset && uniswapFallbackUrl && (
           <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-line/70 bg-panel-2/45 px-3.5 py-3 text-xs">
             <p className="text-fg-muted">
               In-app multi-DEX routing for quote &amp; stock pairs runs on{" "}
@@ -1413,7 +1947,7 @@ function SwapContent() {
           </div>
         )}
 
-        {route && route.kind !== "external-fallback" && route.kind !== "ungraduated" && payAsset && receiveAsset && (
+        {!isBridgeMode && route && route.kind !== "external-fallback" && route.kind !== "ungraduated" && payAsset && receiveAsset && (
           <div className="mt-3 space-y-1.5 rounded-xl border border-line/70 bg-panel-2/45 px-3.5 py-3 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-fg-muted">Rate</span>
@@ -1533,7 +2067,19 @@ function SwapContent() {
           type="button"
           disabled={ctaDisabled}
           onClick={() => {
-            if (isConnected && (wrongNetwork || walletChainId !== chainId)) {
+            if (!isConnected) {
+              openConnectModal?.();
+              return;
+            }
+            if (isBridgeMode) {
+              if (walletChainId !== bridgeFromChainId) {
+                void switchChainAsync({ chainId: bridgeFromChainId });
+                return;
+              }
+              void executeBridge();
+              return;
+            }
+            if (wrongNetwork || walletChainId !== chainId) {
               void switchChainAsync({ chainId });
               return;
             }
@@ -1544,54 +2090,104 @@ function SwapContent() {
           {ctaLabel}
         </button>
 
-        {needsPayApproval && !pending && !isExternalFallback && (
+        {((!isBridgeMode && needsPayApproval && !isExternalFallback) || needsBridgeApproval) && !pending && (
           <p className="mt-2.5 text-center text-xs text-fg-subtle">
             Requires a one-time ERC-20 approval for{" "}
-            <span className="font-mono">{isExternalRoute ? "LiFiDiamond" : "InktusSwapRouter"}</span> before swapping.
+            <span className="font-mono">
+              {isBridgeMode || isExternalRoute ? "LiFiDiamond" : "InktusSwapRouter"}
+            </span>{" "}
+            before {isBridgeMode ? "bridging" : "swapping"}.
           </p>
         )}
       </div>
 
-      {/* Dynamic bottom bar reflecting the currently selected pair */}
-      {activeTokenLink ? (
-        <div className="flex items-center justify-between rounded-xl border border-line/80 bg-panel px-4 py-2.5 text-xs sm:text-sm">
-          <span className="text-fg-muted">
-            Trading <strong className="text-fg">${activeTokenLink.symbol}</strong> ({activeTokenLink.quoteSymbol} pair)
+      {/* Compact Click-to-Select Chain Logos Bar directly below Swap/Bridge Card */}
+      <div className="space-y-2 rounded-2xl border border-line/80 bg-panel px-3.5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CROSS_CHAIN_OPTIONS.map((ch) => {
+              const isInkDest = ch.id === EXTERNAL_SWAP_CHAIN_ID;
+              const isActiveSource = isBridgeMode
+                ? ch.id === bridgeFromChainId
+                : isInkDest;
+              const isActiveDest = isBridgeMode && isInkDest;
+
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => handleSelectChainBar(ch.id)}
+                  title={
+                    isInkDest
+                      ? "Swap directly on Ink Mainnet"
+                      : `Bridge from ${ch.name} to Ink`
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                    isActiveSource
+                      ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-white dark:bg-white dark:text-[#161619]"
+                      : isActiveDest
+                        ? "border-[#6D5CE7]/45 bg-[#6D5CE7]/10 text-[#6D5CE7] dark:border-[#9B8CFF]/45 dark:bg-[#9B8CFF]/12 dark:text-[#9B8CFF]"
+                        : "border-line bg-panel-2/75 text-fg-muted hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2]"
+                  }`}
+                >
+                  <ChainIcon chainId={ch.id} size={16} />
+                  <span>{ch.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="font-mono text-[11px] text-fg-subtle">
+            {isBridgeMode ? `${bridgeSourceChain.shortLabel} → Ink` : "Ink Mainnet"}
           </span>
-          <Link
-            href={`/token/${activeTokenLink.token}`}
-            className="font-semibold text-ink-600 hover:underline dark:text-ink-300"
-          >
-            View chart &amp; trades →
-          </Link>
         </div>
-      ) : activeExternalAsset ? (
-        <div className="flex items-center justify-between rounded-xl border border-line/80 bg-panel px-4 py-2.5 text-xs sm:text-sm">
-          <span className="truncate text-fg-muted">
-            Trading <strong className="text-fg">{activeExternalAsset.symbol}</strong>{" "}
-            ({activeExternalAsset.dexName || activeExternalAsset.sourceTag || "Ink DEX"})
-          </span>
-          <Link
-            href={`/spot?token=${encodeURIComponent(activeExternalAsset.address)}`}
-            className="shrink-0 font-semibold text-ink-600 hover:underline dark:text-ink-300"
-          >
-            Open in Discover →
-          </Link>
+
+        <div className="flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-xs">
+          {activeTokenLink ? (
+            <>
+              <span className="truncate text-fg-muted">
+                Trading <strong className="text-fg">${activeTokenLink.symbol}</strong> (
+                {activeTokenLink.quoteSymbol} pair)
+              </span>
+              <Link
+                href={`/token/${activeTokenLink.token}`}
+                className="shrink-0 font-semibold text-ink-600 hover:underline dark:text-ink-300"
+              >
+                View chart →
+              </Link>
+            </>
+          ) : activeExternalAsset ? (
+            <>
+              <span className="truncate text-fg-muted">
+                Trading <strong className="text-fg">{activeExternalAsset.symbol}</strong> (
+                {activeExternalAsset.dexName || activeExternalAsset.sourceTag || "Ink DEX"})
+              </span>
+              <Link
+                href={`/spot?token=${encodeURIComponent(activeExternalAsset.address)}`}
+                className="shrink-0 font-semibold text-ink-600 hover:underline dark:text-ink-300"
+              >
+                Open in Discover →
+              </Link>
+            </>
+          ) : (
+            <>
+              <span className="truncate text-fg-muted">
+                {isBridgeMode && receiveAsset
+                  ? `Bridging ${bridgeFromToken.symbol} (${bridgeSourceChain.shortLabel}) → ${receiveAsset.symbol} (Ink)`
+                  : payAsset && receiveAsset
+                    ? `Swapping ${payAsset.symbol} / ${receiveAsset.symbol} on ${getChain(chainId).name}`
+                    : "Ink Mainnet Swap & Bridge"}
+              </span>
+              <Link
+                href="/spot"
+                className="shrink-0 font-semibold text-ink-600 hover:underline dark:text-ink-300"
+              >
+                Discover →
+              </Link>
+            </>
+          )}
         </div>
-      ) : payAsset && receiveAsset ? (
-        <div className="flex items-center justify-between rounded-xl border border-line/80 bg-panel px-4 py-2.5 text-xs sm:text-sm">
-          <span className="truncate text-fg-muted">
-            Swapping <strong className="text-fg">{payAsset.symbol} / {receiveAsset.symbol}</strong>{" "}
-            on {getChain(chainId).name}
-          </span>
-          <Link
-            href="/spot"
-            className="shrink-0 font-semibold text-ink-600 hover:underline dark:text-ink-300"
-          >
-            Discover Ink tokens →
-          </Link>
-        </div>
-      ) : null}
+      </div>
 
       {/* Token Selector Modal */}
       <TokenSelectModal
@@ -1652,6 +2248,15 @@ function TokenPill({ asset, onClick }: { asset?: SwapAsset; onClick: () => void 
         <path d="m6 9 6 6 6-6" />
       </svg>
     </button>
+  );
+}
+
+function ArrowDownIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 5v14" />
+      <path d="m19 12-7 7-7-7" />
+    </svg>
   );
 }
 

@@ -4,7 +4,9 @@ import { isHiddenToken } from "@/config/tokenBadges";
 import { inkMainnetV4Deployment } from "@/contracts/v4/inkMainnetDeployment";
 import {
   EXTERNAL_SWAP_CHAIN_ID,
-  LIFI_DIAMOND_INK,
+  getCrossChainOption,
+  getLiFiDiamondForChain,
+  isSupportedCrossChainId,
   type ExternalSwapQuote,
 } from "@/lib/externalSwap";
 
@@ -31,6 +33,7 @@ interface LifiQuoteRaw {
     fromAmountUSD?: string;
     toAmountUSD?: string;
     approvalAddress?: string;
+    executionDuration?: number;
     feeCosts?: Array<{ percentage?: string; included?: boolean }>;
   };
   transactionRequest?: {
@@ -60,7 +63,9 @@ function pruneCache() {
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
-  const chainId = Number(sp.get("chainId") ?? String(INK_MAINNET_ID));
+  const legacyChainId = Number(sp.get("chainId") ?? String(INK_MAINNET_ID));
+  const fromChainId = Number(sp.get("fromChainId") ?? String(legacyChainId));
+  const toChainId = Number(sp.get("toChainId") ?? String(INK_MAINNET_ID));
   const rawFrom = (sp.get("fromToken") ?? "").trim();
   const rawTo = (sp.get("toToken") ?? "").trim();
   const rawAmount = (sp.get("fromAmount") ?? "").trim();
@@ -69,9 +74,21 @@ export async function GET(req: NextRequest) {
   const fresh = sp.get("fresh") === "1";
   const scope = (sp.get("scope") ?? "quote").trim().toLowerCase();
 
-  if (chainId !== INK_MAINNET_ID) {
+  if (toChainId !== INK_MAINNET_ID || !isSupportedCrossChainId(fromChainId)) {
     return NextResponse.json(
-      { error: "External quote routing is only available on Ink Mainnet (57073).", code: "UNSUPPORTED_CHAIN" },
+      {
+        error:
+          "LI.FI routing supports Ink Mainnet (57073) swaps and cross-chain bridges from Ethereum, Base, Arbitrum, or Optimism to Ink.",
+        code: "UNSUPPORTED_CHAIN",
+      },
+      { status: 400 },
+    );
+  }
+
+  const expectedDiamond = getLiFiDiamondForChain(fromChainId);
+  if (!expectedDiamond) {
+    return NextResponse.json(
+      { error: "Unsupported source chain.", code: "UNSUPPORTED_CHAIN" },
       { status: 400 },
     );
   }
@@ -82,20 +99,45 @@ export async function GET(req: NextRequest) {
 
   const fromLower = rawFrom.toLowerCase();
   const toLower = rawTo.toLowerCase();
-  if (fromLower === toLower) {
-    return NextResponse.json({ error: "Input and output tokens must differ.", code: "SAME_TOKEN" }, { status: 400 });
+  const isCrossChain = fromChainId !== toChainId;
+
+  if (!isCrossChain && fromLower === toLower) {
+    return NextResponse.json(
+      { error: "Input and output tokens must differ.", code: "SAME_TOKEN" },
+      { status: 400 },
+    );
   }
 
-  if (isHiddenToken(fromLower) || isHiddenToken(toLower)) {
+  if (isHiddenToken(toLower) || (!isCrossChain && isHiddenToken(fromLower))) {
     return NextResponse.json(
       { error: "This token is not available for swap routing.", code: "TOKEN_UNAVAILABLE" },
       { status: 400 },
     );
   }
 
-  if (scope !== "dex" && (!ALLOWED_INK_MAINNET_QUOTES.has(fromLower) || !ALLOWED_INK_MAINNET_QUOTES.has(toLower))) {
+  if (isCrossChain) {
+    const srcChain = getCrossChainOption(fromChainId);
+    const allowedSourceToken = srcChain?.tokens.some(
+      (t) => t.address.toLowerCase() === fromLower,
+    );
+    if (!allowedSourceToken) {
+      return NextResponse.json(
+        {
+          error: "Only canonical ETH, USDC, or USDT source tokens are supported for cross-chain bridges.",
+          code: "TOKEN_NOT_ALLOWLISTED",
+        },
+        { status: 400 },
+      );
+    }
+  } else if (
+    scope !== "dex" &&
+    (!ALLOWED_INK_MAINNET_QUOTES.has(fromLower) || !ALLOWED_INK_MAINNET_QUOTES.has(toLower))
+  ) {
     return NextResponse.json(
-      { error: "Only allowlisted Ink Mainnet quote/stock assets are supported by this route.", code: "TOKEN_NOT_ALLOWLISTED" },
+      {
+        error: "Only allowlisted Ink Mainnet quote/stock assets are supported by this route.",
+        code: "TOKEN_NOT_ALLOWLISTED",
+      },
       { status: 400 },
     );
   }
@@ -114,15 +156,15 @@ export async function GET(req: NextRequest) {
   const fromToken = getAddress(rawFrom);
   const toToken = getAddress(rawTo);
 
-  const cacheKey = `${fromLower}:${toLower}:${amountBig.toString()}:${slippage.toFixed(4)}:${fromAddress.toLowerCase()}`;
+  const cacheKey = `${fromChainId}:${toChainId}:${fromLower}:${toLower}:${amountBig.toString()}:${slippage.toFixed(4)}:${fromAddress.toLowerCase()}`;
   const hit = quoteCache.get(cacheKey);
   if (!fresh && hit && Date.now() - hit.at < CACHE_TTL_MS) {
     return NextResponse.json(hit.data, { headers: { "Cache-Control": "no-store" } });
   }
 
   const params = new URLSearchParams({
-    fromChain: String(INK_MAINNET_ID),
-    toChain: String(INK_MAINNET_ID),
+    fromChain: String(fromChainId),
+    toChain: String(toChainId),
     fromToken,
     toToken,
     fromAmount: amountBig.toString(),
@@ -139,11 +181,11 @@ export async function GET(req: NextRequest) {
     upstreamRes = await fetch(`https://li.quest/v1/quote?${params.toString()}`, {
       headers,
       cache: "no-store",
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     return NextResponse.json(
-      { error: "Quote provider timed out. Try again or swap directly on Uniswap.", code: "UPSTREAM_TIMEOUT" },
+      { error: "Quote provider timed out. Try again shortly.", code: "UPSTREAM_TIMEOUT" },
       { status: 504 },
     );
   }
@@ -160,7 +202,7 @@ export async function GET(req: NextRequest) {
 
   if (upstreamRes.status === 429) {
     return NextResponse.json(
-      { error: "Quote rate limit reached. Try again shortly or swap directly on Uniswap.", code: "RATE_LIMITED" },
+      { error: "Quote rate limit reached. Try again shortly.", code: "RATE_LIMITED" },
       { status: 429 },
     );
   }
@@ -174,14 +216,17 @@ export async function GET(req: NextRequest) {
 
   const txToRaw = body.transactionRequest.to ?? "";
   const txDataRaw = body.transactionRequest.data ?? "";
-  const txChainId = body.transactionRequest.chainId !== undefined ? Number(body.transactionRequest.chainId) : INK_MAINNET_ID;
+  const txChainId =
+    body.transactionRequest.chainId !== undefined
+      ? Number(body.transactionRequest.chainId)
+      : fromChainId;
   const approvalRaw = body.estimate.approvalAddress ?? "";
 
-  // Strict router & approval target verification against official verified LiFiDiamond on Ink Mainnet.
+  // Strict router & approval target verification against official verified LiFiDiamond for the source chain.
   if (
     !isAddress(txToRaw) ||
-    txToRaw.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase() ||
-    txChainId !== INK_MAINNET_ID ||
+    txToRaw.toLowerCase() !== expectedDiamond.toLowerCase() ||
+    txChainId !== fromChainId ||
     !txDataRaw.startsWith("0x") ||
     txDataRaw.length <= 10
   ) {
@@ -193,7 +238,7 @@ export async function GET(req: NextRequest) {
 
   const isNativeIn = fromLower === zeroAddress;
   if (!isNativeIn) {
-    if (!isAddress(approvalRaw) || approvalRaw.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase()) {
+    if (!isAddress(approvalRaw) || approvalRaw.toLowerCase() !== expectedDiamond.toLowerCase()) {
       return NextResponse.json(
         { error: "Approval target verification failed.", code: "UNVERIFIED_APPROVAL" },
         { status: 502 },
@@ -216,11 +261,18 @@ export async function GET(req: NextRequest) {
     return Number.isFinite(p) && p > 0 ? sum + p : sum;
   }, 0);
   const feePct = Math.round(rawFeeSum * 10_000) / 100; // e.g. 0.0025 -> 0.25 (%)
+  const execDuration =
+    typeof body.estimate.executionDuration === "number" &&
+    Number.isFinite(body.estimate.executionDuration)
+      ? body.estimate.executionDuration
+      : null;
 
   const payload: ExternalSwapQuote = {
     provider: "lifi",
     tool: body.tool ?? "lifi",
     toolName: body.toolDetails?.name || body.tool || "LI.FI",
+    fromChainId,
+    toChainId,
     fromToken,
     toToken,
     fromAmount: amountBig.toString(),
@@ -229,12 +281,14 @@ export async function GET(req: NextRequest) {
     fromAmountUSD: body.estimate.fromAmountUSD ?? null,
     toAmountUSD: body.estimate.toAmountUSD ?? null,
     feePct,
-    approvalAddress: LIFI_DIAMOND_INK,
+    executionDurationSec: execDuration,
+    approvalAddress: expectedDiamond,
     isPreview: !hasRealUser,
     tx: {
-      to: LIFI_DIAMOND_INK,
+      to: expectedDiamond,
       data: txDataRaw as Hex,
       value: body.transactionRequest.value ?? "0x0",
+      chainId: fromChainId,
       gasLimit: body.transactionRequest.gasLimit,
     },
   };

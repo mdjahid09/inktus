@@ -12,6 +12,7 @@ import {
 } from "@rainbow-me/rainbowkit/wallets";
 import { createConfig, createConnector, fallback, http, type CreateConnectorFn } from "wagmi";
 import { injected } from "wagmi/connectors";
+import { arbitrum, base, mainnet, optimism } from "viem/chains";
 import { BRAND } from "@/config/brand";
 import { inkMainnet, inkSepolia } from "./chains";
 
@@ -76,7 +77,7 @@ const connectors = rawConnectors.map(withSinglePopupConnect);
 
 export const wagmiConfig = createConfig({
   connectors,
-  chains: [inkMainnet, inkSepolia],
+  chains: [inkMainnet, inkSepolia, mainnet, base, arbitrum, optimism],
   transports: {
     [inkMainnet.id]: fallback([
       http(inkMainnet.rpcUrls.default.http[0]),
@@ -85,6 +86,22 @@ export const wagmiConfig = createConfig({
     [inkSepolia.id]: fallback([
       http(inkSepolia.rpcUrls.default.http[0]),
       http("https://rpc-qnd-sepolia.inkonchain.com"),
+    ]),
+    [mainnet.id]: fallback([
+      http("https://ethereum-rpc.publicnode.com"),
+      http("https://cloudflare-eth.com"),
+    ]),
+    [base.id]: fallback([
+      http("https://mainnet.base.org"),
+      http("https://base-rpc.publicnode.com"),
+    ]),
+    [arbitrum.id]: fallback([
+      http("https://arb1.arbitrum.io/rpc"),
+      http("https://arbitrum-one-rpc.publicnode.com"),
+    ]),
+    [optimism.id]: fallback([
+      http("https://mainnet.optimism.io"),
+      http("https://optimism-rpc.publicnode.com"),
     ]),
   },
   // Disable raw EIP-6963 auto-discovery so every connector goes through our single-popup wrapper.

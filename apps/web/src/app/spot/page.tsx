@@ -24,6 +24,7 @@ import {
   type Address,
   type Hash,
 } from "viem";
+import { ChainIcon } from "@/components/ChainIcon";
 import { PairLogo } from "@/components/PairLogo";
 import { useLiveMarkets } from "@/components/LiveMarketProvider";
 import { InkDexChart } from "@/components/InkDexChart";
@@ -43,7 +44,7 @@ import { useDexTokens } from "@/hooks/useDexTokens";
 import { useTokens } from "@/hooks/useTokens";
 import { useTxToast } from "@/hooks/useTxToast";
 import { useV4Quote } from "@/hooks/useV4Quote";
-import { explorerTx, inkMainnet } from "@/lib/chains";
+import { explorerTx, inkMainnet, type WagmiChainId } from "@/lib/chains";
 import {
   dexPairToSpotMarket,
   lookupInkTokenByAddress,
@@ -53,10 +54,14 @@ import {
 } from "@/lib/dexTokens";
 import {
   buildUniswapSwapUrl,
+  CROSS_CHAIN_OPTIONS,
   ExternalSwapFetchError,
   fetchExternalSwapQuote,
+  formatBridgeEta,
   formatUsdString,
+  getCrossChainOption,
   LIFI_DIAMOND_INK,
+  type CrossChainId,
   type ExternalSwapQuote,
 } from "@/lib/externalSwap";
 import { formatSmall, shortAddress } from "@/lib/format";
@@ -137,6 +142,7 @@ interface SpotFillRecord {
   receiveText: string;
   routeLabel: string;
   txHash: Hash;
+  chainId: WagmiChainId;
   time: string;
 }
 
@@ -207,6 +213,8 @@ export default function SpotPage() {
 
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
+  const [payChainId, setPayChainId] = useState<CrossChainId>(SPOT_CHAIN_ID);
+  const [payTokenAddrOverride, setPayTokenAddrOverride] = useState<Address | null>(null);
   const [amountInput, setAmountInput] = useState<string>("");
   const [slippageBps, setSlippageBps] = useState<number>(100); // 1.0%
   const [stepLabel, setStepLabel] = useState<string | null>(null);
@@ -221,12 +229,19 @@ export default function SpotPage() {
   const { switchChainAsync, isPending: isSwitchingNetwork } = useSwitchChain();
   const { writeContractAsync } = useWriteContract();
   const { sendTransactionAsync } = useSendTransaction();
-  const runTx = useTxToast(SPOT_CHAIN_ID);
+
+  const effectivePayChainId: CrossChainId = side === "buy" ? payChainId : SPOT_CHAIN_ID;
+  const isCrossChainBuy = side === "buy" && payChainId !== SPOT_CHAIN_ID;
+  const activePayChain = useMemo(
+    () => getCrossChainOption(effectivePayChainId) ?? CROSS_CHAIN_OPTIONS[0],
+    [effectivePayChainId],
+  );
+  const runTx = useTxToast(effectivePayChainId);
 
   const v4MainnetConfig = useMemo(() => getV4Config(SPOT_CHAIN_ID), []);
   const { tokens: v4Tokens, refetch: refetchV4Tokens } = useTokens();
 
-  const wrongSpotNetwork = isConnected && walletChainId !== SPOT_CHAIN_ID;
+  const wrongRequiredNetwork = isConnected && walletChainId !== effectivePayChainId;
 
   const { getLivePrice } = useLiveMarkets();
   const {
@@ -379,6 +394,10 @@ export default function SpotPage() {
     setAmountInput("");
   }, [market.id, side]);
 
+  useEffect(() => {
+    setPayTokenAddrOverride(null);
+  }, [market.id]);
+
   const handleImportSpotLookup = useCallback(
     (lookup: TokenLookupResult) => {
       const imported = lookupToSpotMarket(lookup);
@@ -508,7 +527,55 @@ export default function SpotPage() {
     [resolveTokenDescriptor, marketAddresses.quoteAddress, market.quote],
   );
 
-  const payToken = side === "buy" ? quoteToken : baseToken;
+  // Payment token pills available for the active `payChainId` when buying
+  const buyPaymentOptions = useMemo<SpotTokenDescriptor[]>(() => {
+    if (payChainId !== SPOT_CHAIN_ID) {
+      const chainOpt = getCrossChainOption(payChainId) ?? CROSS_CHAIN_OPTIONS[1];
+      return chainOpt.tokens.map((t) => ({
+        address: t.address,
+        symbol: t.symbol,
+        decimals: t.decimals,
+        decimalsReady: true,
+        isNative: t.isNative,
+      }));
+    }
+    const baseLow = baseToken?.address.toLowerCase();
+    const seen = new Set<string>();
+    const out: SpotTokenDescriptor[] = [];
+    const pushIfValid = (tok: SpotTokenDescriptor | null | undefined) => {
+      if (!tok) return;
+      const low = tok.address.toLowerCase();
+      if (low === baseLow || seen.has(low)) return;
+      seen.add(low);
+      out.push(tok);
+    };
+    pushIfValid(quoteToken);
+    for (const t of CROSS_CHAIN_OPTIONS[0].tokens) {
+      pushIfValid({
+        address: t.address,
+        symbol: t.symbol,
+        decimals: t.decimals,
+        decimalsReady: true,
+        isNative: t.isNative,
+      });
+    }
+    return out;
+  }, [payChainId, quoteToken, baseToken]);
+
+  const selectedBuyPayToken = useMemo<SpotTokenDescriptor | null>(() => {
+    if (payTokenAddrOverride) {
+      const match = buyPaymentOptions.find(
+        (t) => t.address.toLowerCase() === payTokenAddrOverride.toLowerCase(),
+      );
+      if (match) return match;
+    }
+    if (payChainId === SPOT_CHAIN_ID) {
+      return quoteToken ?? buyPaymentOptions[0] ?? null;
+    }
+    return buyPaymentOptions[0] ?? null;
+  }, [payTokenAddrOverride, buyPaymentOptions, payChainId, quoteToken]);
+
+  const payToken = side === "buy" ? selectedBuyPayToken : baseToken;
   const receiveToken = side === "buy" ? baseToken : quoteToken;
   const decimalsReady = Boolean(payToken?.decimalsReady && receiveToken?.decimalsReady);
 
@@ -524,12 +591,52 @@ export default function SpotPage() {
     );
   }, [v4MainnetConfig, activeChain.chainId, v4Tokens, baseToken, quoteToken]);
 
-  const isV4Route = Boolean(matchedV4Token && v4MainnetConfig);
+  const payingWithPoolQuoteOnInk = Boolean(
+    !isCrossChainBuy &&
+      payToken &&
+      quoteToken &&
+      payToken.address.toLowerCase() === quoteToken.address.toLowerCase(),
+  );
+  const isV4Route = Boolean(
+    matchedV4Token && v4MainnetConfig && (side === "sell" || payingWithPoolQuoteOnInk),
+  );
   const isUngraduatedMarket = market.hasDexPool === false;
-  const activeSpender: Address | undefined = isV4Route ? v4MainnetConfig?.swapRouter : LIFI_DIAMOND_INK;
-  const quoteScope: "quote" | "dex" = market.isExternalDex ? "dex" : "quote";
+  const activeSpender: Address | undefined = isCrossChainBuy
+    ? activePayChain.diamond
+    : isV4Route
+      ? v4MainnetConfig?.swapRouter
+      : LIFI_DIAMOND_INK;
+  const quoteScope: "quote" | "dex" = isCrossChainBuy || market.isExternalDex ? "dex" : "quote";
 
-  const payBalance = payToken ? balanceByAddr.get(payToken.address.toLowerCase()) : undefined;
+  // Live source-chain balances when buying from a non-Ink chain (ETH, Base, Arbitrum, Optimism)
+  const { data: crossChainNativeBal, refetch: refetchCrossNativeBal } = useBalance({
+    address,
+    chainId: effectivePayChainId,
+    query: {
+      enabled: !!address && isCrossChainBuy && Boolean(payToken?.isNative),
+      refetchInterval: 8_000,
+    },
+  });
+
+  const { data: crossChainErc20Bal, refetch: refetchCrossErc20Bal } = useReadContract({
+    address: isCrossChainBuy && payToken && !payToken.isNative ? payToken.address : undefined,
+    abi: erc20Abi,
+    functionName: "balanceOf",
+    args: address ? [address] : undefined,
+    chainId: effectivePayChainId,
+    query: {
+      enabled: !!address && isCrossChainBuy && !!payToken && !payToken.isNative,
+      refetchInterval: 8_000,
+    },
+  });
+
+  const payBalance = isCrossChainBuy
+    ? payToken?.isNative
+      ? crossChainNativeBal?.value
+      : crossChainErc20Bal
+    : payToken
+      ? balanceByAddr.get(payToken.address.toLowerCase())
+      : undefined;
 
   // Real ERC-20 allowance for active input token & spender (`InktusSwapRouter` or `LiFiDiamond`)
   const { data: payAllowance, refetch: refetchPayAllowance } = useReadContract({
@@ -537,7 +644,7 @@ export default function SpotPage() {
     abi: erc20Abi,
     functionName: "allowance",
     args: address && activeSpender ? [address, activeSpender] : undefined,
-    chainId: SPOT_CHAIN_ID,
+    chainId: effectivePayChainId,
     query: {
       enabled: !!address && !!payToken && !payToken.isNative && !!activeSpender,
       refetchInterval: 5_000,
@@ -571,6 +678,7 @@ export default function SpotPage() {
   const lifiQuoteQuery = useQuery<ExternalSwapQuote, ExternalSwapFetchError>({
     queryKey: [
       "spot-lifi-quote",
+      effectivePayChainId,
       SPOT_CHAIN_ID,
       payToken?.address.toLowerCase() ?? "",
       receiveToken?.address.toLowerCase() ?? "",
@@ -585,12 +693,15 @@ export default function SpotPage() {
       !isV4Route &&
       !!payToken &&
       !!receiveToken &&
+      (isCrossChainBuy || payToken.address.toLowerCase() !== receiveToken.address.toLowerCase()) &&
       decimalsReady &&
       debouncedIn > 0n,
     queryFn: ({ signal }) =>
       fetchExternalSwapQuote(
         {
           chainId: SPOT_CHAIN_ID,
+          fromChainId: effectivePayChainId,
+          toChainId: SPOT_CHAIN_ID,
           fromToken: payToken!.address,
           toToken: receiveToken!.address,
           fromAmount: debouncedIn,
@@ -647,7 +758,7 @@ export default function SpotPage() {
 
   const needsApproval = Boolean(
     isConnected &&
-      !wrongSpotNetwork &&
+      !wrongRequiredNetwork &&
       payToken &&
       !payToken.isNative &&
       amountInRaw !== undefined &&
@@ -666,9 +777,19 @@ export default function SpotPage() {
   const refreshWalletState = useCallback(() => {
     void refetchEthBalance();
     void refetchErc20Balances();
+    void refetchCrossNativeBal();
+    void refetchCrossErc20Bal();
     void refetchPayAllowance();
     if (isV4Route) void refetchV4Tokens();
-  }, [refetchEthBalance, refetchErc20Balances, refetchPayAllowance, isV4Route, refetchV4Tokens]);
+  }, [
+    refetchEthBalance,
+    refetchErc20Balances,
+    refetchCrossNativeBal,
+    refetchCrossErc20Bal,
+    refetchPayAllowance,
+    isV4Route,
+    refetchV4Tokens,
+  ]);
 
   // Live Ink Mainnet pool OHLCV candles & recent on-chain trades from GeckoTerminal (`/api/dex-pool`)
   const activePoolId =
@@ -778,11 +899,15 @@ export default function SpotPage() {
       return;
     }
 
-    if (wrongSpotNetwork) {
+    if (wrongRequiredNetwork) {
       try {
-        await switchChainAsync({ chainId: SPOT_CHAIN_ID });
+        await switchChainAsync({ chainId: effectivePayChainId });
       } catch {
-        toast.error("Please switch your wallet to Ink Mainnet (57073) to trade.");
+        toast.error(
+          isCrossChainBuy
+            ? `Please switch your wallet to ${activePayChain.name} to bridge & buy.`
+            : "Please switch your wallet to Ink Mainnet (57073) to trade.",
+        );
       }
       return;
     }
@@ -868,6 +993,7 @@ export default function SpotPage() {
               receiveText: `~${formatTokenBalance(quotedOutRaw, receiveToken.decimals)} ${receiveToken.symbol}`,
               routeLabel: "Inktus v4",
               txHash: receipt.transactionHash,
+              chainId: SPOT_CHAIN_ID,
               time: nowStr,
             },
             ...prev,
@@ -880,34 +1006,37 @@ export default function SpotPage() {
         return;
       }
 
-      // Path B: Ink Mainnet Spot & Ink DEX swap via verified LiFiDiamond aggregator
+      // Path B: Ink Mainnet Spot or Cross-Chain Bridge & Buy via verified LiFiDiamond router
+      const expectedDiamond = activePayChain.diamond;
       if (!payToken.isNative && (payAllowance ?? 0n) < amountInRaw) {
         if (
           lifiQuoteQuery.data &&
-          lifiQuoteQuery.data.approvalAddress.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase()
+          lifiQuoteQuery.data.approvalAddress.toLowerCase() !== expectedDiamond.toLowerCase()
         ) {
           toast.error("Approval target verification failed. Order cancelled.");
           return;
         }
-        setStepLabel(`Approving ${payToken.symbol}…`);
+        setStepLabel(`Approving ${payToken.symbol} on ${activePayChain.shortLabel}…`);
         const appReceipt = await runTx(`Approve ${payToken.symbol}`, () =>
           writeContractAsync({
             address: payToken.address,
             abi: erc20Abi,
             functionName: "approve",
-            args: [LIFI_DIAMOND_INK, amountInRaw],
-            chainId: SPOT_CHAIN_ID,
+            args: [expectedDiamond, amountInRaw],
+            chainId: effectivePayChainId,
           }),
         );
         if (appReceipt?.status !== "success") return;
         await refetchPayAllowance();
       }
 
-      setStepLabel("Refreshing route…");
+      setStepLabel(isCrossChainBuy ? "Refreshing bridge route…" : "Refreshing route…");
       let freshQuote: ExternalSwapQuote;
       try {
         freshQuote = await fetchExternalSwapQuote({
           chainId: SPOT_CHAIN_ID,
+          fromChainId: effectivePayChainId,
+          toChainId: SPOT_CHAIN_ID,
           fromToken: payToken.address,
           toToken: receiveToken.address,
           fromAmount: amountInRaw,
@@ -921,7 +1050,7 @@ export default function SpotPage() {
         return;
       }
 
-      // Client-side defense-in-depth router, approval, token, and ETH value verification
+      // Client-side defense-in-depth router, chain, approval, token, and ETH value verification
       let txValue: bigint;
       try {
         txValue = BigInt(freshQuote.tx.value || "0");
@@ -930,30 +1059,42 @@ export default function SpotPage() {
         return;
       }
 
-      const expectedValue = payToken.isNative ? amountInRaw : 0n;
+      const valueValid = isCrossChainBuy
+        ? payToken.isNative
+          ? txValue >= amountInRaw
+          : true
+        : txValue === (payToken.isNative ? amountInRaw : 0n);
+
       if (
-        freshQuote.tx.to.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase() ||
-        freshQuote.approvalAddress.toLowerCase() !== LIFI_DIAMOND_INK.toLowerCase() ||
+        freshQuote.tx.to.toLowerCase() !== expectedDiamond.toLowerCase() ||
+        freshQuote.tx.chainId !== effectivePayChainId ||
+        freshQuote.approvalAddress.toLowerCase() !== expectedDiamond.toLowerCase() ||
         freshQuote.fromToken.toLowerCase() !== payToken.address.toLowerCase() ||
         freshQuote.toToken.toLowerCase() !== receiveToken.address.toLowerCase() ||
         freshQuote.fromAmount !== amountInRaw.toString() ||
         !freshQuote.tx.data.startsWith("0x") ||
         freshQuote.tx.data.length <= 10 ||
-        txValue !== expectedValue
+        !valueValid
       ) {
         toast.error("Router verification failed. Order cancelled for safety.");
         return;
       }
 
-      const actionLabel = `${side === "buy" ? "Buy" : "Sell"} ${market.base}`;
+      const actionLabel = isCrossChainBuy
+        ? `Bridge & Buy ${market.base}`
+        : `${side === "buy" ? "Buy" : "Sell"} ${market.base}`;
       setStepLabel(`${actionLabel}…`);
-      const receipt = await runTx(`${actionLabel} (${payToken.symbol} → ${receiveToken.symbol})`, () =>
-        sendTransactionAsync({
-          to: LIFI_DIAMOND_INK,
-          data: freshQuote.tx.data,
-          value: txValue,
-          chainId: SPOT_CHAIN_ID,
-        }),
+      const receipt = await runTx(
+        isCrossChainBuy
+          ? `${actionLabel} (${activePayChain.shortLabel} ${payToken.symbol} → Ink ${receiveToken.symbol})`
+          : `${actionLabel} (${payToken.symbol} → ${receiveToken.symbol})`,
+        () =>
+          sendTransactionAsync({
+            to: expectedDiamond,
+            data: freshQuote.tx.data,
+            value: txValue,
+            chainId: effectivePayChainId,
+          }),
       );
 
       if (receipt?.status === "success") {
@@ -968,10 +1109,13 @@ export default function SpotPage() {
             id: `fill-${receipt.transactionHash.slice(-8)}`,
             pair: market.pair,
             side,
-            payText: `${formatTokenBalance(amountInRaw, payToken.decimals)} ${payToken.symbol}`,
+            payText: `${formatTokenBalance(amountInRaw, payToken.decimals)} ${payToken.symbol}${isCrossChainBuy ? ` (${activePayChain.shortLabel})` : ""}`,
             receiveText: `~${formatTokenBalance(freshOutBig, receiveToken.decimals)} ${receiveToken.symbol}`,
-            routeLabel: `LI.FI · ${freshQuote.toolName}`,
+            routeLabel: isCrossChainBuy
+              ? `${activePayChain.shortLabel}→Ink · ${freshQuote.toolName}`
+              : `LI.FI · ${freshQuote.toolName}`,
             txHash: receipt.transactionHash,
+            chainId: effectivePayChainId,
             time: nowStr,
           },
           ...prev,
@@ -1108,14 +1252,21 @@ export default function SpotPage() {
   const activeFeedDelayed = !dexIsLive;
 
   const pending = stepLabel !== null;
-  const routeDisplayLabel = isV4Route
-    ? "Inktus v4 (Uniswap v4)"
-    : lifiQuoteQuery.data
-      ? `LI.FI · ${lifiQuoteQuery.data.toolName}`
-      : "LI.FI · Ink DEX";
+  const routeDisplayLabel = isCrossChainBuy
+    ? lifiQuoteQuery.data
+      ? `${activePayChain.shortLabel} → Ink · ${lifiQuoteQuery.data.toolName}`
+      : `${activePayChain.shortLabel} → Ink · LI.FI`
+    : isV4Route
+      ? "Inktus v4 (Uniswap v4)"
+      : lifiQuoteQuery.data
+        ? `LI.FI · ${lifiQuoteQuery.data.toolName}`
+        : "LI.FI · Ink DEX";
+  const bridgeEtaLabel = isCrossChainBuy
+    ? formatBridgeEta(lifiQuoteQuery.data?.executionDurationSec)
+    : null;
 
   const uniswapFallbackUrl =
-    payToken && receiveToken
+    !isCrossChainBuy && payToken && receiveToken
       ? buildUniswapSwapUrl(
           { address: payToken.address, isNative: payToken.isNative },
           { address: receiveToken.address, isNative: receiveToken.isNative },
@@ -1123,7 +1274,9 @@ export default function SpotPage() {
       : null;
 
   // Compute primary submit CTA text & enabled state for Market orders
-  let marketCtaLabel = `${side === "buy" ? "Buy" : "Sell"} ${market.base} (Market)`;
+  let marketCtaLabel = isCrossChainBuy
+    ? `Bridge & Buy ${market.base}`
+    : `${side === "buy" ? "Buy" : "Sell"} ${market.base} (Market)`;
   let marketCtaDisabled = false;
   let marketCtaVariant: "buy" | "sell" | "connect" | "switch" = side;
 
@@ -1134,8 +1287,12 @@ export default function SpotPage() {
     marketCtaLabel = "Connect Wallet";
     marketCtaVariant = "connect";
     marketCtaDisabled = false;
-  } else if (wrongSpotNetwork) {
-    marketCtaLabel = isSwitchingNetwork ? "Switching to Ink Mainnet…" : "Switch to Ink Mainnet (57073)";
+  } else if (wrongRequiredNetwork) {
+    marketCtaLabel = isSwitchingNetwork
+      ? `Switching to ${activePayChain.name}…`
+      : isCrossChainBuy
+        ? `Switch to ${activePayChain.name}`
+        : "Switch to Ink Mainnet (57073)";
     marketCtaVariant = "switch";
     marketCtaDisabled = isSwitchingNetwork;
   } else if (pending) {
@@ -1145,19 +1302,23 @@ export default function SpotPage() {
     marketCtaLabel = "Loading token metadata…";
     marketCtaDisabled = true;
   } else if (!amountInRaw || amountInRaw <= 0n) {
-    marketCtaLabel = `Enter ${payToken?.symbol ?? "amount"}`;
+    marketCtaLabel = isCrossChainBuy
+      ? `Bridge & Buy ${market.base}`
+      : `Enter ${payToken?.symbol ?? "amount"}`;
     marketCtaDisabled = true;
   } else if (insufficientBalance) {
-    marketCtaLabel = `Insufficient ${payToken?.symbol ?? ""} balance`;
+    marketCtaLabel = `Insufficient ${payToken?.symbol ?? ""}${isCrossChainBuy ? ` on ${activePayChain.shortLabel}` : ""} balance`;
     marketCtaDisabled = true;
   } else if (isQuoting) {
-    marketCtaLabel = "Fetching live quote…";
+    marketCtaLabel = isCrossChainBuy ? "Finding bridge route…" : "Fetching live quote…";
     marketCtaDisabled = true;
   } else if (quoteErrorMsg || !quotedOutRaw || quotedOutRaw <= 0n) {
-    marketCtaLabel = "No route available";
+    marketCtaLabel = isCrossChainBuy ? "No bridge route available" : "No route available";
     marketCtaDisabled = true;
   } else if (needsApproval) {
-    marketCtaLabel = `Approve ${payToken?.symbol} & ${side === "buy" ? "Buy" : "Sell"} ${market.base}`;
+    marketCtaLabel = isCrossChainBuy
+      ? `Approve ${payToken?.symbol} & Bridge & Buy`
+      : `Approve ${payToken?.symbol} & ${side === "buy" ? "Buy" : "Sell"} ${market.base}`;
     marketCtaDisabled = false;
   }
 
@@ -1473,7 +1634,7 @@ export default function SpotPage() {
                           </td>
                           <td className="px-4 py-2 text-right">
                             <a
-                              href={explorerTx(SPOT_CHAIN_ID, h.txHash)}
+                              href={explorerTx(h.chainId, h.txHash)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="font-semibold text-[#6D5CE7] hover:underline dark:text-[#9B8CFF]"
@@ -1825,9 +1986,11 @@ export default function SpotPage() {
             )}
 
             {/* Wrong Network Prompt Banner */}
-            {wrongSpotNetwork && orderType === "market" && !isUngraduatedMarket && (
+            {wrongRequiredNetwork && orderType === "market" && !isUngraduatedMarket && (
               <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
-                Connected to chain #{walletChainId}. Switch to <b>Ink Mainnet (57073)</b> to execute Spot trades.
+                Connected to chain #{walletChainId}. Switch to{" "}
+                <b>{isCrossChainBuy ? activePayChain.name : "Ink Mainnet (57073)"}</b> to{" "}
+                {isCrossChainBuy ? `bridge & buy ${market.base}` : "execute Spot trades"}.
               </div>
             )}
 
@@ -1852,14 +2015,87 @@ export default function SpotPage() {
             ) : (
               /* Real On-Chain Market Order Inputs */
               <>
+                {/* PAY WITH: Cross-chain source selector & payment token pills on Buy */}
+                {side === "buy" && !isUngraduatedMarket && (
+                  <div className="space-y-2 rounded-xl border border-line/80 bg-panel-2/45 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                        Pay with
+                      </span>
+                      <span className="font-mono text-[10.5px] text-fg-muted">
+                        {isCrossChainBuy ? `${activePayChain.name} → Ink` : "Ink Mainnet"}
+                      </span>
+                    </div>
+
+                    {/* Chain Logo Pills */}
+                    <div className="grid grid-cols-5 gap-1">
+                      {CROSS_CHAIN_OPTIONS.map((chainOpt) => {
+                        const active = chainOpt.id === payChainId;
+                        return (
+                          <button
+                            key={chainOpt.id}
+                            type="button"
+                            onClick={() => {
+                              if (chainOpt.id === payChainId) return;
+                              setPayChainId(chainOpt.id);
+                              setPayTokenAddrOverride(null);
+                              setAmountInput("");
+                            }}
+                            title={`Pay from ${chainOpt.name}`}
+                            className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+                              active
+                                ? "border-[#6D5CE7]/60 bg-panel text-fg shadow-xs dark:border-[#9B8CFF]/60"
+                                : "border-line/70 bg-panel-2/70 text-fg-muted hover:border-slate-300 hover:text-fg dark:hover:border-white/20"
+                            }`}
+                          >
+                            <ChainIcon chainId={chainOpt.id} size={14} />
+                            <span className="truncate">{chainOpt.shortLabel}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Payment Token Pills for Selected Source Chain */}
+                    {buyPaymentOptions.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        {buyPaymentOptions.map((tok) => {
+                          const active =
+                            payToken?.address.toLowerCase() === tok.address.toLowerCase();
+                          return (
+                            <button
+                              key={`${payChainId}-${tok.address}`}
+                              type="button"
+                              onClick={() => {
+                                setPayTokenAddrOverride(tok.address);
+                                setAmountInput("");
+                              }}
+                              className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold transition cursor-pointer ${
+                                active
+                                  ? "border-slate-900 bg-slate-900 text-white dark:border-white dark:bg-white dark:text-[#161619]"
+                                  : "border-line bg-panel text-fg-muted hover:text-fg"
+                              }`}
+                            >
+                              {tok.symbol}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <label className="mb-1 flex items-center justify-between text-xs font-medium text-fg-muted">
                     <span>
                       {side === "buy"
-                        ? `Spend (${payToken?.symbol ?? market.quote})`
+                        ? isCrossChainBuy
+                          ? `Pay on ${activePayChain.shortLabel} (${payToken?.symbol ?? "ETH"})`
+                          : `Spend (${payToken?.symbol ?? market.quote})`
                         : `Sell Amount (${payToken?.symbol ?? market.base})`}
                     </span>
-                    <span className="font-mono text-[10px] text-fg-subtle">Market Execution</span>
+                    <span className="font-mono text-[10px] text-fg-subtle">
+                      {isCrossChainBuy ? "LI.FI Bridge & Buy" : "Market Execution"}
+                    </span>
                   </label>
                   <div className="relative">
                     <input
@@ -1951,9 +2187,22 @@ export default function SpotPage() {
                     <span className="truncate font-mono text-[11px] text-fg-subtle">{routeDisplayLabel}</span>
                   </div>
 
+                  {isCrossChainBuy && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-fg-muted">Est. Time</span>
+                      <span className="font-mono text-[11px] text-fg-subtle">
+                        {bridgeEtaLabel ?? (isQuoting ? "Estimating…" : "~30s")}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-fg-muted">Network</span>
-                    <span className="font-mono text-[11px] text-fg-subtle">Ink Mainnet (57073)</span>
+                    <span className="font-mono text-[11px] text-fg-subtle">
+                      {isCrossChainBuy
+                        ? `${activePayChain.name} → Ink (57073)`
+                        : "Ink Mainnet (57073)"}
+                    </span>
                   </div>
                 </div>
 

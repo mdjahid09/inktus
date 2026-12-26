@@ -4,9 +4,9 @@ import { useCallback } from "react";
 import { toast } from "sonner";
 import { usePublicClient } from "wagmi";
 import type { Hash, TransactionReceipt } from "viem";
-import { explorerTx, type SupportedChainId } from "@/lib/chains";
+import { explorerTx, type WagmiChainId } from "@/lib/chains";
 
-function ExplorerLink({ chainId, hash }: { chainId: SupportedChainId; hash: Hash }) {
+function ExplorerLink({ chainId, hash }: { chainId: WagmiChainId; hash: Hash }) {
   return (
     <a
       href={explorerTx(chainId, hash)}
@@ -29,7 +29,7 @@ function errorMessage(err: unknown): string {
 /**
  * Wraps a write call with live toasts: pending (with explorer link) -> confirmed / failed.
  */
-export function useTxToast(chainId: SupportedChainId) {
+export function useTxToast(chainId: WagmiChainId) {
   const client = usePublicClient({ chainId });
 
   return useCallback(
