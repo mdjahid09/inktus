@@ -42,6 +42,8 @@ export interface DexPoolTelemetryResponse {
   timeframe: DexChartTimeframe;
   candles: DexOhlcvCandle[];
   trades: DexPoolTradeItem[];
+  /** Cumulative all-time USD trading volume summed from GeckoTerminal daily OHLCV history (null if unavailable). */
+  lifetimeVolumeUsd: number | null;
   source: "geckoterminal" | "empty";
   status: DexPoolTelemetryStatus;
   reason?: string;
@@ -54,6 +56,8 @@ export interface DexPoolTelemetryResponse {
 const FETCH_TIMEOUT_MS = 8_000;
 const STALE_CACHE_MAX_MS = 10 * 60_000;
 const TRADES_CACHE_TTL_MS = 25_000;
+const LIFETIME_VOL_CACHE_TTL_MS = 5 * 60_000;
+const LIFETIME_VOL_STALE_MAX_MS = 30 * 60_000;
 const TOKEN_POOL_CACHE_TTL_MS = 5 * 60_000;
 const DEFAULT_RATE_LIMIT_COOLDOWN_SEC = 18;
 const MAX_CACHE = 180;
@@ -80,6 +84,11 @@ interface TradesCacheEntry {
   at: number;
 }
 
+interface LifetimeVolCacheEntry {
+  volumeUsd: number | null;
+  at: number;
+}
+
 interface TokenPoolCacheEntry {
   pool: string | null;
   source: "dexscreener" | "geckoterminal" | "none";
@@ -97,9 +106,11 @@ interface OhlcvAttemptResult {
 
 const ohlcvCache = new Map<string, OhlcvCacheEntry>();
 const tradesCache = new Map<string, TradesCacheEntry>();
+const lifetimeVolCache = new Map<string, LifetimeVolCacheEntry>();
 const tokenPoolCache = new Map<string, TokenPoolCacheEntry>();
 const ohlcvInFlight = new Map<string, Promise<OhlcvAttemptResult>>();
 const tradesInFlight = new Map<string, Promise<DexPoolTradeItem[]>>();
+const lifetimeVolInFlight = new Map<string, Promise<number | null>>();
 const tokenPoolInFlight = new Map<string, Promise<TokenPoolCacheEntry>>();
 
 let geckoCooldownUntil = 0;
@@ -683,6 +694,96 @@ async function fetchTrades(pool: string): Promise<DexPoolTradeItem[]> {
   }
 }
 
+/**
+ * Computes real all-time (lifetime) USD trading volume for an Ink Mainnet pool by summing
+ * GeckoTerminal's daily USD OHLCV bars (`day?aggregate=1&limit=1000&currency=usd`).
+ * Since Ink Mainnet launched in Dec 2024 (< 1,000 days ago), 1,000 daily bars cover every pool's
+ * full on-chain lifetime in a single request, cached for 5 minutes per pool.
+ */
+async function fetchLifetimeVolumeUsd(
+  pool: string,
+  prefetchedDailyCandles?: DexOhlcvCandle[],
+): Promise<number | null> {
+  const cacheKey = pool.toLowerCase();
+  const now = Date.now();
+
+  // If the current request already loaded complete daily candles (< 80 bars), reuse them with 0 extra calls
+  if (
+    prefetchedDailyCandles &&
+    prefetchedDailyCandles.length > 0 &&
+    prefetchedDailyCandles.length < 80
+  ) {
+    const sum = prefetchedDailyCandles.reduce(
+      (acc, c) => acc + (Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0),
+      0,
+    );
+    pruneMap(lifetimeVolCache, LIFETIME_VOL_STALE_MAX_MS);
+    lifetimeVolCache.set(cacheKey, { volumeUsd: sum, at: now });
+    return sum;
+  }
+
+  const hit = lifetimeVolCache.get(cacheKey);
+  if (hit && now - hit.at < LIFETIME_VOL_CACHE_TTL_MS) {
+    return hit.volumeUsd;
+  }
+
+  if (getCooldownRemainingSec() > 0) {
+    return hit && now - hit.at < LIFETIME_VOL_STALE_MAX_MS ? hit.volumeUsd : null;
+  }
+
+  const inflight = lifetimeVolInFlight.get(cacheKey);
+  if (inflight) return inflight;
+
+  const task = (async (): Promise<number | null> => {
+    const url = `https://api.geckoterminal.com/api/v2/networks/ink/pools/${encodeURIComponent(
+      cacheKey,
+    )}/ohlcv/day?aggregate=1&limit=1000&currency=usd`;
+
+    try {
+      const res = await fetch(url, {
+        headers: GECKO_HEADERS,
+        cache: "no-store",
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+
+      if (res.status === 429) {
+        recordRateLimit(res);
+        return hit && Date.now() - hit.at < LIFETIME_VOL_STALE_MAX_MS ? hit.volumeUsd : null;
+      }
+
+      if (!res.ok) {
+        return hit && Date.now() - hit.at < LIFETIME_VOL_STALE_MAX_MS ? hit.volumeUsd : null;
+      }
+
+      const payload = (await res.json()) as GeckoOhlcvPayload;
+      const rawList = payload.data?.attributes?.ohlcv_list;
+      if (!Array.isArray(rawList) || rawList.length === 0) {
+        return hit && Date.now() - hit.at < LIFETIME_VOL_STALE_MAX_MS ? hit.volumeUsd : null;
+      }
+
+      let sum = 0;
+      for (const row of rawList) {
+        if (!Array.isArray(row) || row.length < 6) continue;
+        const vol = Number(row[5]);
+        if (Number.isFinite(vol) && vol > 0) sum += vol;
+      }
+
+      pruneMap(lifetimeVolCache, LIFETIME_VOL_STALE_MAX_MS);
+      lifetimeVolCache.set(cacheKey, { volumeUsd: sum, at: Date.now() });
+      return sum;
+    } catch {
+      return hit && Date.now() - hit.at < LIFETIME_VOL_STALE_MAX_MS ? hit.volumeUsd : null;
+    }
+  })();
+
+  lifetimeVolInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    lifetimeVolInFlight.delete(cacheKey);
+  }
+}
+
 export async function GET(req: NextRequest) {
   const rawPool = (req.nextUrl.searchParams.get("pool") ?? "").trim();
   const rawToken = (req.nextUrl.searchParams.get("token") ?? "").trim();
@@ -719,6 +820,7 @@ export async function GET(req: NextRequest) {
         timeframe,
         candles: [],
         trades: [],
+        lifetimeVolumeUsd: null,
         source: "empty",
         status: "not_found",
         reason: "No indexed Ink Mainnet DEX pool found for this token on DexScreener or GeckoTerminal.",
@@ -731,8 +833,8 @@ export async function GET(req: NextRequest) {
     targetPool = resolved.pool;
   }
 
-  // Prioritize OHLCV resolution first so trades automatically use the resolved pool ID
-  // and never burn an extra GeckoTerminal call if OHLCV hits 429.
+  // Prioritize OHLCV resolution first so trades & lifetime volume automatically use the resolved pool ID
+  // and never burn extra GeckoTerminal calls if OHLCV hits 429 or 404.
   const { resolvedPool, result: ohlcv } = await fetchOhlcvWithFallback(
     targetPool,
     timeframe,
@@ -740,6 +842,13 @@ export async function GET(req: NextRequest) {
   );
   const trades =
     ohlcv.status === "not_found" ? [] : await fetchTrades(resolvedPool);
+  const lifetimeVolumeUsd =
+    ohlcv.status === "not_found"
+      ? null
+      : await fetchLifetimeVolumeUsd(
+          resolvedPool,
+          timeframe === "1d" ? ohlcv.candles : undefined,
+        );
 
   const payload: DexPoolTelemetryResponse = {
     pool: resolvedPool,
@@ -748,6 +857,7 @@ export async function GET(req: NextRequest) {
     timeframe,
     candles: ohlcv.candles,
     trades,
+    lifetimeVolumeUsd,
     source: ohlcv.candles.length > 0 || trades.length > 0 ? "geckoterminal" : "empty",
     status: ohlcv.candles.length > 0 ? "ok" : ohlcv.status,
     reason: ohlcv.reason,
