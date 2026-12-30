@@ -1247,7 +1247,7 @@ export default function SpotPage() {
 
         const pk = matchedV4Token.poolKey;
         const actionLabel = `${side === "buy" ? "Buy" : "Sell"} ${market.base}`;
-        setStepLabel(`${actionLabel} via Inktus v4…`);
+        setStepLabel(`${actionLabel} via Kortex v4…`);
         const receipt = await runTx(actionLabel, () =>
           writeContractAsync({
             address: v4MainnetConfig.swapRouter,
@@ -1279,7 +1279,7 @@ export default function SpotPage() {
               side,
               payText: `${formatTokenBalance(amountInRaw, payToken.decimals)} ${payToken.symbol}`,
               receiveText: `~${formatTokenBalance(quotedOutRaw, receiveToken.decimals)} ${receiveToken.symbol}`,
-              routeLabel: "Inktus v4",
+              routeLabel: "Kortex v4",
               txHash: receipt.transactionHash,
               chainId: SPOT_CHAIN_ID,
               time: nowStr,
@@ -1545,7 +1545,7 @@ export default function SpotPage() {
       ? `${activePayChain.shortLabel} → Ink · ${lifiQuoteQuery.data.toolName}`
       : `${activePayChain.shortLabel} → Ink · LI.FI`
     : isV4Route
-      ? "Inktus v4 (Uniswap v4)"
+      ? "Kortex v4 (Uniswap v4)"
       : lifiQuoteQuery.data
         ? `LI.FI · ${lifiQuoteQuery.data.toolName}`
         : "LI.FI · Ink DEX";
@@ -2599,7 +2599,7 @@ export default function SpotPage() {
                       <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-sky-500 text-[9px] font-bold text-white">
                         ✓
                       </span>
-                      <span className="font-semibold">Official $INKTUS contract verified</span>
+                      <span className="font-semibold">Official $KORTEX contract verified</span>
                     </div>
                   )}
                   {limitTrust.hasUnverifiedToken && baseToken && (

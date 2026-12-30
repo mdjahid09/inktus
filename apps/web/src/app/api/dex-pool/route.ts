@@ -246,12 +246,12 @@ interface GeckoTokenPoolsPayload {
 
 const GECKO_HEADERS = {
   Accept: "application/json;version=20230203",
-  "User-Agent": "InktusTerminal/1.0",
+  "User-Agent": "KortexTerminal/1.0",
 };
 
 const DS_HEADERS = {
   Accept: "application/json",
-  "User-Agent": "InktusTerminal/1.0",
+  "User-Agent": "KortexTerminal/1.0",
 };
 
 function toNum(v: unknown): number {
