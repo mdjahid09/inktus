@@ -1,4 +1,8 @@
-import { isOfficialToken, OFFICIAL_TOKENS } from "@/lib/officialTokens";
+import {
+  isOfficialToken,
+  OFFICIAL_INKTUS_TOKEN_ADDRESS,
+  OFFICIAL_TOKENS,
+} from "@/lib/officialTokens";
 
 export { isOfficialToken, OFFICIAL_TOKENS };
 
@@ -6,6 +10,10 @@ export { isOfficialToken, OFFICIAL_TOKENS };
 export const HIDDEN_TOKENS = new Set<string>([
   "0x8d71dc88f9766552aced6f41bb9b81b84c2c011e",
   "0xa1358dae45bca269dbbb152b1e003d646bab0eac",
+]);
+
+const UNPINNED_ALLOWED_TOKENS = new Set<string>([
+  OFFICIAL_INKTUS_TOKEN_ADDRESS.toLowerCase(),
 ]);
 
 export type TokenBadgeStatus = "official" | null;
@@ -35,11 +43,11 @@ export function isHiddenToken(input: string | TokenVisibilityCandidate | undefin
   if (!input) return false;
   if (typeof input === "string") {
     const addr = normalizeAddress(input);
-    if (isOfficialToken(addr)) return false;
+    if (isOfficialToken(addr) || UNPINNED_ALLOWED_TOKENS.has(addr)) return false;
     return HIDDEN_TOKENS.has(addr);
   }
   const addr = normalizeAddress(input.token ?? input.address);
-  if (addr && isOfficialToken(addr)) return false;
+  if (addr && (isOfficialToken(addr) || UNPINNED_ALLOWED_TOKENS.has(addr))) return false;
   if (addr && HIDDEN_TOKENS.has(addr)) return true;
 
   const normName = (input.name ?? "").trim().replace(/^\$/, "").toLowerCase();
