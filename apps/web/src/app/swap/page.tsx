@@ -733,7 +733,7 @@ function SwapContent() {
 
     if (route.kind === "external-aggregator") {
       const feePct = extQuoteQuery.data?.feePct ?? 0.25;
-      taxSummary = `${feePct}% (LI.FI · 0% Inktus)`;
+      taxSummary = `${feePct}% (LI.FI · 0% Kortex)`;
     } else if (route.kind === "direct-buy") {
       const totalBps = route.token.totalFeeBps;
       if (totalBps > 0) {
@@ -1872,8 +1872,8 @@ function SwapContent() {
               <span className="text-fg-muted">Aggregator fee</span>
               <span className="font-mono text-fg-muted">
                 {bridgeQuoteQuery.data && !bridgeQuoteQuery.isError
-                  ? `${bridgeQuoteQuery.data.feePct}% (LI.FI · 0% Inktus)`
-                  : "LI.FI Multi-DEX · 0% Inktus"}
+                  ? `${bridgeQuoteQuery.data.feePct}% (LI.FI · 0% Kortex)`
+                  : "LI.FI Multi-DEX · 0% Kortex"}
               </span>
             </div>
 
@@ -2007,7 +2007,7 @@ function SwapContent() {
                     ? `${breakdown.taxQuoteText} · ${breakdown.taxSummary}`
                     : breakdown.taxSummary
                   : route.kind === "external-aggregator"
-                    ? "0.25% (LI.FI · 0% Inktus)"
+                    ? "0.25% (LI.FI · 0% Kortex)"
                     : route.kind === "direct-buy" || route.kind === "direct-sell"
                       ? route.token.totalFeeBps > 0
                         ? route.token.taxBps === 0
@@ -2094,7 +2094,7 @@ function SwapContent() {
             }
             void executeSwap();
           }}
-          className="mt-3.5 w-full rounded-xl bg-[#6D28D9] py-3.5 text-base font-bold text-white transition hover:bg-[#7C3AED] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#7C3AED] dark:hover:bg-[#9D4EDD] cursor-pointer"
+          className="mt-3.5 w-full rounded-xl bg-[#6A14D1] py-3.5 text-base font-bold text-white transition hover:bg-[#8B2CF5] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#8B2CF5] dark:hover:bg-[#6A14D1] cursor-pointer"
         >
           {ctaLabel}
         </button>

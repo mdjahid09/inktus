@@ -796,10 +796,10 @@ export function SwapPanel({ info, v4, chainId, initialMode = "buy", onTraded }: 
                   : view
                     ? `${formatQuoteUnits(view.taxAmount, quoteOpt.decimals, 6)} ${info.quoteSymbol}`
                     : info.taxBps === 0
-                      ? "100% Inktus"
+                      ? "100% Kortex"
                       : info.protocolBaseFeeBps > 0
                         ? `${formatTaxBps(info.protocolBaseFeeBps)} base + ${formatTaxBps(info.taxBps)} tax`
-                        : "80% creator / 20% Inktus"
+                        : "80% creator / 20% Kortex"
               }
             />
             <QuoteRow
