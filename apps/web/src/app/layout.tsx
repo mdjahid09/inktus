@@ -54,8 +54,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    site: "@kortexxyz",
-    creator: "@kortexxyz",
+    site: "@kortexink",
+    creator: "@kortexink",
     title: `${BRAND.name} (${BRAND.ticker}) — ${BRAND.tagline}`,
     description: BRAND.description,
     images: ["/og-image.png"],

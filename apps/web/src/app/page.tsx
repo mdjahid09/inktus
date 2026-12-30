@@ -55,6 +55,15 @@ const FEATURE_PILLARS = [
     href: "/spot?market=wspyx-usdc",
     cta: "Explore xStocks",
   },
+  {
+    index: "04",
+    title: "Swap & Cross-Chain",
+    description:
+      "Instant Ink Mainnet swaps and 1-click cross-chain bridging from Ethereum, Base, Arbitrum, Optimism, Polygon, and more via LI.FI.",
+    meta: "10+ EVM Chains · LI.FI",
+    href: "/swap",
+    cta: "Open Swap & Bridge",
+  },
 ] as const;
 
 export default function HomePage() {
@@ -168,16 +177,16 @@ export default function HomePage() {
       </section>
 
       {/* =================================================================
-          SECTION 2: THREE FEATURE PILLARS + LIVE MARKET SCANNER (#markets)
+          SECTION 2: FOUR FEATURE PILLARS + LIVE MARKET SCANNER (#markets)
          ================================================================= */}
       <section className="mx-auto max-w-6xl space-y-14">
-        {/* 3 Minimal Institutional Feature Pillars */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {/* 4 Minimal Institutional Feature Pillars */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {FEATURE_PILLARS.map((pillar) => (
             <Link
               key={pillar.title}
               href={pillar.href}
-              className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 transition-colors hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#0B0B11] dark:hover:border-white/[0.16]"
+              className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 transition-colors hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#0B0B11] dark:hover:border-[#8B2CF5]/45"
             >
               <div>
                 <div className="flex items-center justify-between">

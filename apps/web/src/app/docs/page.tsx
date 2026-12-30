@@ -668,17 +668,17 @@ export default function DocsPage() {
                 </div>
                 <div>
                   <div className="text-sm font-bold text-fg">Direct Message on X</div>
-                  <div className="font-mono text-xs text-fg-subtle">@kortexxyz</div>
+                  <div className="font-mono text-xs text-fg-subtle">@kortexink</div>
                 </div>
               </div>
 
               <a
-                href="https://x.com/kortexxyz"
+                href="https://x.com/kortexink"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-slate-900 px-5 text-xs sm:text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-[#F4F6FA] dark:text-[#06060A] dark:hover:bg-white"
               >
-                <span>Message @kortexxyz on X</span>
+                <span>Message @kortexink on X</span>
                 <span aria-hidden="true">↗</span>
               </a>
             </div>

@@ -8,5 +8,5 @@ export const BRAND = {
   themeStorageKey: "kortex-theme",
   watchlistStorageKey: "kortex-watchlist",
   fallbackEthUsd: 3200,
-  xUrl: "https://x.com/kortexxyz",
+  xUrl: "https://x.com/kortexink",
 } as const;

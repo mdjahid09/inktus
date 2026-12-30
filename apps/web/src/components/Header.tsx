@@ -81,7 +81,7 @@ export function Header() {
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Follow Kortex on X"
-            title="Follow @kortexxyz on X"
+            title="Follow @kortexink on X"
             className="grid h-8 w-8 sm:h-9 sm:w-9 shrink-0 place-items-center rounded-full border border-line bg-panel text-fg-muted transition hover:border-slate-300 hover:text-fg dark:border-white/[0.1] dark:bg-white/[0.03] dark:hover:border-white/[0.22] dark:hover:text-white"
           >
             <XSocialIcon />
