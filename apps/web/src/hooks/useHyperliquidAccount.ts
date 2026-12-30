@@ -7,9 +7,11 @@ import type {
   ClearinghouseStateResponse,
   ExtraAgentsResponse,
   FrontendOpenOrdersResponse,
+  SpotClearinghouseStateResponse,
   UserFillsResponse,
 } from "@nktkas/hyperliquid/api/info";
 import {
+  getHlDexForCoin,
   getHlInfoClient,
   HL_BUILDER_ADDRESS,
   HL_BUILDER_FEE_TENTHS_BPS,
@@ -77,7 +79,16 @@ export interface ActiveAssetLeverageInfo {
 
 export interface UseHyperliquidAccountResult {
   accountValueUsd: number | null;
+  /** Real tradable USDC collateral for the active market (respects active dex & unified/portfolio margin). */
   availableMarginUsd: number | null;
+  /** Direct Hyperliquid Perp clearinghouse withdrawable USDC collateral on the active dex. */
+  perpCollateralUsd: number | null;
+  /** Hyperliquid Spot USDC available balance (`total - hold`). */
+  spotUsdcAvailableUsd: number | null;
+  /** Hyperliquid Spot USDC total balance. */
+  spotUsdcTotalUsd: number | null;
+  /** True when Hyperliquid portfolio / unified margin mode is enabled on the account. */
+  portfolioMarginEnabled: boolean;
   totalMarginUsedUsd: number | null;
   positions: LivePerpPosition[];
   openOrders: LivePerpOpenOrder[];
@@ -194,6 +205,10 @@ export function useHyperliquidAccount(
 ): UseHyperliquidAccountResult {
   const [accountValueUsd, setAccountValueUsd] = useState<number | null>(null);
   const [availableMarginUsd, setAvailableMarginUsd] = useState<number | null>(null);
+  const [perpCollateralUsd, setPerpCollateralUsd] = useState<number | null>(null);
+  const [spotUsdcAvailableUsd, setSpotUsdcAvailableUsd] = useState<number | null>(null);
+  const [spotUsdcTotalUsd, setSpotUsdcTotalUsd] = useState<number | null>(null);
+  const [portfolioMarginEnabled, setPortfolioMarginEnabled] = useState<boolean>(false);
   const [totalMarginUsedUsd, setTotalMarginUsedUsd] = useState<number | null>(null);
   const [positions, setPositions] = useState<LivePerpPosition[]>([]);
   const [openOrders, setOpenOrders] = useState<LivePerpOpenOrder[]>([]);
@@ -216,6 +231,10 @@ export function useHyperliquidAccount(
     if (!userAddress) {
       setAccountValueUsd(null);
       setAvailableMarginUsd(null);
+      setPerpCollateralUsd(null);
+      setSpotUsdcAvailableUsd(null);
+      setSpotUsdcTotalUsd(null);
+      setPortfolioMarginEnabled(false);
       setTotalMarginUsedUsd(null);
       setPositions([]);
       setOpenOrders([]);
@@ -234,6 +253,7 @@ export function useHyperliquidAccount(
       const [
         mainStateRes,
         xyzStateRes,
+        spotStateRes,
         mainOrdersRes,
         xyzOrdersRes,
         fillsRes,
@@ -243,6 +263,7 @@ export function useHyperliquidAccount(
       ] = await Promise.allSettled([
         info.clearinghouseState({ user: userAddress }),
         info.clearinghouseState({ user: userAddress, dex: "xyz" }),
+        info.spotClearinghouseState({ user: userAddress }),
         info.frontendOpenOrders({ user: userAddress }),
         info.frontendOpenOrders({ user: userAddress, dex: "xyz" }),
         info.userFills({ user: userAddress, aggregateByTime: true }),
@@ -257,15 +278,66 @@ export function useHyperliquidAccount(
 
       const mainState = mainStateRes.status === "fulfilled" ? mainStateRes.value : null;
       const xyzState = xyzStateRes.status === "fulfilled" ? xyzStateRes.value : null;
+      const spotState: SpotClearinghouseStateResponse | null =
+        spotStateRes.status === "fulfilled" ? spotStateRes.value : null;
 
-      if (mainState) {
-        const acctVal = Number(mainState.marginSummary.accountValue);
-        const withdrawable = Number(mainState.withdrawable);
-        const marginUsed = Number(mainState.marginSummary.totalMarginUsed);
+      // Parse Hyperliquid Spot USDC balance & portfolio-margin flag
+      let parsedSpotUsdcTotal: number | null = null;
+      let parsedSpotUsdcAvail: number | null = null;
+      const pmEnabled = Boolean(spotState?.portfolioMarginEnabled);
+      if (spotState && Array.isArray(spotState.balances)) {
+        const usdcEntry = spotState.balances.find(
+          (b) => typeof b.coin === "string" && b.coin.toUpperCase() === "USDC",
+        );
+        const totalNum = usdcEntry ? Number(usdcEntry.total) : 0;
+        const holdNum = usdcEntry ? Number(usdcEntry.hold) : 0;
+        parsedSpotUsdcTotal = Number.isFinite(totalNum) ? Math.max(0, totalNum) : 0;
+        parsedSpotUsdcAvail =
+          Number.isFinite(totalNum) && Number.isFinite(holdNum)
+            ? Math.max(0, totalNum - holdNum)
+            : parsedSpotUsdcTotal;
+      }
+      setSpotUsdcTotalUsd(parsedSpotUsdcTotal);
+      setSpotUsdcAvailableUsd(parsedSpotUsdcAvail);
+      setPortfolioMarginEnabled(pmEnabled);
+
+      let parsedActiveAsset: ActiveAssetLeverageInfo | null = null;
+      if (activeAssetRes.status === "fulfilled" && activeAssetRes.value) {
+        const d: ActiveAssetDataResponse = activeAssetRes.value;
+        parsedActiveAsset = {
+          mode: d.leverage.type,
+          value: d.leverage.value,
+          availableToTradeLong: Number(d.availableToTrade[0]) || 0,
+          availableToTradeShort: Number(d.availableToTrade[1]) || 0,
+        };
+      }
+      setActiveAssetLeverage(parsedActiveAsset);
+
+      const isXyzCoin = Boolean(activeCoin && getHlDexForCoin(activeCoin) === "xyz");
+
+      if (mainState || xyzState) {
+        const mainAcctVal = mainState ? Number(mainState.marginSummary.accountValue) || 0 : 0;
         const xyzAcctVal = xyzState ? Number(xyzState.marginSummary.accountValue) || 0 : 0;
-        setAccountValueUsd(Number.isFinite(acctVal) ? acctVal + xyzAcctVal : 0);
-        setAvailableMarginUsd(Number.isFinite(withdrawable) ? Math.max(0, withdrawable) : 0);
-        setTotalMarginUsedUsd(Number.isFinite(marginUsed) ? Math.max(0, marginUsed) : 0);
+        const mainWithdrawable = mainState ? Math.max(0, Number(mainState.withdrawable) || 0) : 0;
+        const xyzWithdrawable = xyzState ? Math.max(0, Number(xyzState.withdrawable) || 0) : 0;
+        const activePerpCollateral = isXyzCoin && xyzState ? xyzWithdrawable : mainWithdrawable;
+        const mainMarginUsed = mainState ? Math.max(0, Number(mainState.marginSummary.totalMarginUsed) || 0) : 0;
+        const xyzMarginUsed = xyzState ? Math.max(0, Number(xyzState.marginSummary.totalMarginUsed) || 0) : 0;
+
+        // In unified/portfolio margin mode, Spot USDC backs perps and `activeAssetData.availableToTrade`
+        // reflects the real tradable collateral even when `clearinghouseState.withdrawable` is 0.
+        const activeAssetAvail = parsedActiveAsset
+          ? Math.max(0, parsedActiveAsset.availableToTradeLong, parsedActiveAsset.availableToTradeShort)
+          : 0;
+        const effectiveTradable =
+          pmEnabled || (activePerpCollateral === 0 && (parsedSpotUsdcAvail ?? 0) > 0 && activeAssetAvail > 0)
+            ? Math.max(activePerpCollateral, activeAssetAvail)
+            : activePerpCollateral;
+
+        setAccountValueUsd(mainAcctVal + xyzAcctVal);
+        setPerpCollateralUsd(activePerpCollateral);
+        setAvailableMarginUsd(effectiveTradable);
+        setTotalMarginUsedUsd(mainMarginUsed + xyzMarginUsed);
       } else if (mainStateRes.status === "rejected") {
         setError("Unable to reach Hyperliquid clearinghouse.");
       }
@@ -290,18 +362,6 @@ export function useHyperliquidAccount(
 
       if (agentsRes.status === "fulfilled" && Array.isArray(agentsRes.value)) {
         setExtraAgents(agentsRes.value);
-      }
-
-      if (activeAssetRes.status === "fulfilled" && activeAssetRes.value) {
-        const d: ActiveAssetDataResponse = activeAssetRes.value;
-        setActiveAssetLeverage({
-          mode: d.leverage.type,
-          value: d.leverage.value,
-          availableToTradeLong: Number(d.availableToTrade[0]) || 0,
-          availableToTradeShort: Number(d.availableToTrade[1]) || 0,
-        });
-      } else {
-        setActiveAssetLeverage(null);
       }
 
       if (HL_BUILDER_ADDRESS) {
@@ -338,6 +398,10 @@ export function useHyperliquidAccount(
     () => ({
       accountValueUsd,
       availableMarginUsd,
+      perpCollateralUsd,
+      spotUsdcAvailableUsd,
+      spotUsdcTotalUsd,
+      portfolioMarginEnabled,
       totalMarginUsedUsd,
       positions,
       openOrders,
@@ -352,6 +416,10 @@ export function useHyperliquidAccount(
     [
       accountValueUsd,
       availableMarginUsd,
+      perpCollateralUsd,
+      spotUsdcAvailableUsd,
+      spotUsdcTotalUsd,
+      portfolioMarginEnabled,
       totalMarginUsedUsd,
       positions,
       openOrders,

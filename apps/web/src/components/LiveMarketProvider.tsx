@@ -280,7 +280,7 @@ export function LiveMarketProvider({ children }: { children: ReactNode }) {
         priceDecimals: prec.priceDecimals,
         tickSize: prec.tickSize,
         markPrice: live.price,
-        indexPrice: live.price,
+        indexPrice: live.oraclePx ?? live.price,
         change24h: live.change24h,
         high24h,
         low24h,

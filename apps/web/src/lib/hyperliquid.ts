@@ -17,18 +17,46 @@ export interface HlAssetMeta {
   maxLeverage: number;
 }
 
-export type HlCandleInterval = "5m" | "15m" | "1h" | "4h" | "1d";
+export type PerpTimeframe = "1m" | MarketTimeframe;
+export type HlCandleInterval = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+
+export const PERP_TIMEFRAMES: readonly PerpTimeframe[] = [
+  "1m",
+  "5m",
+  "15m",
+  "1H",
+  "4H",
+  "1D",
+] as const;
 
 export const TIMEFRAME_TO_HL_INTERVAL: Record<
-  MarketTimeframe,
-  { interval: HlCandleInterval; lookbackMs: number }
+  PerpTimeframe,
+  { interval: HlCandleInterval; lookbackMs: number; defaultVisibleBars: number }
 > = {
-  "5m": { interval: "5m", lookbackMs: 60 * 5 * 60_000 },
-  "15m": { interval: "15m", lookbackMs: 60 * 15 * 60_000 },
-  "1H": { interval: "1h", lookbackMs: 60 * 60 * 60_000 },
-  "4H": { interval: "4h", lookbackMs: 60 * 4 * 60 * 60_000 },
-  "1D": { interval: "1d", lookbackMs: 60 * 24 * 60 * 60_000 },
+  "1m": { interval: "1m", lookbackMs: 360 * 60_000, defaultVisibleBars: 90 },
+  "5m": { interval: "5m", lookbackMs: 360 * 5 * 60_000, defaultVisibleBars: 90 },
+  "15m": { interval: "15m", lookbackMs: 360 * 15 * 60_000, defaultVisibleBars: 90 },
+  "1H": { interval: "1h", lookbackMs: 360 * 60 * 60_000, defaultVisibleBars: 85 },
+  "4H": { interval: "4h", lookbackMs: 360 * 4 * 60 * 60_000, defaultVisibleBars: 80 },
+  "1D": { interval: "1d", lookbackMs: 365 * 24 * 60 * 60_000, defaultVisibleBars: 90 },
 };
+
+export interface LiveHyperliquidAssetCtx {
+  coin: string;
+  markPx: number;
+  oraclePx: number | null;
+  midPx: number | null;
+  prevDayPx: number | null;
+  change24h: number | null;
+  /** 1-hour funding rate as a percentage (e.g. +0.00125 => +0.00125%). */
+  funding1h: number | null;
+  /** 8-hour equivalent funding rate as a percentage (e.g. +0.0100 => +0.0100%). */
+  funding8h: number | null;
+  openInterestBase: number | null;
+  openInterestUsd: number | null;
+  volume24hUsd: number | null;
+  updatedAt: number;
+}
 
 /**
  * Optional Hyperliquid builder fee address (configurable via `NEXT_PUBLIC_HL_BUILDER_ADDRESS`).
@@ -44,7 +72,8 @@ export const HL_BUILDER_ADDRESS: Address | null =
 export const HL_BUILDER_FEE_TENTHS_BPS = 10;
 export const HL_BUILDER_MAX_FEE_RATE = "0.01%";
 
-const SESSION_AGENT_PREFIX = "inktus:hl-session-agent:v1:";
+const SESSION_AGENT_PREFIX = "kortex:hl-session-agent:v1:";
+const LEGACY_SESSION_AGENT_PREFIX = "inktus:hl-session-agent:v1:";
 
 let httpTransportSingleton: HttpTransport | null = null;
 let infoClientSingleton: InfoClient | null = null;
@@ -66,7 +95,7 @@ export function getHlInfoClient(): InfoClient {
   return infoClientSingleton;
 }
 
-export function getHlSubscriptionClient(): SubscriptionClient | null {
+export function getHlWebSocketTransport(): WebSocketTransport | null {
   if (typeof window === "undefined") return null;
   if (!wsTransportSingleton) {
     wsTransportSingleton = new WebSocketTransport({
@@ -74,10 +103,113 @@ export function getHlSubscriptionClient(): SubscriptionClient | null {
       resubscribe: true,
     });
   }
+  return wsTransportSingleton;
+}
+
+export function getHlSubscriptionClient(): SubscriptionClient | null {
+  const transport = getHlWebSocketTransport();
+  if (!transport) return null;
   if (!subClientSingleton) {
-    subClientSingleton = new SubscriptionClient({ transport: wsTransportSingleton });
+    subClientSingleton = new SubscriptionClient({ transport });
   }
   return subClientSingleton;
+}
+
+function toFiniteNumber(value: string | number | null | undefined): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+export interface HlPerpAssetCtxInput {
+  markPx?: string | null;
+  oraclePx?: string | null;
+  midPx?: string | null;
+  prevDayPx?: string | null;
+  funding?: string | null;
+  openInterest?: string | null;
+  dayNtlVlm?: string | null;
+}
+
+/** Parses a live Hyperliquid `PerpAssetCtx` into normalized telemetry fields. */
+export function parseHlPerpAssetCtx(
+  coin: string,
+  ctx: HlPerpAssetCtxInput,
+): LiveHyperliquidAssetCtx | null {
+  const markPx = toFiniteNumber(ctx.markPx) ?? toFiniteNumber(ctx.midPx) ?? toFiniteNumber(ctx.oraclePx);
+  if (markPx === null || markPx <= 0) return null;
+
+  const oraclePx = toFiniteNumber(ctx.oraclePx);
+  const midPx = toFiniteNumber(ctx.midPx);
+  const prevDayPx = toFiniteNumber(ctx.prevDayPx);
+  const change24h =
+    prevDayPx !== null && prevDayPx > 0
+      ? ((markPx - prevDayPx) / prevDayPx) * 100
+      : null;
+
+  // Hyperliquid `funding` is a 1-hour decimal rate (e.g. "0.0000125" = +0.00125%/h = +0.0100%/8h)
+  const rawFunding = toFiniteNumber(ctx.funding);
+  const funding1h = rawFunding !== null ? rawFunding * 100 : null;
+  const funding8h = rawFunding !== null ? rawFunding * 8 * 100 : null;
+
+  const openInterestBase = toFiniteNumber(ctx.openInterest);
+  const openInterestUsd =
+    openInterestBase !== null && openInterestBase >= 0 ? openInterestBase * markPx : null;
+  const rawVol = toFiniteNumber(ctx.dayNtlVlm);
+  const volume24hUsd = rawVol !== null && rawVol >= 0 ? rawVol : null;
+
+  return {
+    coin,
+    markPx,
+    oraclePx: oraclePx !== null && oraclePx > 0 ? oraclePx : null,
+    midPx: midPx !== null && midPx > 0 ? midPx : null,
+    prevDayPx: prevDayPx !== null && prevDayPx > 0 ? prevDayPx : null,
+    change24h,
+    funding1h,
+    funding8h,
+    openInterestBase,
+    openInterestUsd,
+    volume24hUsd,
+    updatedAt: Date.now(),
+  };
+}
+
+/**
+ * Fetches live `metaAndAssetCtxs` directly from Hyperliquid Info API for both
+ * main crypto perps and HIP-3 `xyz` equity perps.
+ */
+export async function fetchHlAllPerpAssetCtxs(
+  signal?: AbortSignal,
+): Promise<Record<string, LiveHyperliquidAssetCtx>> {
+  const info = getHlInfoClient();
+  const [mainRes, xyzRes] = await Promise.allSettled([
+    info.metaAndAssetCtxs(undefined, signal),
+    info.metaAndAssetCtxs({ dex: "xyz" }, signal),
+  ]);
+
+  const result: Record<string, LiveHyperliquidAssetCtx> = {};
+
+  if (mainRes.status === "fulfilled") {
+    const [meta, ctxs] = mainRes.value;
+    meta.universe.forEach((asset, idx) => {
+      const ctx = ctxs[idx];
+      if (!ctx) return;
+      const parsed = parseHlPerpAssetCtx(asset.name, ctx);
+      if (parsed) result[asset.name] = parsed;
+    });
+  }
+
+  if (xyzRes.status === "fulfilled") {
+    const [meta, ctxs] = xyzRes.value;
+    meta.universe.forEach((asset, idx) => {
+      const ctx = ctxs[idx];
+      if (!ctx) return;
+      const parsed = parseHlPerpAssetCtx(asset.name, ctx);
+      if (parsed) result[asset.name] = parsed;
+    });
+  }
+
+  return result;
 }
 
 /**
@@ -141,7 +273,7 @@ export function loadHlAssetCatalog(): Promise<Map<string, HlAssetMeta>> {
   return assetCatalogPromise;
 }
 
-/** Resolves the Hyperliquid coin symbol for an Inktus `PERP_MARKETS` `priceKey`. */
+/** Resolves the Hyperliquid coin symbol for a `PERP_MARKETS` `priceKey`. */
 export function getHlCoinForPriceKey(
   priceKey: string,
   catalog?: Map<string, HlAssetMeta> | null,
@@ -207,7 +339,10 @@ export function createUserExchangeClient(walletClient: WalletClient): ExchangeCl
 export function getStoredAgentKey(userAddress: Address): Hex | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.sessionStorage.getItem(`${SESSION_AGENT_PREFIX}${userAddress.toLowerCase()}`);
+    const addr = userAddress.toLowerCase();
+    const raw =
+      window.sessionStorage.getItem(`${SESSION_AGENT_PREFIX}${addr}`) ??
+      window.sessionStorage.getItem(`${LEGACY_SESSION_AGENT_PREFIX}${addr}`);
     if (raw && /^0x[a-fA-F0-9]{64}$/.test(raw)) return raw as Hex;
   } catch {
     // sessionStorage unavailable
@@ -227,7 +362,9 @@ export function saveStoredAgentKey(userAddress: Address, privateKey: Hex): void 
 export function clearStoredAgentKey(userAddress: Address): void {
   if (typeof window === "undefined") return;
   try {
-    window.sessionStorage.removeItem(`${SESSION_AGENT_PREFIX}${userAddress.toLowerCase()}`);
+    const addr = userAddress.toLowerCase();
+    window.sessionStorage.removeItem(`${SESSION_AGENT_PREFIX}${addr}`);
+    window.sessionStorage.removeItem(`${LEGACY_SESSION_AGENT_PREFIX}${addr}`);
   } catch {
     // ignore
   }

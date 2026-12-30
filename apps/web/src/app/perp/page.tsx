@@ -8,15 +8,18 @@ import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { toast } from "sonner";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { useAccount, useWalletClient } from "wagmi";
-import { useLiveMarkets } from "@/components/LiveMarketProvider";
-import { InkDexChart } from "@/components/InkDexChart";
 import { PairLogo } from "@/components/PairLogo";
+import { PerpOrderTicket } from "@/components/PerpOrderTicket";
+import { PerpTradingChart } from "@/components/PerpTradingChart";
 import {
   useHyperliquidAccount,
   type LivePerpOpenOrder,
   type LivePerpPosition,
 } from "@/hooks/useHyperliquidAccount";
-import { useHyperliquidMarket } from "@/hooks/useHyperliquidMarket";
+import {
+  useHyperliquidMarket,
+  useHyperliquidPerpUniverse,
+} from "@/hooks/useHyperliquidMarket";
 import {
   clearStoredAgentKey,
   createUserExchangeClient,
@@ -31,17 +34,16 @@ import {
   loadHlAssetCatalog,
   saveStoredAgentKey,
   type HlAssetMeta,
+  type PerpTimeframe,
 } from "@/lib/hyperliquid";
 import {
+  computeDynamicPrecision,
   fmtCompactUsd,
   fmtPrice,
   PERP_MARKETS,
-  type MarketTimeframe,
   type PerpMarket,
 } from "@/lib/showcaseMarkets";
 
-const PERP_TIMEFRAMES: readonly MarketTimeframe[] = ["5m", "15m", "1H", "4H", "1D"] as const;
-const LEVERAGE_PRESETS = [1, 5, 10, 25, 50] as const;
 const MIN_ORDER_NOTIONAL_USD = 10;
 
 function computeNextFundingCountdown(): string {
@@ -57,20 +59,21 @@ export default function PerpPage() {
   const [marketId, setMarketId] = useState<string>(PERP_MARKETS[0].id);
   const [pairMenuOpen, setPairMenuOpen] = useState(false);
   const [pairSearch, setPairSearch] = useState("");
-  const [timeframe, setTimeframe] = useState<MarketTimeframe>("15m");
+  const [timeframe, setTimeframe] = useState<PerpTimeframe>("15m");
   const [bookTab, setBookTab] = useState<"book" | "trades">("book");
   const [bottomTab, setBottomTab] = useState<"positions" | "orders" | "history">("positions");
 
   const [side, setSide] = useState<"long" | "short">("long");
   const [marginMode, setMarginMode] = useState<"cross" | "isolated">("cross");
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
-  const [leverage, setLeverage] = useState<number>(10);
+  const [leverage, setLeverage] = useState<number>(5);
   const [limitPriceInput, setLimitPriceInput] = useState<string>("");
   const [marginInput, setMarginInput] = useState<string>("");
   const [tpInput, setTpInput] = useState<string>("");
   const [slInput, setSlInput] = useState<string>("");
   const [showTpSl, setShowTpSl] = useState(false);
   const [fundingCountdown, setFundingCountdown] = useState<string>("00:00:00");
+  const [orderError, setOrderError] = useState<string | null>(null);
 
   const [assetCatalog, setAssetCatalog] = useState<Map<string, HlAssetMeta> | null>(null);
   const [agentAccount, setAgentAccount] = useState<PrivateKeyAccount | null>(null);
@@ -85,12 +88,9 @@ export default function PerpPage() {
   const { address, isConnected } = useAccount();
   const { data: walletClient } = useWalletClient();
   const { openConnectModal } = useConnectModal();
-  const { perps, status: feedStatus, isLoading: pricesLoading } = useLiveMarkets();
 
-  const market: PerpMarket = useMemo(
-    () => perps.find((m) => m.id === marketId) ?? perps[0],
-    [perps, marketId],
-  );
+  // Live Hyperliquid L1 perpetuals universe (`metaAndAssetCtxs` REST + `allMids` WS)
+  const { ctxsByCoin, isLoading: universeLoading } = useHyperliquidPerpUniverse();
 
   // Load Hyperliquid asset metadata catalog (`assetId`, `szDecimals`, `maxLeverage`) once per session
   useEffect(() => {
@@ -107,29 +107,104 @@ export default function PerpPage() {
     };
   }, []);
 
+  // Hydrate all 14 perpetual markets directly from live Hyperliquid L1 contexts (zero mock/static prices)
+  const perps: PerpMarket[] = useMemo(() => {
+    return PERP_MARKETS.map((meta) => {
+      const coin = getHlCoinForPriceKey(meta.priceKey, assetCatalog);
+      const ctx = ctxsByCoin[coin];
+      const hlMeta = assetCatalog?.get(coin);
+      if (!ctx) {
+        return {
+          ...meta,
+          maxLeverage: hlMeta?.maxLeverage ?? meta.maxLeverage,
+          sizeDecimals: hlMeta?.szDecimals ?? meta.sizeDecimals,
+          markPrice: null,
+          indexPrice: null,
+          change24h: null,
+          high24h: null,
+          low24h: null,
+          volume24hUsd: null,
+          openInterestUsd: null,
+          fundingRate8h: null,
+        };
+      }
+      const prec = computeDynamicPrecision(ctx.markPx);
+      return {
+        ...meta,
+        maxLeverage: hlMeta?.maxLeverage ?? meta.maxLeverage,
+        sizeDecimals: hlMeta?.szDecimals ?? meta.sizeDecimals,
+        priceDecimals: prec.priceDecimals,
+        tickSize: prec.tickSize,
+        markPrice: ctx.markPx,
+        indexPrice: ctx.oraclePx,
+        change24h: ctx.change24h,
+        high24h: null,
+        low24h: null,
+        volume24hUsd: ctx.volume24hUsd,
+        openInterestUsd: ctx.openInterestUsd,
+        fundingRate8h: ctx.funding8h,
+        priceSource: "hyperliquid",
+      };
+    });
+  }, [ctxsByCoin, assetCatalog]);
+
+  const baseMarket: PerpMarket = useMemo(
+    () => perps.find((m) => m.id === marketId) ?? perps[0],
+    [perps, marketId],
+  );
+
   const hlCoin = useMemo(
-    () => getHlCoinForPriceKey(market.priceKey, assetCatalog),
-    [market.priceKey, assetCatalog],
+    () => getHlCoinForPriceKey(baseMarket.priceKey, assetCatalog),
+    [baseMarket.priceKey, assetCatalog],
   );
   const assetMeta = assetCatalog?.get(hlCoin) ?? null;
-  const effectiveMaxLeverage = assetMeta?.maxLeverage ?? market.maxLeverage;
-  const effectiveSzDecimals = assetMeta?.szDecimals ?? market.sizeDecimals;
+  const effectiveMaxLeverage = assetMeta?.maxLeverage ?? baseMarket.maxLeverage;
+  const effectiveSzDecimals = assetMeta?.szDecimals ?? baseMarket.sizeDecimals;
 
-  // Live Hyperliquid L2 orderbook, recent trades, and OHLCV candles (WS + REST)
+  // Live Hyperliquid active market streams: `activeAssetCtx`, `l2Book`, `trades`, `candleSnapshot` + `candle` WS
   const {
+    assetCtx,
     candles,
+    latestCandle,
+    candlesRevision,
     orderbook,
     trades: recentTrades,
     flash,
+    isLoadingCtx,
     isLoadingCandles,
     isLoadingBook,
     wsConnected,
+    connectionStatus,
+    error: marketError,
+    retry: retryMarketFeed,
   } = useHyperliquidMarket(hlCoin, timeframe, 9);
 
-  // Live Hyperliquid user account state (margin, positions, open orders, fills, leverage, agents)
+  // Merge active `activeAssetCtx` WS stream onto the active market for sub-second telemetry accuracy
+  const market: PerpMarket = useMemo(() => {
+    const liveMark = assetCtx?.markPx ?? orderbook.midPrice ?? baseMarket.markPrice;
+    const prec = liveMark !== null ? computeDynamicPrecision(liveMark) : null;
+    return {
+      ...baseMarket,
+      priceDecimals: prec ? prec.priceDecimals : baseMarket.priceDecimals,
+      tickSize: prec ? prec.tickSize : baseMarket.tickSize,
+      markPrice: liveMark,
+      indexPrice: assetCtx?.oraclePx ?? baseMarket.indexPrice,
+      change24h: assetCtx?.change24h ?? baseMarket.change24h,
+      fundingRate8h: assetCtx?.funding8h ?? baseMarket.fundingRate8h,
+      openInterestUsd: assetCtx?.openInterestUsd ?? baseMarket.openInterestUsd,
+      volume24hUsd: assetCtx?.volume24hUsd ?? baseMarket.volume24hUsd,
+    };
+  }, [baseMarket, assetCtx, orderbook.midPrice]);
+
+  const effectiveFunding1h = assetCtx?.funding1h ?? (market.fundingRate8h !== null ? market.fundingRate8h / 8 : null);
+
+  // Live Hyperliquid user account state (margin, Spot vs Perp collateral, positions, open orders, fills)
   const {
     accountValueUsd,
     availableMarginUsd,
+    perpCollateralUsd,
+    spotUsdcAvailableUsd,
+    portfolioMarginEnabled,
     positions,
     openOrders,
     fills,
@@ -195,11 +270,12 @@ export default function PerpPage() {
     if (found) setMarketId(found.id);
   }, []);
 
-  // Reset limit price & clamp leverage on market switch
+  // Reset limit price, clear stale order error, & clamp leverage on market switch
   useEffect(() => {
     lastSeededMarketRef.current = null;
     syncedLevMarketRef.current = null;
     setLimitPriceInput("");
+    setOrderError(null);
     setLeverage((prev) => Math.min(prev, effectiveMaxLeverage));
   }, [market.id, effectiveMaxLeverage]);
 
@@ -212,8 +288,9 @@ export default function PerpPage() {
     setLeverage(Math.min(activeAssetLeverage.value, effectiveMaxLeverage));
   }, [activeAssetLeverage, address, hlCoin, effectiveMaxLeverage]);
 
-  // Prefer live Hyperliquid L2 mid-price so chart, book, header, and order ticket stay 100% aligned
-  const effectiveMarkPrice = orderbook.midPrice ?? market.markPrice;
+  // Prefer live Hyperliquid L1 mark/mid price so chart, book, header, and order ticket stay 100% aligned
+  const effectiveMarkPrice = market.markPrice;
+  const isFeedLoading = isLoadingCtx && isLoadingBook && effectiveMarkPrice === null;
 
   // Seed limit price input once live mark/mid price arrives for this market
   useEffect(() => {
@@ -300,7 +377,7 @@ export default function PerpPage() {
       try {
         await userExchange.approveAgent({
           agentAddress: newAgent.address,
-          agentName: "Inktus",
+          agentName: "Kortex",
         });
         saveStoredAgentKey(address, pk);
         setAgentAccount(newAgent);
@@ -444,8 +521,47 @@ export default function PerpPage() {
     return entryPrice * (1 + Math.max(0.01, delta));
   }, [entryPrice, leverage, side]);
 
+  const handleTransferUsdClass = useCallback(
+    async (amount: string, toPerp: boolean): Promise<boolean> => {
+      if (!isConnected || !address) {
+        openConnectModal?.();
+        return false;
+      }
+      if (!walletClient) {
+        toast.error("Wallet signer is not ready yet. Please try again in a moment.");
+        return false;
+      }
+      const userExchange = createUserExchangeClient(walletClient);
+      const directionLabel = toPerp ? "HL Spot → Perp Collateral" : "Perp Collateral → HL Spot";
+      const tid = toast.loading(`Signing EIP-712 transfer ($${amount} USDC: ${directionLabel})…`);
+      try {
+        await userExchange.usdClassTransfer({
+          amount,
+          toPerp,
+        });
+        toast.success(`Transferred $${amount} USDC (${directionLabel})`, { id: tid });
+        setOrderError(null);
+        await refetchAccount();
+        return true;
+      } catch (err) {
+        toast.error(formatHlError(err, "USDC transfer failed"), { id: tid });
+        return false;
+      }
+    },
+    [isConnected, address, walletClient, openConnectModal, refetchAccount],
+  );
+
+  const activeMarketPosition = useMemo(
+    () =>
+      positions.find(
+        (p) => p.coin.toLowerCase() === hlCoin.toLowerCase() || p.marketId === market.id,
+      ) ?? null,
+    [positions, hlCoin, market.id],
+  );
+
   const handleSizeUsdChange = (rawNotional: string) => {
     const clean = rawNotional.replace(/[^0-9.]/g, "");
+    setOrderError(null);
     const n = Number(clean);
     if (!clean) {
       setMarginInput("");
@@ -458,30 +574,48 @@ export default function PerpPage() {
 
   const applyMarginPct = (pct: 10 | 25 | 50 | 100) => {
     if (!isConnected || availableMarginUsd === null || availableMarginUsd <= 0) return;
+    setOrderError(null);
     const usable = pct === 100 ? availableMarginUsd * 0.995 : (availableMarginUsd * pct) / 100;
     setMarginInput(usable.toFixed(2));
   };
 
   const handleOpenPosition = async (e: React.FormEvent) => {
     e.preventDefault();
+    setOrderError(null);
 
     if (!isConnected || !address) {
       openConnectModal?.();
       return;
     }
 
+    if (availableMarginUsd !== null && availableMarginUsd <= 0) {
+      const msg =
+        spotUsdcAvailableUsd !== null && spotUsdcAvailableUsd > 0
+          ? `Perp collateral is $0.00 USDC ($${fmtPrice(spotUsdcAvailableUsd, 2)} available in HL Spot). Use Add funds to transfer to Perps.`
+          : "No available Hyperliquid USDC collateral ($0.00). Click Add funds to deposit before placing an order.";
+      setOrderError(msg);
+      toast.error(msg);
+      return;
+    }
+
     if (parsedMargin <= 0 || entryPrice <= 0) {
-      toast.error("Enter a valid margin and price.");
+      const msg = "Enter a valid margin amount and price.";
+      setOrderError(msg);
+      toast.error(msg);
       return;
     }
 
     if (notionalUsd < MIN_ORDER_NOTIONAL_USD) {
-      toast.error(`Hyperliquid minimum order value is $${MIN_ORDER_NOTIONAL_USD} USD.`);
+      const msg = `Hyperliquid minimum order value is $${MIN_ORDER_NOTIONAL_USD} USD.`;
+      setOrderError(msg);
+      toast.error(msg);
       return;
     }
 
     if (availableMarginUsd !== null && parsedMargin > availableMarginUsd) {
-      toast.error("Margin exceeds available Hyperliquid collateral.");
+      const msg = `Margin ($${fmtPrice(parsedMargin, 2)}) exceeds available Hyperliquid collateral ($${fmtPrice(availableMarginUsd, 2)} USDC).`;
+      setOrderError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -722,7 +856,6 @@ export default function PerpPage() {
   };
 
   const isUp = (market.change24h ?? 0) >= 0;
-  const leverageFillPct = ((leverage - 1) / Math.max(1, effectiveMaxLeverage - 1)) * 100;
   const submitting = busyLabel !== null;
 
   return (
@@ -804,7 +937,13 @@ export default function PerpPage() {
                             </div>
                             <div className="text-right font-mono text-xs">
                               <div className="font-bold text-fg">
-                                {m.markPrice !== null ? `$${fmtPrice(m.markPrice, m.priceDecimals)}` : "—"}
+                                {m.markPrice !== null ? (
+                                  `$${fmtPrice(m.markPrice, m.priceDecimals)}`
+                                ) : universeLoading ? (
+                                  <span className="inline-block h-3.5 w-14 animate-pulse rounded bg-panel-2" />
+                                ) : (
+                                  "—"
+                                )}
                               </div>
                               <div
                                 className={
@@ -845,8 +984,8 @@ export default function PerpPage() {
               >
                 {effectiveMarkPrice !== null ? (
                   `$${fmtPrice(effectiveMarkPrice, market.priceDecimals)}`
-                ) : pricesLoading || isLoadingBook ? (
-                  <span className="inline-block h-6 w-24 animate-pulse rounded-md bg-panel-2" />
+                ) : isFeedLoading ? (
+                  <span className="inline-block h-6 w-28 animate-pulse rounded-md bg-panel-2" />
                 ) : (
                   "—"
                 )}
@@ -855,8 +994,8 @@ export default function PerpPage() {
                 Index{" "}
                 {market.indexPrice !== null
                   ? `$${fmtPrice(market.indexPrice, market.priceDecimals)}`
-                  : effectiveMarkPrice !== null
-                    ? `$${fmtPrice(effectiveMarkPrice, market.priceDecimals)}`
+                  : isFeedLoading
+                    ? "…"
                     : "—"}
               </div>
             </div>
@@ -874,16 +1013,16 @@ export default function PerpPage() {
               tone={market.change24h === null ? undefined : isUp ? "up" : "down"}
             />
             <StatCell
-              label="Funding / Countdown"
+              label="Funding (1h) / Countdown"
               value={
-                market.fundingRate8h !== null
-                  ? `${market.fundingRate8h >= 0 ? "+" : ""}${market.fundingRate8h.toFixed(4)}% · ${fundingCountdown}`
+                effectiveFunding1h !== null
+                  ? `${effectiveFunding1h >= 0 ? "+" : ""}${effectiveFunding1h.toFixed(4)}% · ${fundingCountdown}`
                   : `— · ${fundingCountdown}`
               }
               tone={
-                market.fundingRate8h === null
+                effectiveFunding1h === null
                   ? undefined
-                  : market.fundingRate8h >= 0
+                  : effectiveFunding1h >= 0
                     ? "up"
                     : "down"
               }
@@ -891,33 +1030,33 @@ export default function PerpPage() {
             <StatCell label="Open Interest" value={fmtCompactUsd(market.openInterestUsd)} />
             <StatCell label="24h Volume" value={fmtCompactUsd(market.volume24hUsd)} />
             <div className="col-span-2 flex items-center gap-2 sm:col-span-1">
-              {(feedStatus === "offline" || feedStatus === "delayed" || feedStatus === "partial") && (
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                    feedStatus === "offline"
-                      ? "border-rose-500/35 bg-rose-500/10 text-down"
-                      : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-300"
-                  }`}
+              {connectionStatus === "offline" && (
+                <button
+                  type="button"
+                  onClick={retryMarketFeed}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-down transition hover:bg-rose-500/20 cursor-pointer"
                 >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      feedStatus === "offline" ? "bg-rose-500" : "bg-amber-500"
-                    }`}
-                  />
-                  {feedStatus === "offline" ? "Offline" : "Delayed"}
-                </span>
+                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                  Retry
+                </button>
               )}
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel-2 px-2.5 py-1 text-[11px] font-semibold text-fg-muted">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
                     wsConnected
                       ? "bg-emerald-500 dark:bg-emerald-400"
-                      : feedStatus === "offline"
+                      : connectionStatus === "offline"
                         ? "bg-rose-500"
-                        : "bg-amber-500"
+                        : "bg-amber-500 animate-pulse"
                   }`}
                 />
-                Hyperliquid
+                {wsConnected
+                  ? "Hyperliquid L1"
+                  : connectionStatus === "connecting"
+                    ? "Connecting…"
+                    : connectionStatus === "reconnecting"
+                      ? "Reconnecting…"
+                      : "Disconnected"}
               </span>
             </div>
           </div>
@@ -926,21 +1065,23 @@ export default function PerpPage() {
 
       {/* Main 3-Column Trading Grid */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* Left: Live Hyperliquid Candlestick / Area Chart (shared InkDexChart) */}
+        {/* Left: Interactive TradingView Lightweight-Charts Perp Chart */}
         <div className="xl:col-span-6">
-          <InkDexChart
+          <PerpTradingChart
             pair={market.pair}
+            baseSymbol={market.base}
             candles={candles}
+            latestCandle={latestCandle}
+            candlesRevision={candlesRevision}
             priceDecimals={market.priceDecimals}
             timeframe={timeframe}
-            timeframes={PERP_TIMEFRAMES}
             onTimeframeChange={setTimeframe}
             markPrice={effectiveMarkPrice}
-            deltas={{ h24: market.change24h }}
+            change24h={market.change24h}
             loading={isLoadingCandles}
-            offline={feedStatus === "offline" && candles.length === 0}
-            sourceLabel="Hyperliquid L1 live feed"
-            volumeIsUsd={false}
+            connectionStatus={connectionStatus}
+            error={marketError}
+            onRetry={retryMarketFeed}
           />
         </div>
 
@@ -991,8 +1132,19 @@ export default function PerpPage() {
                   ))}
                 </div>
               ) : orderbook.asks.length === 0 && orderbook.bids.length === 0 ? (
-                <div className="my-auto py-12 text-center font-sans text-xs text-fg-subtle">
-                  Orderbook unavailable for {market.pair}.
+                <div className="my-auto flex flex-col items-center gap-2.5 py-12 text-center font-sans text-xs text-fg-subtle">
+                  <span>
+                    {connectionStatus === "reconnecting"
+                      ? `Reconnecting ${market.pair} orderbook…`
+                      : `Orderbook unavailable for ${market.pair}.`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={retryMarketFeed}
+                    className="rounded-lg border border-line bg-panel-2 px-3 py-1 text-[11px] font-semibold text-fg transition hover:border-[#8B2CF5]/45 cursor-pointer"
+                  >
+                    Retry
+                  </button>
                 </div>
               ) : (
                 <>
@@ -1095,341 +1247,72 @@ export default function PerpPage() {
           )}
         </div>
 
-        {/* Right: Live Hyperliquid Perpetuals Order Form */}
-        <form
-          onSubmit={handleOpenPosition}
-          className="flex flex-col justify-between rounded-2xl border border-line bg-panel p-4 xl:col-span-3"
-        >
-          <div className="space-y-3.5">
-            {/* Long / Short Toggle */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-line bg-panel-2 p-1">
-              <button
-                type="button"
-                onClick={() => setSide("long")}
-                className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
-                  side === "long"
-                    ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-[#07060A]"
-                    : "text-fg-muted hover:text-fg"
-                }`}
-              >
-                Long
-              </button>
-              <button
-                type="button"
-                onClick={() => setSide("short")}
-                className={`rounded-lg py-2 text-sm font-bold transition cursor-pointer ${
-                  side === "short"
-                    ? "bg-rose-600 text-white dark:bg-rose-500"
-                    : "text-fg-muted hover:text-fg"
-                }`}
-              >
-                Short
-              </button>
-            </div>
-
-            {/* Cross / Isolated + Market / Limit */}
-            <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-              <div className="inline-flex rounded-lg border border-line bg-panel-2 p-0.5">
-                {(["cross", "isolated"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setMarginMode(m)}
-                    className={`rounded-md px-2 py-0.5 capitalize transition cursor-pointer ${
-                      marginMode === m
-                        ? "bg-panel text-fg shadow-xs"
-                        : "text-fg-subtle hover:text-fg"
-                    }`}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-2.5">
-                {(["market", "limit"] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setOrderType(t)}
-                    className={`capitalize transition cursor-pointer ${
-                      orderType === t
-                        ? "font-bold text-ink-600 dark:text-ink-300"
-                        : "text-fg-subtle hover:text-fg"
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Leverage Slider 1x - maxLeverage */}
-            <div className="rounded-xl border border-line/70 bg-panel-2/50 p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-fg-muted">Leverage</span>
-                <div className="flex items-center gap-1.5">
-                  {leverageDiffers && (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleApplyLeverage()}
-                      className="rounded-md border border-ink-500/40 bg-ink-500/15 px-2 py-0.5 text-[10px] font-bold text-ink-600 transition hover:bg-ink-500/25 disabled:opacity-50 dark:text-ink-200 cursor-pointer"
-                    >
-                      Apply
-                    </button>
-                  )}
-                  <span className="rounded-md bg-ink-500/15 px-2 py-0.5 font-mono text-xs font-extrabold text-ink-600 dark:bg-ink-400/20 dark:text-ink-200">
-                    {leverage}x
-                  </span>
-                </div>
-              </div>
-              <input
-                type="range"
-                min={1}
-                max={effectiveMaxLeverage}
-                step={1}
-                value={leverage}
-                onChange={(e) => setLeverage(Number(e.target.value))}
-                aria-label="Position leverage"
-                className="ink-slider w-full"
-                style={{
-                  background: `linear-gradient(to right, var(--slider-track-fill) 0%, var(--slider-track-fill) ${leverageFillPct}%, var(--slider-track-rest) ${leverageFillPct}%, var(--slider-track-rest) 100%)`,
-                }}
-              />
-              <div className="grid grid-cols-5 gap-1">
-                {LEVERAGE_PRESETS.filter((p) => p <= effectiveMaxLeverage).map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setLeverage(preset)}
-                    className={`rounded-md border py-1 font-mono text-[11px] font-semibold transition cursor-pointer ${
-                      leverage === preset
-                        ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-white dark:bg-white dark:text-[#07060A]"
-                        : "border-line bg-panel text-fg-muted hover:border-slate-300 hover:text-fg dark:hover:border-white/[0.2]"
-                    }`}
-                  >
-                    {preset}x
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Limit Price (if Limit) */}
-            {orderType === "limit" && (
-              <div>
-                <label className="mb-1 flex items-center justify-between text-xs font-medium text-fg-muted">
-                  <span>Limit Price (USDC)</span>
-                  <button
-                    type="button"
-                    disabled={effectiveMarkPrice === null}
-                    onClick={() => {
-                      if (effectiveMarkPrice !== null) {
-                        setLimitPriceInput(effectiveMarkPrice.toFixed(market.priceDecimals));
-                      }
-                    }}
-                    className="font-mono text-[11px] font-semibold text-ink-600 hover:underline disabled:opacity-40 dark:text-ink-300 cursor-pointer"
-                  >
-                    Mid
-                  </button>
-                </label>
-                <input
-                  inputMode="decimal"
-                  value={limitPriceInput}
-                  onChange={(e) => setLimitPriceInput(e.target.value.replace(/[^0-9.]/g, ""))}
-                  className="input h-10 font-mono text-sm font-semibold"
-                />
-              </div>
-            )}
-
-            {/* Margin & Position Size Inputs */}
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-fg-muted">Margin (USDC)</label>
-                <input
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  value={marginInput}
-                  onChange={(e) => setMarginInput(e.target.value.replace(/[^0-9.]/g, ""))}
-                  className="input h-10 font-mono text-sm font-semibold"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-fg-muted">Size (USD)</label>
-                <input
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  value={notionalUsd > 0 ? notionalUsd.toFixed(0) : ""}
-                  onChange={(e) => handleSizeUsdChange(e.target.value)}
-                  className="input h-10 font-mono text-sm font-semibold"
-                />
-              </div>
-            </div>
-
-            {/* Quick Collateral % */}
-            <div className="flex items-center justify-between gap-1.5">
-              {([10, 25, 50, 100] as const).map((pct) => (
-                <button
-                  key={pct}
-                  type="button"
-                  disabled={!isConnected || availableMarginUsd === null || availableMarginUsd <= 0}
-                  onClick={() => applyMarginPct(pct)}
-                  className="flex-1 rounded-lg border border-line bg-panel-2 py-1 font-mono text-[11px] font-semibold text-fg-muted transition hover:border-ink-500/60 hover:text-fg disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-                >
-                  {pct}%
-                </button>
-              ))}
-            </div>
-
-            {/* Optional TP / SL (Native Hyperliquid Trigger Orders) */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowTpSl((v) => !v)}
-                className="flex items-center gap-1.5 text-xs font-semibold text-fg-muted hover:text-fg cursor-pointer"
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 rounded border text-center leading-3 text-[10px] ${
-                    showTpSl ? "border-ink-500 bg-ink-500 text-white" : "border-line bg-panel-2"
-                  }`}
-                >
-                  {showTpSl ? "✓" : ""}
-                </span>
-                Take Profit / Stop Loss
-              </button>
-              {showTpSl && (
-                <div className="mt-2 space-y-1.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      inputMode="decimal"
-                      placeholder="TP Price"
-                      value={tpInput}
-                      onChange={(e) => setTpInput(e.target.value.replace(/[^0-9.]/g, ""))}
-                      className="input h-9 font-mono tabular-nums text-xs"
-                    />
-                    <input
-                      inputMode="decimal"
-                      placeholder="SL Price"
-                      value={slInput}
-                      onChange={(e) => setSlInput(e.target.value.replace(/[^0-9.]/g, ""))}
-                      className="input h-9 font-mono tabular-nums text-xs"
-                    />
-                  </div>
-                  {(estTpPnl !== null || estSlPnl !== null) && (
-                    <div className="flex items-center justify-between font-mono tabular-nums text-[11px]">
-                      <span className={estTpPnl !== null && estTpPnl >= 0 ? "text-up" : "text-down"}>
-                        {estTpPnl !== null
-                          ? `TP ${estTpPnl >= 0 ? "+" : "-"}$${fmtPrice(Math.abs(estTpPnl), 2)}`
-                          : ""}
-                      </span>
-                      <span className={estSlPnl !== null && estSlPnl >= 0 ? "text-up" : "text-down"}>
-                        {estSlPnl !== null
-                          ? `SL ${estSlPnl >= 0 ? "+" : "-"}$${fmtPrice(Math.abs(estSlPnl), 2)}`
-                          : ""}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Position Summary */}
-            <div className="space-y-1.5 rounded-xl border border-line/70 bg-panel-2/50 p-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-fg-muted">Position Size</span>
-                <span className="font-mono tabular-nums font-bold text-fg">
-                  {sizeBase.toFixed(effectiveSzDecimals)} {market.base}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-fg-muted">Est. Liq. Price</span>
-                <span className="font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-300">
-                  {estLiqPrice > 0 ? `$${fmtPrice(estLiqPrice, market.priceDecimals)}` : "—"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-fg-muted">Avail. Collateral</span>
-                <span className="font-mono tabular-nums text-fg-muted">
-                  {!isConnected
-                    ? "—"
-                    : availableMarginUsd !== null
-                      ? `$${fmtPrice(availableMarginUsd, 2)}`
-                      : accountLoading
-                        ? "…"
-                        : "$0.00"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-fg-muted">Est. Fee (0.035%)</span>
-                <span className="font-mono tabular-nums text-fg-subtle">${fmtPrice(estFeeUsd, 2)}</span>
-              </div>
-              {isConnected && (
-                <div className="flex items-center justify-between border-t border-line/60 pt-1.5 text-[11px]">
-                  <span className="text-fg-subtle">HL Signing</span>
-                  {agentAccount ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 font-semibold text-up">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                        Session active
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleDisconnectSession}
-                        className="text-[10px] text-fg-subtle underline hover:text-fg cursor-pointer"
-                      >
-                        Reset
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleEnableSessionClick()}
-                      className="font-semibold text-ink-600 hover:underline disabled:opacity-50 dark:text-ink-300 cursor-pointer"
-                    >
-                      Enable 1-click (EIP-712)
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {isConnected && availableMarginUsd !== null && availableMarginUsd === 0 && !accountLoading && (
-              <div className="rounded-xl border border-line bg-panel-2/60 px-3 py-2 text-[11px] text-fg-muted">
-                No USDC collateral on Hyperliquid yet.{" "}
-                <a
-                  href="https://app.hyperliquid.xyz/trade"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-semibold text-ink-600 underline dark:text-ink-300"
-                >
-                  Deposit USDC ↗
-                </a>
-              </div>
-            )}
-          </div>
-
-          {!isConnected ? (
-            <button
-              type="button"
-              onClick={() => openConnectModal?.()}
-              className="mt-4 w-full rounded-xl bg-[#0F172A] py-3 text-sm font-bold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90 cursor-pointer"
-            >
-              Connect Wallet
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={submitting}
-              className={`mt-4 w-full rounded-xl py-3 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-55 cursor-pointer ${
-                side === "long"
-                  ? "bg-emerald-600 text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-[#07060A] dark:hover:bg-emerald-400"
-                  : "bg-rose-600 text-white hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400"
-              }`}
-            >
-              {busyLabel ?? `Open ${side === "long" ? "Long" : "Short"} ${leverage}x`}
-            </button>
-          )}
-        </form>
+        {/* Right: BTC-PERP Layout Live Hyperliquid Order Ticket + Add Funds Deposit Modal */}
+        <PerpOrderTicket
+          market={market}
+          isConnected={isConnected}
+          walletAddress={address}
+          side={side}
+          onSideChange={(next) => {
+            setSide(next);
+            setOrderError(null);
+          }}
+          marginMode={marginMode}
+          onMarginModeChange={setMarginMode}
+          orderType={orderType}
+          onOrderTypeChange={(next) => {
+            setOrderType(next);
+            setOrderError(null);
+          }}
+          leverage={leverage}
+          effectiveMaxLeverage={effectiveMaxLeverage}
+          leverageDiffers={leverageDiffers}
+          onLeverageChange={setLeverage}
+          onApplyLeverage={handleApplyLeverage}
+          limitPriceInput={limitPriceInput}
+          onLimitPriceChange={(val) => {
+            setLimitPriceInput(val);
+            setOrderError(null);
+          }}
+          effectiveMarkPrice={effectiveMarkPrice}
+          estFillPrice={entryPrice}
+          marginInput={marginInput}
+          onMarginInputChange={(val) => {
+            setMarginInput(val);
+            setOrderError(null);
+          }}
+          notionalUsd={notionalUsd}
+          onSizeUsdChange={handleSizeUsdChange}
+          sizeBase={sizeBase}
+          effectiveSzDecimals={effectiveSzDecimals}
+          estLiqPrice={estLiqPrice}
+          estFeeUsd={estFeeUsd}
+          showTpSl={showTpSl}
+          onToggleTpSl={() => setShowTpSl((v) => !v)}
+          tpInput={tpInput}
+          slInput={slInput}
+          onTpInputChange={setTpInput}
+          onSlInputChange={setSlInput}
+          estTpPnl={estTpPnl}
+          estSlPnl={estSlPnl}
+          availableMarginUsd={availableMarginUsd}
+          perpCollateralUsd={perpCollateralUsd}
+          spotUsdcAvailableUsd={spotUsdcAvailableUsd}
+          portfolioMarginEnabled={portfolioMarginEnabled}
+          accountLoading={accountLoading}
+          activePosition={activeMarketPosition}
+          sessionActive={Boolean(agentAccount)}
+          submitting={submitting}
+          busyLabel={busyLabel}
+          validationError={orderError}
+          onApplyMarginPct={applyMarginPct}
+          onEnableSession={handleEnableSessionClick}
+          onDisconnectSession={handleDisconnectSession}
+          onConnectWallet={() => openConnectModal?.()}
+          onSubmitOrder={handleOpenPosition}
+          onTransferUsdClass={handleTransferUsdClass}
+          onRefreshAccount={refetchAccount}
+        />
       </div>
 
       {/* Bottom Open Positions / Open Orders / Trade History Panel */}

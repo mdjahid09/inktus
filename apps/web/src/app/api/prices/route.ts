@@ -6,6 +6,7 @@ export type PriceDataSource = "hyperliquid" | "pyth";
 
 export interface LiveAssetPrice {
   price: number;
+  oraclePx?: number;
   change24h: number;
   funding?: number;
   openInterest?: number;
@@ -19,8 +20,7 @@ export interface LivePricesResponse {
   updatedAt: string;
 }
 
-const CACHE_TTL_MS = 8_000;
-const STALE_FALLBACK_MAX_MS = 5 * 60_000;
+const CACHE_TTL_MS = 6_000;
 const FETCH_TIMEOUT_MS = 8_000;
 
 const HYPERLIQUID_INFO_URL = "https://api.hyperliquid.xyz/info";
@@ -116,6 +116,11 @@ function parseHlEntry(ctx: HlAssetCtx | undefined, priceDivisor = 1): LiveAssetP
   if (rawMark === null || rawMark <= 0) return null;
 
   const price = Number((rawMark / priceDivisor).toPrecision(8));
+  const rawOracle = toFinite(ctx.oraclePx);
+  const oraclePx =
+    rawOracle !== null && rawOracle > 0
+      ? Number((rawOracle / priceDivisor).toPrecision(8))
+      : undefined;
   const rawPrev = toFinite(ctx.prevDayPx);
   const change24h =
     rawPrev !== null && rawPrev > 0
@@ -136,6 +141,7 @@ function parseHlEntry(ctx: HlAssetCtx | undefined, priceDivisor = 1): LiveAssetP
 
   return {
     price,
+    ...(oraclePx !== undefined ? { oraclePx } : {}),
     change24h,
     ...(funding !== undefined ? { funding } : {}),
     ...(openInterest !== undefined ? { openInterest } : {}),
@@ -342,21 +348,7 @@ export async function GET() {
     });
   }
 
-  // All upstreams failed: return recently cached snapshot flagged as "fallback" (never fabricated seed prices)
-  if (cachedData && now - cachedAt < STALE_FALLBACK_MAX_MS) {
-    return NextResponse.json(
-      {
-        prices: cachedData.prices,
-        source: "fallback" as const,
-        updatedAt: cachedData.updatedAt,
-      },
-      {
-        headers: { "Cache-Control": "no-store" },
-      },
-    );
-  }
-
-  // Completely offline with no prior live cache: return empty prices map cleanly
+  // All upstreams failed: return empty map honestly (never silently serve stale or fabricated prices)
   return NextResponse.json(
     {
       prices: {},
