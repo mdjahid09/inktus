@@ -4,7 +4,7 @@ import "./globals.css";
 import { BRAND } from "@/config/brand";
 import { Providers } from "./providers";
 import { Header } from "@/components/Header";
-import { InktusLogo } from "@/components/InktusLogo";
+import { KortexLogo } from "@/components/InktusLogo";
 import { NetworkBanner } from "@/components/NetworkBanner";
 
 const manrope = Manrope({
@@ -14,7 +14,7 @@ const manrope = Manrope({
   display: "swap",
 });
 
-const SITE_URL = "https://inktus.xyz";
+const SITE_URL = "https://kortex.ink";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -54,8 +54,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    site: "@inktusxyz",
-    creator: "@inktusxyz",
+    site: "@kortexxyz",
+    creator: "@kortexxyz",
     title: `${BRAND.name} (${BRAND.ticker}) — ${BRAND.tagline}`,
     description: BRAND.description,
     images: ["/og-image.png"],
@@ -65,7 +65,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#F8F9FB" },
-    { media: "(prefers-color-scheme: dark)", color: "#161619" },
+    { media: "(prefers-color-scheme: dark)", color: "#06060A" },
   ],
 };
 
@@ -78,8 +78,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="relative bg-transparent font-sans text-fg antialiased selection:bg-[#8B7CFF]/25 selection:text-fg">
-        {/* Base canvas + editorial hairline grid + faint flowing Inktus contour wave backdrop */}
+      <body className="relative bg-transparent font-sans text-fg antialiased selection:bg-[#8B2CF5]/25 selection:text-fg">
+        {/* Base obsidian canvas + editorial hairline grid + faint flowing Kortex contour wave backdrop */}
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-surface"
@@ -122,7 +122,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <footer className="border-t border-line bg-surface/80 py-8 px-4 text-center text-xs sm:text-sm text-fg-subtle backdrop-blur-sm">
               <div>
                 <span className="inline-flex items-center justify-center gap-1.5 align-middle">
-                  <InktusLogo size={18} />
+                  <KortexLogo size={18} />
                   <span className="font-display font-extrabold tracking-tight text-fg-muted">
                     {BRAND.name}
                   </span>

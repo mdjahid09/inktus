@@ -130,13 +130,13 @@ function TokenViewInner({ token }: { token: Address }) {
     return (
       <Notice
         title="Uniswap v4 not configured"
-        body={`Switch your wallet to ${getChain(DEFAULT_CHAIN_ID).name} to view live Inktus v4 pools.`}
+        body={`Switch your wallet to ${getChain(DEFAULT_CHAIN_ID).name} to view live Kortex v4 pools.`}
       />
     );
   }
   if (tokenQuery.isLoading) return <div className="card h-96 animate-pulse" />;
   if (tokenQuery.error || !data) {
-    return <Notice title="Token not found" body={`${token} is not a token launched on Inktus v4 on this network.`} />;
+    return <Notice title="Token not found" body={`${token} is not a token launched on Kortex v4 on this network.`} />;
   }
 
   const change =
@@ -443,14 +443,14 @@ function TokenViewInner({ token }: { token: Address }) {
             {data.protocolBaseFeeBps > 0 && (
               <InfoRow
                 label="Protocol Fee"
-                value={`${formatTaxBps(data.protocolBaseFeeBps)} (100% Inktus)`}
+                value={`${formatTaxBps(data.protocolBaseFeeBps)} (100% Kortex)`}
               />
             )}
             <InfoRow
               label={data.protocolBaseFeeBps > 0 ? "Creator Tax" : "Swap Tax"}
               value={
                 data.taxBps > 0
-                  ? `${formatTaxBps(data.taxBps)} (80% creator / 20% Inktus)`
+                  ? `${formatTaxBps(data.taxBps)} (80% creator / 20% Kortex)`
                   : data.protocolBaseFeeBps > 0
                     ? "0%"
                     : "0% (Tax-free)"

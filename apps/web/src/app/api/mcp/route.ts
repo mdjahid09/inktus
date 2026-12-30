@@ -355,7 +355,7 @@ async function fetchLivePricesInternal(): Promise<LivePricesResponse | null> {
 
 async function fetchDexTokensInternal(): Promise<DexTokensResponse | null> {
   try {
-    const req = new NextRequest("https://www.inktus.xyz/api/dex-tokens");
+    const req = new NextRequest("https://www.kortex.ink/api/dex-tokens");
     const res = await getDexTokensHandler(req);
     if (!res.ok) return null;
     return (await res.json()) as DexTokensResponse;
@@ -369,7 +369,7 @@ async function lookupTokenInternal(
 ): Promise<{ ok: true; token: TokenLookupResult } | { ok: false; status: number; error: string }> {
   try {
     const req = new NextRequest(
-      `https://www.inktus.xyz/api/dex-tokens?address=${encodeURIComponent(address)}`,
+      `https://www.kortex.ink/api/dex-tokens?address=${encodeURIComponent(address)}`,
     );
     const res = await getDexTokensHandler(req);
     const body = (await res.json().catch(() => null)) as
@@ -731,7 +731,7 @@ async function resolveSwapToken(
     return {
       ok: false,
       code: "TOKEN_UNAVAILABLE",
-      error: "This token is not available on Inktus.",
+      error: "This token is not available on Kortex.",
     };
   }
 
@@ -882,7 +882,7 @@ async function toolPrepareSwap(args: Record<string, unknown>): Promise<ToolCallO
   if (userAddress) params.set("fromAddress", userAddress);
 
   const quoteRes = await getSwapQuoteHandler(
-    new NextRequest(`https://www.inktus.xyz/api/swap-quote?${params.toString()}`),
+    new NextRequest(`https://www.kortex.ink/api/swap-quote?${params.toString()}`),
   );
   const quoteBody = (await quoteRes.json().catch(() => null)) as
     | ExternalSwapQuote
@@ -1253,7 +1253,7 @@ async function dispatchSingleRequest(
     return rpcError(
       id,
       -32602,
-      `Rejected forbidden parameter "${secretKeyHit}". Inktus MCP is strictly non-custodial ("Prepares, never signs") and never accepts private keys, seed phrases, or signatures.`,
+      `Rejected forbidden parameter "${secretKeyHit}". Kortex MCP is strictly non-custodial ("Prepares, never signs") and never accepts private keys, seed phrases, or signatures.`,
     );
   }
 
@@ -1277,7 +1277,7 @@ async function dispatchSingleRequest(
           version: MCP_SERVER_VERSION,
         },
         instructions:
-          "Inktus MCP Server (Prepares, never signs). Use read-only tools for Ink Mainnet (57073) tokens and Hyperliquid L1 perpetuals, and prepare_* tools to construct unsigned EVM transactions or Hyperliquid EIP-712 payloads for local user signing. Never send private keys, seed phrases, or signatures.",
+          "Kortex MCP Server (Prepares, never signs). Use read-only tools for Ink Mainnet (57073) tokens and Hyperliquid L1 perpetuals, and prepare_* tools to construct unsigned EVM transactions or Hyperliquid EIP-712 payloads for local user signing. Never send private keys, seed phrases, or signatures.",
       });
     }
 

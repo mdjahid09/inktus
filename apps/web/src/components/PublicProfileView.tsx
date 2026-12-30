@@ -248,7 +248,7 @@ function PublicProfileInner({ target }: { target: Address }) {
         <StatCard
           label="Tokens Launched"
           value={launchedTokens.length.toString()}
-          sub={launchedTokens.length === 1 ? "1 Inktus v4 pool" : `${launchedTokens.length} Inktus v4 pools`}
+          sub={launchedTokens.length === 1 ? "1 Kortex v4 pool" : `${launchedTokens.length} Kortex v4 pools`}
           accent
         />
         <StatCard
@@ -256,12 +256,12 @@ function PublicProfileInner({ target }: { target: Address }) {
           value={holdings.length.toString()}
           sub={
             otherTokens.length > 0
-              ? `${holdings.length} Inktus · ${otherTokens.length} other ${chainName}`
-              : `${holdings.length} Inktus v4 holdings`
+              ? `${holdings.length} Kortex · ${otherTokens.length} other ${chainName}`
+              : `${holdings.length} Kortex v4 holdings`
           }
         />
         <StatCard
-          label="Inktus Trades"
+          label="Kortex Trades"
           value={(buyCount + sellCount).toString()}
           sub={`${buyCount} buys · ${sellCount} sells`}
         />
@@ -323,7 +323,7 @@ function PublicProfileInner({ target }: { target: Address }) {
             <div className="font-semibold text-fg">No tokens launched</div>
             <p className="max-w-sm text-sm text-fg-muted">
               <span className="font-mono">{shortAddress(target, 4)}</span> has not launched any Uniswap v4 tokens on
-              Inktus yet.
+              Kortex yet.
             </p>
           </div>
         ) : (
@@ -383,7 +383,7 @@ function PublicProfileInner({ target }: { target: Address }) {
             <div className="font-semibold text-fg">No token holdings found</div>
             <p className="max-w-sm text-sm text-fg-muted">
               <span className="font-mono">{shortAddress(target, 4)}</span> currently holds{" "}
-              <b className="font-mono text-fg">{formatEthAmount(walletEthWei, 4)} ETH</b> and no Inktus tokens on{" "}
+              <b className="font-mono text-fg">{formatEthAmount(walletEthWei, 4)} ETH</b> and no Kortex tokens on{" "}
               {chainName}.
             </p>
           </div>

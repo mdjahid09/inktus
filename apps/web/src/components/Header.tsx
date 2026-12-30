@@ -6,7 +6,7 @@ import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { useSwitchChain } from "wagmi";
 import { BRAND } from "@/config/brand";
 import { DEFAULT_CHAIN_ID, getChain } from "@/lib/chains";
-import { InktusLogo } from "./InktusLogo";
+import { KortexLogo } from "./InktusLogo";
 import { useTheme } from "./ThemeProvider";
 import { shortAddress } from "@/lib/format";
 
@@ -28,13 +28,13 @@ export function Header() {
   return (
     <header className="sticky top-0 z-40 overflow-x-clip border-b border-line bg-surface/80 backdrop-blur-md">
       <div className="mx-auto flex h-[58px] sm:h-[64px] max-w-7xl 2xl:max-w-[1440px] flex-nowrap items-center justify-between gap-2 px-3 sm:px-6 lg:gap-4">
-        {/* Left: [Logo] Inktus + Primary Navigation */}
+        {/* Left: [Logo] Kortex + Primary Navigation */}
         <div className="flex min-w-0 items-center">
           <Link
             href="/"
             className="group inline-flex h-9 min-w-0 shrink-0 items-center gap-2 pr-1 sm:pr-0 overflow-visible"
           >
-            <InktusLogo size={30} className="max-sm:!h-6 shrink-0 transition-transform duration-200 group-hover:scale-105" />
+            <KortexLogo size={30} className="max-sm:!h-6 shrink-0 transition-transform duration-200 group-hover:scale-105" />
             <span className="font-display truncate text-[17px] sm:text-[1.4rem] leading-none font-extrabold tracking-[-0.025em] text-fg">
               {BRAND.name}
             </span>
@@ -80,8 +80,8 @@ export function Header() {
             href={BRAND.xUrl}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Follow Inktus on X"
-            title="Follow @inktusxyz on X"
+            aria-label="Follow Kortex on X"
+            title="Follow @kortexxyz on X"
             className="grid h-8 w-8 sm:h-9 sm:w-9 shrink-0 place-items-center rounded-full border border-line bg-panel text-fg-muted transition hover:border-slate-300 hover:text-fg dark:border-white/[0.1] dark:bg-white/[0.03] dark:hover:border-white/[0.22] dark:hover:text-white"
           >
             <XSocialIcon />
@@ -125,7 +125,7 @@ export function Header() {
                   {/* Compact crisp primary pill CTA */}
                   <Link
                     href="/perp"
-                    className="inline-flex h-8 sm:h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#0F172A] px-3 sm:px-4 text-xs sm:text-[13px] font-semibold text-white transition hover:bg-[#1E293B] dark:bg-white dark:text-[#07060A] dark:hover:bg-white/90"
+                    className="inline-flex h-8 sm:h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#0F172A] px-3 sm:px-4 text-xs sm:text-[13px] font-semibold text-white transition hover:bg-[#1E293B] dark:bg-[#8B2CF5] dark:text-white dark:hover:bg-[#6A14D1]"
                   >
                     <span className="hidden sm:inline">Start trading</span>
                     <span className="sm:hidden">Trade</span>

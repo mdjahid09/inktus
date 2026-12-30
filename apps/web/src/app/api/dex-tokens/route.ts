@@ -638,7 +638,7 @@ async function sanitizeRankedPairsWithOnChainSupply(
 async function fetchFromGeckoTerminal(): Promise<CandidateDexPair[]> {
   const headers = {
     Accept: "application/json;version=20230203",
-    "User-Agent": "InktusTerminal/1.0",
+    "User-Agent": "KortexTerminal/1.0",
   };
 
   const payloads = await Promise.all(
@@ -896,7 +896,7 @@ async function fetchFromDexScreener(tokenAddresses: string[] = INK_SEED_TOKENS):
     chunks.map((chunk) =>
       fetchJsonWithTimeout<DexScreenerPair[]>(
         `https://api.dexscreener.com/tokens/v1/ink/${chunk.join(",")}`,
-        { Accept: "application/json", "User-Agent": "InktusTerminal/1.0" },
+        { Accept: "application/json", "User-Agent": "KortexTerminal/1.0" },
       ),
     ),
   );
@@ -909,7 +909,7 @@ async function fetchDexScreenerInkSearches(queries: readonly string[]): Promise<
     queries.map((q) =>
       fetchJsonWithTimeout<DexScreenerSearchPayload>(
         `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(q)}`,
-        { Accept: "application/json", "User-Agent": "InktusTerminal/1.0" },
+        { Accept: "application/json", "User-Agent": "KortexTerminal/1.0" },
       ),
     ),
   );
@@ -1004,7 +1004,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
 
   if (isHiddenToken(addrLower)) {
     return NextResponse.json(
-      { error: "This token is not available on Inktus." },
+      { error: "This token is not available on Kortex." },
       { status: 404 },
     );
   }
@@ -1021,7 +1021,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
   const [dsRes, rpcMeta] = await Promise.all([
     fetchJsonWithTimeout<DexScreenerPair[]>(
       `https://api.dexscreener.com/tokens/v1/ink/${checksumAddr}`,
-      { Accept: "application/json", "User-Agent": "InktusTerminal/1.0" },
+      { Accept: "application/json", "User-Agent": "KortexTerminal/1.0" },
     ),
     readOnChainErc20Metadata(checksumAddr),
   ]);
@@ -1056,7 +1056,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
   const gtRes = needsGtLookup
     ? await fetchJsonWithTimeout<GeckoTokenDetailPayload>(
         `https://api.geckoterminal.com/api/v2/networks/ink/tokens/${checksumAddr}?include=top_pools`,
-        { Accept: "application/json;version=20230203", "User-Agent": "InktusTerminal/1.0" },
+        { Accept: "application/json;version=20230203", "User-Agent": "KortexTerminal/1.0" },
       )
     : null;
   if (bestDs) {
@@ -1077,7 +1077,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const quoteAddress = normalizeEvmAddress(counterSide?.address) || "0x2D270e6886d130D724215A266106e6832161EAEd";
 
     if (isHiddenToken({ address: checksumAddr, name, symbol })) {
-      return NextResponse.json({ error: "This token is not available on Inktus." }, { status: 404 });
+      return NextResponse.json({ error: "This token is not available on Kortex." }, { status: 404 });
     }
 
     const rawPriceUsd = isBase ? toNum(bestDs.priceUsd) : 0;
@@ -1224,7 +1224,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
     const name = cleanText(gtTokenAttrs.name, 64) || rpcMeta?.name || symbol;
 
     if (isHiddenToken({ address: checksumAddr, name, symbol })) {
-      return NextResponse.json({ error: "This token is not available on Inktus." }, { status: 404 });
+      return NextResponse.json({ error: "This token is not available on Kortex." }, { status: 404 });
     }
 
     const decimals =
@@ -1388,7 +1388,7 @@ async function handleAddressLookup(rawAddr: string): Promise<NextResponse> {
   // 3. Fallback: Direct Ink Mainnet (57073) RPC ERC-20 metadata (handles ungraduated / bonding-curve tokens)
   if (rpcMeta) {
     if (isHiddenToken({ address: checksumAddr, name: rpcMeta.name, symbol: rpcMeta.symbol })) {
-      return NextResponse.json({ error: "This token is not available on Inktus." }, { status: 404 });
+      return NextResponse.json({ error: "This token is not available on Kortex." }, { status: 404 });
     }
 
     // Check if an ungraduated DexScreener entry exists solely to detect origin tag (e.g. Hookit/Krakt)

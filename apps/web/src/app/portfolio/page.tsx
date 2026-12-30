@@ -25,7 +25,7 @@ import { useEthPrice } from "@/hooks/useEthPrice";
 import { useWalletTelemetry } from "@/hooks/useWalletTelemetry";
 import { useTxToast } from "@/hooks/useTxToast";
 import { ActivityFeed } from "@/components/ActivityFeed";
-import { InktusLogo } from "@/components/InktusLogo";
+import { KortexLogo } from "@/components/InktusLogo";
 import { PairLogo } from "@/components/PairLogo";
 import { QuickBuyModal } from "@/components/QuickBuyModal";
 import { TokenAvatar } from "@/components/TokenAvatar";
@@ -660,7 +660,7 @@ function PortfolioContent() {
         <div className="mx-auto max-w-xl py-8">
           <div className="ink-fluid-shell">
             <div className="flex flex-col items-center gap-4 rounded-[22px] bg-panel px-6 py-12 text-center">
-              <InktusLogo size={52} />
+              <KortexLogo size={52} />
               <div className="space-y-1.5">
                 <h2 className="text-xl font-extrabold text-fg">
                   {activeTab === "activity"
@@ -955,7 +955,7 @@ function PortfolioContent() {
         <div className="card flex flex-col items-center gap-2 px-6 py-14 text-center">
           <div className="font-semibold text-fg">No created pools found for this wallet</div>
           <p className="max-w-sm text-sm text-fg-muted">
-            Trade perpetuals, spot pairs, and live Ink DEX tokens directly inside the Inktus terminal.
+            Trade perpetuals, spot pairs, and live Ink DEX tokens directly inside the Kortex terminal.
           </p>
           <Link href="/perp" className="btn-primary mt-2">
             Open Perp Terminal

@@ -276,7 +276,7 @@ export function QuickBuyModal({ info, v4, chainId, onClose, onSuccess }: Props) 
                 {info.totalFeeBps > 0
                   ? `${formatQuoteUnits(taxPreview.totalTax, quoteOpt.decimals, 5)} ${info.quoteSymbol}${
                       info.taxBps === 0
-                        ? " (Inktus)"
+                        ? " (Kortex)"
                         : info.protocolBaseFeeBps > 0
                           ? ` (${formatTaxBps(info.protocolBaseFeeBps)} + ${formatTaxBps(info.taxBps)})`
                           : " (80/20)"

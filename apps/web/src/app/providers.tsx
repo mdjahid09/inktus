@@ -29,7 +29,7 @@ function Web3Providers({ children }: { children: ReactNode }) {
           overlayBlur: "small",
         })
       : darkTheme({
-          accentColor: "#8B5CF6",
+          accentColor: "#8B2CF5",
           accentColorForeground: "#FFFFFF",
           borderRadius: "large",
           overlayBlur: "small",

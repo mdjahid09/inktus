@@ -22,7 +22,7 @@ const CLIENT_SNIPPETS: Record<
     snippet: JSON.stringify(
       {
         mcpServers: {
-          inktus: {
+          kortex: {
             url: MCP_ENDPOINT_URL,
           },
         },
@@ -37,7 +37,7 @@ const CLIENT_SNIPPETS: Record<
     snippet: JSON.stringify(
       {
         mcpServers: {
-          inktus: {
+          kortex: {
             command: "npx",
             args: ["-y", "mcp-remote", MCP_ENDPOINT_URL],
           },

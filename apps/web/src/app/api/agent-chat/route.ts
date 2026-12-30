@@ -87,7 +87,7 @@ async function callMcpTool(
   args: Record<string, unknown>,
 ): Promise<{ ok: true; data: Record<string, unknown>; isError: boolean } | { ok: false; error: string }> {
   try {
-    const req = new NextRequest("https://www.inktus.xyz/api/mcp", {
+    const req = new NextRequest("https://www.kortex.ink/api/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -104,7 +104,7 @@ async function callMcpTool(
       return { ok: false, error: body.error.message || "Invalid tool request." };
     }
     if (!body.result?.structuredContent) {
-      return { ok: false, error: "Empty response from Inktus MCP." };
+      return { ok: false, error: "Empty response from Kortex MCP." };
     }
     return {
       ok: true,
@@ -112,7 +112,7 @@ async function callMcpTool(
       isError: Boolean(body.result.isError),
     };
   } catch {
-    return { ok: false, error: "Unable to reach Inktus MCP tools right now." };
+    return { ok: false, error: "Unable to reach Kortex MCP tools right now." };
   }
 }
 
@@ -321,7 +321,7 @@ export async function POST(req: NextRequest) {
   if (looksLikeSecretOrKey(message)) {
     const resp: AgentChatResponse = {
       reply:
-        "Never share private keys, seed phrases, or signatures here. Inktus Agent is strictly non-custodial (\"Prepares, never signs\")—it only reads public market data and prepares unsigned payloads for your wallet.",
+        "Never share private keys, seed phrases, or signatures here. Kortex Agent is strictly non-custodial (\"Prepares, never signs\")—it only reads public market data and prepares unsigned payloads for your wallet.",
       isError: true,
     };
     return NextResponse.json(resp, { headers: { "Cache-Control": "no-store" } });
@@ -487,7 +487,7 @@ export async function POST(req: NextRequest) {
       {
         reply: perpSym
           ? `Live Hyperliquid L1 perpetual data for ${perpSym}-USDC:`
-          : "Live Hyperliquid L1 perpetual markets on Inktus:",
+          : "Live Hyperliquid L1 perpetual markets on Kortex:",
         toolName: "get_perp_markets",
         cardType: "perp_markets",
         data: toolRes.data,

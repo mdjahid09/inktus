@@ -1,4 +1,4 @@
-export const MCP_SERVER_NAME = "inktus-mcp";
+export const MCP_SERVER_NAME = "kortex-mcp";
 export const MCP_SERVER_VERSION = "1.0.0";
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SUPPORTED_PROTOCOL_VERSIONS = [
@@ -6,7 +6,7 @@ export const MCP_SUPPORTED_PROTOCOL_VERSIONS = [
   "2025-03-26",
   "2024-11-05",
 ] as const;
-export const MCP_ENDPOINT_URL = "https://www.inktus.xyz/api/mcp";
+export const MCP_ENDPOINT_URL = "https://www.kortex.ink/api/mcp";
 export const MCP_PRINCIPLE = "Prepares, never signs.";
 
 export interface McpJsonSchemaProperty {
@@ -99,7 +99,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
     category: "read",
     badge: "Read-only",
     description:
-      "Returns live Hyperliquid L1 perpetual markets supported on Inktus (ETH-USDC, BTC-USDC, SOL-USDC, HYPE-USDC, xStocks, etc.) with mark price, 24h change, 8h funding rate, 24h volume, open interest, and max leverage.",
+      "Returns live Hyperliquid L1 perpetual markets supported on Kortex (ETH-USDC, BTC-USDC, SOL-USDC, HYPE-USDC, xStocks, etc.) with mark price, 24h change, 8h funding rate, 24h volume, open interest, and max leverage.",
     inputSchema: {
       type: "object",
       properties: {

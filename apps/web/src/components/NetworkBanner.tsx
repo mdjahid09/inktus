@@ -24,7 +24,7 @@ export function NetworkBanner() {
       <div className="border-b border-amber-500/30 bg-amber-500/10">
         <div className="mx-auto flex max-w-7xl 2xl:max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm sm:px-6">
           <span className="text-amber-800 dark:text-amber-200">
-            Your wallet is on an unsupported network. Switch to {defaultChain.name} to trade on Inktus v4.
+            Your wallet is on an unsupported network. Switch to {defaultChain.name} to trade on Kortex v4.
           </span>
           <button
             className="btn-primary py-1.5"
@@ -43,7 +43,7 @@ export function NetworkBanner() {
       <div className="border-b border-ink-500/30 bg-ink-500/10">
         <div className="mx-auto flex max-w-7xl 2xl:max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm text-ink-700 dark:text-ink-200 sm:px-6">
           <span>
-            No Inktus v4 deployment is configured for <b>{getChain(chainId).name}</b> yet.
+            No Kortex v4 deployment is configured for <b>{getChain(chainId).name}</b> yet.
             {liveFallbackChain.id !== chainId && (
               <>
                 {" "}

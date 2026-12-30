@@ -80,7 +80,7 @@ export default function LeaderboardPage() {
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-fg">Leaderboard</h1>
-          <p className="mt-1 text-sm sm:text-base text-fg-muted">Top Uniswap v4 pools, active traders, and creators on Inktus.</p>
+          <p className="mt-1 text-sm sm:text-base text-fg-muted">Top Uniswap v4 pools, active traders, and creators on Kortex.</p>
         </div>
 
         <div className="flex gap-1.5">

@@ -21,7 +21,7 @@ import {
   type Hash,
   type Hex,
 } from "viem";
-import { InktusLogo } from "@/components/InktusLogo";
+import { KortexLogo } from "@/components/InktusLogo";
 import { PairLogo } from "@/components/PairLogo";
 import { SpotSourceBadge, SpotVenueBadge } from "@/components/SpotMarketExplorerModal";
 import type { AgentCardType, AgentChatResponse } from "@/app/api/agent-chat/route";
@@ -238,10 +238,10 @@ export default function AgentPage() {
       <header className="flex flex-wrap items-center justify-between gap-3 px-0.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-fg">
-            Inktus Agent
+            Kortex Agent
           </h1>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#6D5CE7]/30 bg-[#6D5CE7]/8 px-2.5 py-1 text-[11px] font-semibold text-[#6D5CE7] dark:border-[#9B8CFF]/30 dark:bg-[#9B8CFF]/10 dark:text-[#9B8CFF]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#6D5CE7] dark:bg-[#9B8CFF]" />
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#6A14D1]/30 bg-[#6A14D1]/8 px-2.5 py-1 text-[11px] font-semibold text-[#6A14D1] dark:border-[#8B2CF5]/40 dark:bg-[#20153D] dark:text-[#C29BFF]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#6A14D1] dark:bg-[#8B2CF5]" />
             {MCP_PRINCIPLE}
           </span>
         </div>
@@ -266,7 +266,7 @@ export default function AgentPage() {
           {messages.length === 0 ? (
             <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center text-center">
               <div className="mb-4 grid h-11 w-11 place-items-center rounded-2xl border border-line bg-panel-2">
-                <InktusLogo size={24} />
+                <KortexLogo size={24} />
               </div>
               <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-fg">
                 Query Ink markets or prepare an unsigned trade
@@ -304,7 +304,7 @@ export default function AgentPage() {
                   ) : (
                     <div className="w-full max-w-2xl space-y-2.5">
                       <div className="flex items-center gap-2 text-[11px] text-fg-subtle">
-                        <span className="font-semibold text-fg">Inktus Agent</span>
+                        <span className="font-semibold text-fg">Kortex Agent</span>
                         {msg.toolName && (
                           <span className="rounded border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] text-fg-muted">
                             {msg.toolName}

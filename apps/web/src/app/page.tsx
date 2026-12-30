@@ -106,7 +106,7 @@ export default function HomePage() {
           <div className="lg:col-span-6">
             <h1 className="font-display text-4xl font-extrabold leading-[1.06] tracking-[-0.035em] text-[#0F1117] sm:text-5xl lg:text-[3.35rem] dark:text-[#F4F6FA]">
               <span className="block">Trade Perps, Spot &amp;</span>
-              <span className="block text-[#6D5CE7] dark:text-[#9B8CFF]">xStocks on Ink L2.</span>
+              <span className="block text-[#6A14D1] dark:text-[#8B2CF5]">xStocks on Ink L2.</span>
             </h1>
 
             <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-600 sm:text-[17px] dark:text-[#A1A4B3]">
@@ -117,14 +117,14 @@ export default function HomePage() {
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link
                 href="/perp"
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-slate-900 px-6 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-[#F4F6FA] dark:text-[#161619] dark:hover:bg-white"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-slate-900 px-6 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-[#8B2CF5] dark:text-white dark:hover:bg-[#6A14D1]"
               >
                 <span>Launch App</span>
                 <span aria-hidden="true">→</span>
               </Link>
               <Link
                 href="#markets"
-                className="inline-flex h-11 items-center justify-center rounded-full border border-slate-300 bg-white px-6 text-sm font-semibold text-slate-900 transition hover:border-slate-400 hover:bg-slate-50 dark:border-white/[0.1] dark:bg-[#1E1E22] dark:text-[#F4F6FA] dark:hover:border-white/[0.2] dark:hover:bg-[#24242A]"
+                className="inline-flex h-11 items-center justify-center rounded-full border border-slate-300 bg-white px-6 text-sm font-semibold text-slate-900 transition hover:border-slate-400 hover:bg-slate-50 dark:border-white/[0.1] dark:bg-[#0B0B11] dark:text-[#F4F6FA] dark:hover:border-white/[0.2] dark:hover:bg-[#12121A]"
               >
                 Explore Markets
               </Link>
@@ -177,14 +177,14 @@ export default function HomePage() {
             <Link
               key={pillar.title}
               href={pillar.href}
-              className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 transition-colors hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#1E1E22] dark:hover:border-white/[0.16]"
+              className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 transition-colors hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#0B0B11] dark:hover:border-white/[0.16]"
             >
               <div>
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-xs font-semibold text-slate-400 dark:text-[#717484]">
                     {pillar.index}
                   </span>
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600 dark:border-white/[0.08] dark:bg-[#161619] dark:text-[#A1A4B3]">
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600 dark:border-white/[0.08] dark:bg-[#06060A] dark:text-[#A1A4B3]">
                     {pillar.meta}
                   </span>
                 </div>
@@ -218,7 +218,7 @@ export default function HomePage() {
               <div
                 role="tablist"
                 aria-label="Market scanner view"
-                className="inline-flex items-center rounded-full border border-slate-200 bg-white p-0.5 text-xs font-semibold dark:border-white/[0.08] dark:bg-[#1E1E22]"
+                className="inline-flex items-center rounded-full border border-slate-200 bg-white p-0.5 text-xs font-semibold dark:border-white/[0.08] dark:bg-[#0B0B11]"
               >
                 {(
                   [
@@ -237,7 +237,7 @@ export default function HomePage() {
                       onClick={() => setScannerView(t.id)}
                       className={`rounded-full px-3 py-1.5 transition cursor-pointer ${
                         active
-                          ? "bg-slate-900 text-white dark:bg-[#F4F6FA] dark:text-[#161619]"
+                          ? "bg-slate-900 text-white dark:bg-[#F4F6FA] dark:text-[#06060A]"
                           : "text-slate-600 hover:text-slate-900 dark:text-[#A1A4B3] dark:hover:text-[#F4F6FA]"
                       }`}
                     >
@@ -251,14 +251,14 @@ export default function HomePage() {
                 type="button"
                 onClick={() => void refetchPrices()}
                 disabled={pricesLoading}
-                className="inline-flex h-8 items-center rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:opacity-50 dark:border-white/[0.08] dark:bg-[#1E1E22] dark:text-[#A1A4B3] dark:hover:border-white/[0.16] dark:hover:text-[#F4F6FA] cursor-pointer"
+                className="inline-flex h-8 items-center rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:opacity-50 dark:border-white/[0.08] dark:bg-[#0B0B11] dark:text-[#A1A4B3] dark:hover:border-white/[0.16] dark:hover:text-[#F4F6FA] cursor-pointer"
               >
                 Refresh
               </button>
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#1E1E22]">
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#0B0B11]">
             <div className="overflow-x-auto">
               {scannerView === "spot" ? (
                 <SpotScannerTable
@@ -282,11 +282,11 @@ export default function HomePage() {
           SECTION 3: AI AGENT TEASER ("Prepares, never signs")
          ================================================================= */}
       <section className="mx-auto max-w-6xl">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-10 dark:border-white/[0.08] dark:bg-[#1E1E22]">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-10 dark:border-white/[0.08] dark:bg-[#0B0B11]">
           <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10">
             {/* Left: Custody-first message & CTA */}
             <div className="lg:col-span-7">
-              <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-700 dark:border-white/[0.1] dark:bg-[#161619] dark:text-[#CBD5E1]">
+              <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-700 dark:border-white/[0.1] dark:bg-[#06060A] dark:text-[#CBD5E1]">
                 <KeyShieldIcon />
                 <span>Prepares, never signs</span>
               </div>
@@ -296,7 +296,7 @@ export default function HomePage() {
               </h2>
 
               <p className="mt-3.5 max-w-xl text-sm sm:text-base leading-relaxed text-slate-600 dark:text-[#A1A4B3]">
-                Inktus Agent tracks live Ink Mainnet liquidity and perp markets, drafts your swap or
+                Kortex Agent tracks live Ink Mainnet liquidity and perp markets, drafts your swap or
                 order ticket, and waits for your wallet signature. Nothing moves on-chain until you
                 approve.
               </p>
@@ -304,9 +304,9 @@ export default function HomePage() {
               <div className="mt-6 flex flex-wrap items-center gap-3">
                 <Link
                   href="/agent"
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-slate-900 px-5 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-[#F4F6FA] dark:text-[#161619] dark:hover:bg-white"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-slate-900 px-5 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-[#8B2CF5] dark:text-white dark:hover:bg-[#6A14D1]"
                 >
-                  <span>Open Inktus Agent</span>
+                  <span>Open Kortex Agent</span>
                   <span aria-hidden="true">→</span>
                 </Link>
                 <span className="font-mono text-xs text-slate-500 dark:text-[#717484]">
@@ -317,18 +317,18 @@ export default function HomePage() {
 
             {/* Right: Minimalist Read-Only 3-Step Execution Boundary Card */}
             <div className="lg:col-span-5">
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-white/[0.08] dark:bg-[#161619]">
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-white/[0.08] dark:bg-[#06060A]">
                 <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5 dark:border-white/[0.07]">
                   <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#8E93A4]">
                     Execution Boundary
                   </span>
-                  <span className="rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-white/[0.1] dark:bg-[#1E1E22] dark:text-[#A1A4B3]">
+                  <span className="rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-white/[0.1] dark:bg-[#0B0B11] dark:text-[#A1A4B3]">
                     Non-Custodial
                   </span>
                 </div>
 
                 <div className="space-y-3 p-4 font-mono text-xs">
-                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 dark:border-white/[0.07] dark:bg-[#1E1E22]">
+                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 dark:border-white/[0.07] dark:bg-[#0B0B11]">
                     <div>
                       <div className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
                         1. Agent reads live feeds
@@ -342,7 +342,7 @@ export default function HomePage() {
                     </span>
                   </div>
 
-                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 dark:border-white/[0.07] dark:bg-[#1E1E22]">
+                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 dark:border-white/[0.07] dark:bg-[#0B0B11]">
                     <div>
                       <div className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
                         2. Agent prepares order ticket
@@ -356,7 +356,7 @@ export default function HomePage() {
                     </span>
                   </div>
 
-                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 dark:border-white/[0.07] dark:bg-[#1E1E22]">
+                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 dark:border-white/[0.07] dark:bg-[#0B0B11]">
                     <div>
                       <div className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
                         3. Your wallet signs &amp; settles
@@ -397,7 +397,7 @@ function HeroMarketPreviewCard({
   const isUp = (ethPerp.change24h ?? 0) >= 0;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#1E1E22]">
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#0B0B11]">
       {/* Card Top Chrome */}
       <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-white/[0.07]">
         <div className="flex items-center gap-2.5">
@@ -412,7 +412,7 @@ function HeroMarketPreviewCard({
               <span className="font-display text-sm font-bold text-slate-900 dark:text-[#F4F6FA]">
                 {ethPerp.pair}
               </span>
-              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-white/[0.08] dark:bg-[#161619] dark:text-[#A1A4B3]">
+              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-white/[0.08] dark:bg-[#06060A] dark:text-[#A1A4B3]">
                 {ethPerp.maxLeverage}x
               </span>
             </div>
@@ -427,7 +427,7 @@ function HeroMarketPreviewCard({
           </span>
           <Link
             href={`/perp?market=${encodeURIComponent(ethPerp.pair)}`}
-            className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition hover:border-slate-300 hover:bg-slate-100 dark:border-white/[0.1] dark:bg-[#161619] dark:text-[#E2E7F0] dark:hover:border-white/[0.2]"
+            className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition hover:border-slate-300 hover:bg-slate-100 dark:border-white/[0.1] dark:bg-[#06060A] dark:text-[#E2E7F0] dark:hover:border-white/[0.2]"
           >
             Trade ↗
           </Link>
@@ -455,7 +455,7 @@ function HeroMarketPreviewCard({
               {ethPerp.markPrice !== null ? (
                 `$${fmtPrice(ethPerp.markPrice, ethPerp.priceDecimals)}`
               ) : isLoading ? (
-                <span className="inline-block h-9 w-40 animate-pulse rounded-lg bg-slate-200 dark:bg-[#282830]" />
+                <span className="inline-block h-9 w-40 animate-pulse rounded-lg bg-slate-200 dark:bg-[#141221]" />
               ) : (
                 "—"
               )}
@@ -479,7 +479,7 @@ function HeroMarketPreviewCard({
                   {ethPerp.change24h.toFixed(2)}%
                 </span>
               ) : isLoading ? (
-                <span className="inline-block h-5 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#282830]" />
+                <span className="inline-block h-5 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#141221]" />
               ) : (
                 <span className="font-mono text-xs text-slate-400 dark:text-[#717484]">—</span>
               )}
@@ -534,14 +534,14 @@ function HeroMarketPreviewCard({
       </div>
 
       {/* Bottom Mini Ticker Strip: BTC-USDC · SOL-USDC · HYPE-USDC */}
-      <div className="grid grid-cols-1 divide-y divide-slate-200 border-t border-slate-200 bg-slate-50/80 sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-white/[0.07] dark:border-white/[0.07] dark:bg-[#18181C]">
+      <div className="grid grid-cols-1 divide-y divide-slate-200 border-t border-slate-200 bg-slate-50/80 sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-white/[0.07] dark:border-white/[0.07] dark:bg-[#09090F]">
         {miniTickers.map((m) => {
           const up = (m.change24h ?? 0) >= 0;
           return (
             <Link
               key={m.id}
               href={`/perp?market=${encodeURIComponent(m.pair)}`}
-              className="flex items-center justify-between gap-2 px-4 py-3 transition-colors hover:bg-slate-100 sm:flex-col sm:items-start sm:gap-1 dark:hover:bg-[#232329]"
+              className="flex items-center justify-between gap-2 px-4 py-3 transition-colors hover:bg-slate-100 sm:flex-col sm:items-start sm:gap-1 dark:hover:bg-[#141221]"
             >
               <div className="flex items-center gap-2">
                 <PairLogo logo={m.logo} symbol={m.base} padded={m.logoPadded} size={18} />
@@ -580,7 +580,7 @@ function TelemetryCell({
   loading?: boolean;
 }) {
   return (
-    <div className="bg-white px-3.5 py-2.5 dark:bg-[#18181C]">
+    <div className="bg-white px-3.5 py-2.5 dark:bg-[#09090F]">
       <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-[#717484]">
         {label}
       </div>
@@ -594,7 +594,7 @@ function TelemetryCell({
         }`}
       >
         {loading ? (
-          <span className="inline-block h-3.5 w-14 animate-pulse rounded bg-slate-200 dark:bg-[#282830]" />
+          <span className="inline-block h-3.5 w-14 animate-pulse rounded bg-slate-200 dark:bg-[#141221]" />
         ) : (
           value
         )}
@@ -614,7 +614,7 @@ function PerpScannerTable({
 }) {
   return (
     <table className="w-full min-w-[600px] text-left text-sm">
-      <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-white/[0.07] dark:bg-[#18181C] dark:text-[#717484]">
+      <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-white/[0.07] dark:bg-[#09090F] dark:text-[#717484]">
         <tr>
           <th className="px-5 py-3">Market</th>
           <th className="px-4 py-3 text-right">Price</th>
@@ -633,7 +633,7 @@ function PerpScannerTable({
           return (
             <tr
               key={m.id}
-              className="transition-colors hover:bg-slate-50 dark:hover:bg-[#24242A]"
+              className="transition-colors hover:bg-slate-50 dark:hover:bg-[#12121A]"
             >
               <td className="px-5 py-3.5 font-sans">
                 <Link href={perpHref} className="flex items-center gap-3">
@@ -643,7 +643,7 @@ function PerpScannerTable({
                       <span className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
                         {m.pair}
                       </span>
-                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600 dark:border-white/[0.08] dark:bg-[#161619] dark:text-[#A1A4B3]">
+                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600 dark:border-white/[0.08] dark:bg-[#06060A] dark:text-[#A1A4B3]">
                         {m.maxLeverage}x
                       </span>
                       {m.category === "xStocks" && (
@@ -668,7 +668,7 @@ function PerpScannerTable({
                 {m.markPrice !== null ? (
                   `$${fmtPrice(m.markPrice, m.priceDecimals)}`
                 ) : isLoading ? (
-                  <span className="inline-block h-4 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#282830]" />
+                  <span className="inline-block h-4 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#141221]" />
                 ) : (
                   <span className="text-slate-400 dark:text-[#717484]">—</span>
                 )}
@@ -685,7 +685,7 @@ function PerpScannerTable({
                 {m.change24h !== null ? (
                   `${up ? "+" : ""}${m.change24h.toFixed(2)}%`
                 ) : isLoading ? (
-                  <span className="inline-block h-4 w-12 animate-pulse rounded bg-slate-200 dark:bg-[#282830]" />
+                  <span className="inline-block h-4 w-12 animate-pulse rounded bg-slate-200 dark:bg-[#141221]" />
                 ) : (
                   "—"
                 )}
@@ -694,7 +694,7 @@ function PerpScannerTable({
                 {m.volume24hUsd !== null ? (
                   fmtCompactUsd(m.volume24hUsd)
                 ) : isLoading ? (
-                  <span className="inline-block h-4 w-14 animate-pulse rounded bg-slate-200 dark:bg-[#282830]" />
+                  <span className="inline-block h-4 w-14 animate-pulse rounded bg-slate-200 dark:bg-[#141221]" />
                 ) : (
                   "—"
                 )}
@@ -704,14 +704,14 @@ function PerpScannerTable({
                   {spotId && (
                     <Link
                       href={`/spot?market=${encodeURIComponent(spotId)}`}
-                      className="inline-flex items-center justify-center rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 dark:border-white/[0.08] dark:bg-[#161619] dark:text-[#A1A4B3] dark:hover:border-white/[0.16] dark:hover:text-[#F4F6FA]"
+                      className="inline-flex items-center justify-center rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 dark:border-white/[0.08] dark:bg-[#06060A] dark:text-[#A1A4B3] dark:hover:border-white/[0.16] dark:hover:text-[#F4F6FA]"
                     >
                       Spot
                     </Link>
                   )}
                   <Link
                     href={perpHref}
-                    className="inline-flex items-center justify-center rounded-full border border-slate-300 bg-slate-900 px-3.5 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 dark:border-white/[0.16] dark:bg-[#F4F6FA] dark:text-[#161619] dark:hover:bg-white"
+                    className="inline-flex items-center justify-center rounded-full border border-slate-300 bg-slate-900 px-3.5 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 dark:border-white/[0.16] dark:bg-[#F4F6FA] dark:text-[#06060A] dark:hover:bg-white"
                   >
                     Trade
                   </Link>
@@ -736,7 +736,7 @@ function SpotScannerTable({
 }) {
   return (
     <table className="w-full min-w-[600px] text-left text-sm">
-      <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-white/[0.07] dark:bg-[#18181C] dark:text-[#717484]">
+      <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-white/[0.07] dark:bg-[#09090F] dark:text-[#717484]">
         <tr>
           <th className="px-5 py-3">Market</th>
           <th className="px-4 py-3 text-right">Price</th>
@@ -754,7 +754,7 @@ function SpotScannerTable({
           return (
             <tr
               key={m.id}
-              className="transition-colors hover:bg-slate-50 dark:hover:bg-[#24242A]"
+              className="transition-colors hover:bg-slate-50 dark:hover:bg-[#12121A]"
             >
               <td className="px-5 py-3.5 font-sans">
                 <Link href={spotHref} className="flex items-center gap-3">
@@ -764,7 +764,7 @@ function SpotScannerTable({
                       <span className="font-semibold text-slate-900 dark:text-[#F4F6FA]">
                         {m.pair}
                       </span>
-                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:border-white/[0.08] dark:bg-[#161619] dark:text-[#A1A4B3]">
+                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:border-white/[0.08] dark:bg-[#06060A] dark:text-[#A1A4B3]">
                         {m.category}
                       </span>
                     </div>
@@ -784,7 +784,7 @@ function SpotScannerTable({
                 {m.price !== null ? (
                   `$${fmtPrice(m.price, m.priceDecimals)}`
                 ) : isLoading ? (
-                  <span className="inline-block h-4 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#282830]" />
+                  <span className="inline-block h-4 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#141221]" />
                 ) : (
                   <span className="text-slate-400 dark:text-[#717484]">—</span>
                 )}
@@ -801,7 +801,7 @@ function SpotScannerTable({
                 {m.change24h !== null ? (
                   `${up ? "+" : ""}${m.change24h.toFixed(2)}%`
                 ) : isLoading ? (
-                  <span className="inline-block h-4 w-12 animate-pulse rounded bg-slate-200 dark:bg-[#282830]" />
+                  <span className="inline-block h-4 w-12 animate-pulse rounded bg-slate-200 dark:bg-[#141221]" />
                 ) : (
                   "—"
                 )}
@@ -810,7 +810,7 @@ function SpotScannerTable({
                 {m.volume24hUsd !== null ? (
                   fmtCompactUsd(m.volume24hUsd)
                 ) : isLoading ? (
-                  <span className="inline-block h-4 w-14 animate-pulse rounded bg-slate-200 dark:bg-[#282830]" />
+                  <span className="inline-block h-4 w-14 animate-pulse rounded bg-slate-200 dark:bg-[#141221]" />
                 ) : (
                   "—"
                 )}
@@ -818,7 +818,7 @@ function SpotScannerTable({
               <td className="px-5 py-3.5 text-right font-sans">
                 <Link
                   href={spotHref}
-                  className="inline-flex items-center justify-center rounded-full border border-slate-300 bg-slate-900 px-3.5 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 dark:border-white/[0.16] dark:bg-[#F4F6FA] dark:text-[#161619] dark:hover:bg-white"
+                  className="inline-flex items-center justify-center rounded-full border border-slate-300 bg-slate-900 px-3.5 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 dark:border-white/[0.16] dark:bg-[#F4F6FA] dark:text-[#06060A] dark:hover:bg-white"
                 >
                   Trade
                 </Link>

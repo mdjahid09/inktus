@@ -414,7 +414,7 @@ export function TokenSelectModal({
               {tokens.length > 0 && (
                 <div>
                   <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                    Inktus v4 Pools
+                    Kortex v4 Pools
                   </div>
                   <div className="space-y-0.5">
                     {tokens.map((opt) => (
