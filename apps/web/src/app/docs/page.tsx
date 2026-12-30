@@ -39,7 +39,7 @@ const MCP_CONFIG_SNIPPETS: Record<
     snippet: JSON.stringify(
       {
         mcpServers: {
-          inktus: {
+          kortex: {
             url: MCP_ENDPOINT_URL,
           },
         },
@@ -54,7 +54,7 @@ const MCP_CONFIG_SNIPPETS: Record<
     snippet: JSON.stringify(
       {
         mcpServers: {
-          inktus: {
+          kortex: {
             command: "npx",
             args: ["-y", "mcp-remote", MCP_ENDPOINT_URL],
           },
@@ -150,7 +150,7 @@ export default function DocsPage() {
           Docs
         </h1>
         <p className="max-w-2xl text-sm sm:text-base leading-relaxed text-fg-muted">
-          How to use Inktus — swaps, spot execution, perpetuals, and self-custody on Ink L2.
+          How to use Kortex — swaps, spot execution, perpetuals, and self-custody on Ink L2.
         </p>
 
         {/* Mobile horizontal quick-jump strip */}
@@ -170,7 +170,7 @@ export default function DocsPage() {
                 }}
                 className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition ${
                   active
-                    ? "border-[#6D5CE7]/40 bg-[#6D5CE7]/10 font-semibold text-[#6D5CE7] dark:border-[#9B8CFF]/40 dark:bg-[#9B8CFF]/12 dark:text-[#9B8CFF]"
+                    ? "border-[#6A14D1]/40 bg-[#6A14D1]/10 font-semibold text-[#6A14D1] dark:border-[#8B2CF5]/40 dark:bg-[#8B2CF5]/12 dark:text-[#8B2CF5]"
                     : "border-line bg-panel text-fg-muted hover:text-fg"
                 }`}
               >
@@ -203,7 +203,7 @@ export default function DocsPage() {
                         }}
                         className={`-ml-px block border-l-2 py-1.5 pl-3.5 text-sm transition-colors ${
                           active
-                            ? "border-[#6D5CE7] font-semibold text-fg dark:border-[#9B8CFF]"
+                            ? "border-[#6A14D1] font-semibold text-fg dark:border-[#8B2CF5]"
                             : "border-transparent text-fg-muted hover:border-line hover:text-fg"
                         }`}
                       >
@@ -222,7 +222,7 @@ export default function DocsPage() {
           {/* 1. Overview */}
           <DocCard id="overview" eyebrow="01" title="Overview">
             <p className="text-sm sm:text-[15px] leading-relaxed text-fg-muted">
-              <strong className="font-semibold text-fg">Inktus</strong> is a non-custodial trading
+              <strong className="font-semibold text-fg">Kortex</strong> is a non-custodial trading
               terminal built for <strong className="font-semibold text-fg">Ink L2</strong>. It
               unifies four core workspaces—<CodeTag>/swap</CodeTag>, <CodeTag>/spot</CodeTag>,{" "}
               <CodeTag>/perp</CodeTag>, and <CodeTag>/agent</CodeTag>—so you can swap on-chain
@@ -231,7 +231,7 @@ export default function DocsPage() {
               keys.
             </p>
             <p className="mt-3 text-sm leading-relaxed text-fg-subtle">
-              Note: The legacy token launchpad workflow has been retired from the Inktus interface.
+              Note: The legacy token launchpad workflow has been retired from the Kortex interface.
               Existing deployed pools remain tradable through the on-chain Swap router.
             </p>
 
@@ -262,26 +262,26 @@ export default function DocsPage() {
           {/* 2. Getting Started */}
           <DocCard id="getting-started" eyebrow="02" title="Getting Started">
             <p className="text-sm sm:text-[15px] leading-relaxed text-fg-muted">
-              Inktus works directly from your browser wallet with no account registration, KYC, or
-              custodial deposits managed by Inktus.
+              Kortex works directly from your browser wallet with no account registration, KYC, or
+              custodial deposits managed by Kortex.
             </p>
 
             <ol className="mt-4 space-y-3 text-sm leading-relaxed text-fg-muted">
               <li className="flex gap-3 rounded-xl border border-line bg-panel-2/60 p-3.5">
-                <span className="font-mono text-xs font-bold text-[#6D5CE7] dark:text-[#9B8CFF]">
+                <span className="font-mono text-xs font-bold text-[#6A14D1] dark:text-[#8B2CF5]">
                   01
                 </span>
                 <div>
                   <div className="font-semibold text-fg">Connect your wallet</div>
                   <p className="mt-0.5 text-xs sm:text-sm text-fg-muted">
                     Click <strong className="text-fg">Connect wallet</strong> in the top header.
-                    Inktus uses RainbowKit and wagmi with a single-popup connection flow—no extra
+                    Kortex uses RainbowKit and wagmi with a single-popup connection flow—no extra
                     sign-in message is requested on connect.
                   </p>
                 </div>
               </li>
               <li className="flex gap-3 rounded-xl border border-line bg-panel-2/60 p-3.5">
-                <span className="font-mono text-xs font-bold text-[#6D5CE7] dark:text-[#9B8CFF]">
+                <span className="font-mono text-xs font-bold text-[#6A14D1] dark:text-[#8B2CF5]">
                   02
                 </span>
                 <div>
@@ -294,7 +294,7 @@ export default function DocsPage() {
                 </div>
               </li>
               <li className="flex gap-3 rounded-xl border border-line bg-panel-2/60 p-3.5">
-                <span className="font-mono text-xs font-bold text-[#6D5CE7] dark:text-[#9B8CFF]">
+                <span className="font-mono text-xs font-bold text-[#6A14D1] dark:text-[#8B2CF5]">
                   03
                 </span>
                 <div>
@@ -302,7 +302,7 @@ export default function DocsPage() {
                   <p className="mt-0.5 text-xs sm:text-sm text-fg-muted">
                     Maintain a small native <CodeTag>ETH</CodeTag> balance on Ink Mainnet to pay L2
                     gas for ERC-20 approvals and swaps. When using the <CodeTag>100%</CodeTag> /{" "}
-                    <CodeTag>MAX</CodeTag> shortcut on native ETH, Inktus automatically reserves a
+                    <CodeTag>MAX</CodeTag> shortcut on native ETH, Kortex automatically reserves a
                     small gas buffer.
                   </p>
                 </div>
@@ -320,10 +320,10 @@ export default function DocsPage() {
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-line bg-panel-2/60 p-4">
                 <div className="font-mono text-xs font-semibold text-fg">
-                  InktusSwapRouter (Uniswap v4)
+                  Kortex Swap Router (Uniswap v4)
                 </div>
                 <p className="mt-1.5 text-xs sm:text-sm leading-relaxed text-fg-muted">
-                  Routes direct 1-hop and 2-hop swaps on Inktus Uniswap v4 pools with live on-chain{" "}
+                  Routes direct 1-hop and 2-hop swaps on Kortex Uniswap v4 pools with live on-chain{" "}
                   <CodeTag>V4Quoter</CodeTag> price quotes and slippage protection.
                 </p>
               </div>
@@ -359,7 +359,7 @@ export default function DocsPage() {
             <p className="text-sm sm:text-[15px] leading-relaxed text-fg-muted">
               <CodeTag>/spot</CodeTag> provides a full-screen trading terminal for Ink Mainnet spot
               pairs and active Ink DEX pools, with live Market execution wired directly into the
-              Inktus on-chain swap stack.
+              Kortex on-chain swap stack.
             </p>
 
             <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-fg-muted">
@@ -370,7 +370,7 @@ export default function DocsPage() {
               </li>
               <li>
                 <strong className="text-fg">Market Buy &amp; Market Sell:</strong> Executes real
-                on-chain swaps via <CodeTag>InktusSwapRouter</CodeTag> or verified{" "}
+                on-chain swaps via the <CodeTag>Kortex v4 Router</CodeTag> or verified{" "}
                 <CodeTag>LiFiDiamond</CodeTag> routes with ERC-20 <CodeTag>approve</CodeTag>,
                 slippage presets, and Ink Explorer confirmation toasts.
               </li>
@@ -436,7 +436,7 @@ export default function DocsPage() {
           {/* 6. Markets & xStocks */}
           <DocCard id="markets-xstocks" eyebrow="06" title="Markets & xStocks">
             <p className="text-sm sm:text-[15px] leading-relaxed text-fg-muted">
-              Inktus pairs major crypto liquidity with 24/7 tokenized equity exposure (xStocks) in
+              Kortex pairs major crypto liquidity with 24/7 tokenized equity exposure (xStocks) in
               one unified market scanner and terminal:
             </p>
 
@@ -479,8 +479,8 @@ export default function DocsPage() {
             actionHref="/agent"
             actionLabel="Open Agent →"
           >
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#6D5CE7]/30 bg-[#6D5CE7]/8 px-3 py-1 font-mono text-[11px] font-semibold text-[#6D5CE7] dark:border-[#9B8CFF]/30 dark:bg-[#9B8CFF]/10 dark:text-[#9B8CFF]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#6D5CE7] dark:bg-[#9B8CFF]" />
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#6A14D1]/30 bg-[#6A14D1]/8 px-3 py-1 font-mono text-[11px] font-semibold text-[#6A14D1] dark:border-[#8B2CF5]/30 dark:bg-[#8B2CF5]/10 dark:text-[#8B2CF5]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#6A14D1] dark:bg-[#8B2CF5]" />
               {MCP_PRINCIPLE}
             </div>
 
@@ -495,7 +495,7 @@ export default function DocsPage() {
 
             <ul className="mt-4 list-disc space-y-1.5 pl-5 text-sm text-fg-muted">
               <li>
-                <strong className="text-fg">Strict Non-Custodial Boundary:</strong> Inktus never
+                <strong className="text-fg">Strict Non-Custodial Boundary:</strong> Kortex never
                 accesses private keys, never stores seed phrases, and never performs server-side
                 transaction signing.
               </li>
@@ -513,7 +513,7 @@ export default function DocsPage() {
                     e.preventDefault();
                     scrollToSection("mcp-integration");
                   }}
-                  className="font-medium text-fg underline underline-offset-2 hover:text-[#6D5CE7] dark:hover:text-[#9B8CFF]"
+                  className="font-medium text-fg underline underline-offset-2 hover:text-[#6A14D1] dark:hover:text-[#8B2CF5]"
                 >
                   MCP Integration
                 </a>{" "}
@@ -525,7 +525,7 @@ export default function DocsPage() {
           {/* 8. MCP Integration (Developers) */}
           <DocCard id="mcp-integration" eyebrow="08" title="MCP Integration">
             <p className="text-sm sm:text-[15px] leading-relaxed text-fg-muted">
-              For developers and AI client integrations, Inktus exposes a public, stateless HTTP
+              For developers and AI client integrations, Kortex exposes a public, stateless HTTP
               JSON-RPC 2.0 Model Context Protocol (MCP <CodeTag>{MCP_PROTOCOL_VERSION}</CodeTag>)
               endpoint. Every tool follows the same non-custodial boundary:{" "}
               <strong className="font-semibold text-fg">{MCP_PRINCIPLE}</strong>
@@ -605,7 +605,7 @@ export default function DocsPage() {
                       <span
                         className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
                           tool.category === "prepare"
-                            ? "border-[#6D5CE7]/30 bg-[#6D5CE7]/8 text-[#6D5CE7] dark:border-[#9B8CFF]/30 dark:bg-[#9B8CFF]/10 dark:text-[#9B8CFF]"
+                            ? "border-[#6A14D1]/30 bg-[#6A14D1]/8 text-[#6A14D1] dark:border-[#8B2CF5]/30 dark:bg-[#8B2CF5]/10 dark:text-[#8B2CF5]"
                             : "border-line bg-panel text-fg-muted"
                         }`}
                       >
@@ -642,7 +642,7 @@ export default function DocsPage() {
               </li>
               <li>
                 <strong className="text-fg">Claimable Hook Fees:</strong> Displays any accrued{" "}
-                <CodeTag>InktusTaxHook</CodeTag> fees attributable to your wallet with one-click
+                <CodeTag>Kortex Tax Hook</CodeTag> fees attributable to your wallet with one-click
                 on-chain claiming.
               </li>
               <li>
@@ -658,7 +658,7 @@ export default function DocsPage() {
           <DocCard id="support" eyebrow="10" title="Support">
             <p className="text-sm sm:text-[15px] leading-relaxed text-fg-muted">
               Have a question about swaps, perpetuals, wallet setup, or reporting an issue? Reach the
-              Inktus team directly via X direct messages.
+              Kortex team directly via X direct messages.
             </p>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-line bg-panel-2/60 p-4">
